@@ -22,6 +22,10 @@ OnFailure=selfhosted-alert@%n.service
 
 [Service]
 Type=oneshot
+# On the hosts `kubectl` is k3s's bundled one, which ignores ~/.kube/config and
+# falls back to the root-only /etc/rancher/k3s/k3s.yaml unless KUBECONFIG is
+# set. Login shells set it in ~/.bashrc; units never read that.
+Environment=KUBECONFIG=%h/.kube/config
 WorkingDirectory=%h/Code/selfhosted
 ExecStart=%h/Code/selfhosted/scripts/k3s/versions-report.sh
 

@@ -37,15 +37,21 @@ get_all_nodes() {
     NODE_NAMES=()
     NODE_ROLES=()
 
-    local output
+    local output errfile
+    errfile=$(mktemp)
     output=$(kubectl get nodes \
         -o jsonpath='{range .items[*]}{.metadata.name} {.metadata.labels.node-role\.kubernetes\.io/master}{.metadata.labels.node-role\.kubernetes\.io/control-plane}{"\n"}{end}' \
-        2>/dev/null) || true
+        2>"$errfile") || true
 
     if [[ -z "$output" ]]; then
         echo "Error: No nodes found in k3s cluster." >&2
+        # The reason is what makes this actionable: a missing KUBECONFIG under
+        # systemd looked identical to an empty cluster for weeks.
+        sed 's/^/  kubectl: /' "$errfile" >&2
+        rm -f "$errfile"
         exit 1
     fi
+    rm -f "$errfile"
 
     while IFS=' ' read -r name role_label; do
         [[ -z "$name" ]] && continue
