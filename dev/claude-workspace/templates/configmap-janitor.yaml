@@ -1,0 +1,13 @@
+{{- if .Values.janitor.enabled }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "claude-workspace.fullname" . }}-janitor
+  labels:
+    {{- include "claude-workspace.labels" . | nindent 4 }}
+data:
+  # Shipped from the chart (janitor/, covered by tests/) like the idle reaper,
+  # so policy changes land with a helm upgrade, not an image rebuild.
+  workspace-janitor.py: |
+    {{- .Files.Get "janitor/workspace-janitor.py" | nindent 4 }}
+{{- end }}

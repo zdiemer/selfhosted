@@ -84,6 +84,30 @@ Do the work in `~/Code/<repo>`, push it, and only then bump the pointer in
 selfhosted. A commit made inside a submodule worktree is pinned to a sha that
 exists on no remote, and selfhosted's `pre-commit` hook rejects it.
 
+## Bulk goes in `$WORKSPACE_SCRATCH`, not `$HOME`
+
+In the workspace pod, `$WORKSPACE_SCRATCH` (`/home/node/scratch`) is a separate
+100 GiB volume for anything disposable: throwaway clones and worktrees, build
+and test output, browser downloads, fixture captures. If it fills, only the job
+writing to it fails. If `$HOME` fills, every Happy session in the pod dies with
+it, which is what happened on 2026-11-29.
+
+- Put parallel test checkouts in `git worktree add "$WORKSPACE_SCRATCH/<repo>-<topic>"`,
+  not inside the repo (`node_modules/.something/`) and not beside it in `~/code`.
+- A pod you create that needs those files must mount the
+  `claude-workspace-scratch` claim as well as `-home`.
+- Nothing in scratch is backed up, and the workspace janitor deletes entries
+  idle for 24 hours. Commit and push anything you want to keep. A linked
+  worktree's commits are safe there, because they live in the main repo.
+
+The janitor (`dev/claude-workspace/janitor/`) also cleans up `$HOME`. It deletes
+linked worktrees that are clean and idle (48 hours when nested inside a repo,
+14 days when they sit directly in `~/code`), and git-ignored `dist/`, `build/`,
+`test-results/` and similar folders idle for 24 hours. Above 85% full it waits
+only 6 hours. It never deletes anything with uncommitted or untracked changes,
+unpushed commits in a standalone clone, or commits that no branch contains. A
+file you don't want swept must not be git-ignored build output in an idle tree.
+
 ## Deploying
 
 **Default: merge, then deploy.** Once your PR's CI is green, squash-merge it

@@ -19,3 +19,30 @@ spec:
   resources:
     requests:
       storage: {{ .Values.persistence.home.size }}
+{{- if .Values.persistence.scratch.enabled }}
+---
+{{/*
+Disposable bulk: throwaway checkouts, build and test output. Kept off the home
+claim so filling it fails only the job writing to it — on 2026-11-29 a full
+$HOME took every Happy session down with it. Not backed up (k8up is opt-out),
+and the janitor sidecar empties idle entries. Nothing here may be the only copy
+of anything.
+*/}}
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: {{ include "claude-workspace.fullname" . }}-scratch
+  labels:
+    {{- include "claude-workspace.labels" . | nindent 4 }}
+  annotations:
+    k8up.io/backup: "false"
+spec:
+  accessModes:
+    - ReadWriteOnce
+  {{- with .Values.persistence.scratch.storageClass }}
+  storageClassName: {{ . | quote }}
+  {{- end }}
+  resources:
+    requests:
+      storage: {{ .Values.persistence.scratch.size }}
+{{- end }}
