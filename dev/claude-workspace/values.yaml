@@ -650,8 +650,9 @@ messaging:
       prompt: >-
         Scheduled intraday trading run. Follow CLAUDE.md in this directory:
         read positions.md and the latest journal, reconcile against the live
-        book, manage the tactical sleeve against its written levels, act
-        where the theses or new edge say to, journal and push. Send nothing
+        book, manage the tactical sleeve against its written levels, check
+        the Kalshi book and hunt it, act where the theses or new edge say to,
+        journal and push. Send nothing
         unless a failure or a big-move trigger fires — routine trades go in
         Friday's weekly report, not to the phone. To send, put [[notify]] on
         its own line in your final message; without it nothing is delivered,
@@ -671,10 +672,12 @@ messaging:
         final message — text without it is discarded. If today is Friday, the
         weekly report always goes out, so it MUST carry that marker.
         Otherwise send nothing unless a failure or big-move trigger fires.
-    # Crypto is the only instrument this account can trade when the equity
-    # market is shut (Robinhood does not offer 24-hour trading here), so it
-    # gets the overnight and weekend slots. Same cwd and session slot as the
-    # market-hours runs — one book, one journal, just a different lane open.
+    # Crypto (Robinhood has no 24-hour equity trading here) and Kalshi
+    # prediction markets (a separate $50 account since 2026-11-29) are the
+    # lanes open while the equity market is shut, so they get the overnight and
+    # weekend slots. Same cwd and session slot as the market-hours runs: one
+    # journal, just different lanes open. The names keep "crypto" so the
+    # gateway's per-schedule state carries over.
     - name: trading-crypto-evening
       cron: "0 20 * * 1-5"
       timezone: America/New_York
@@ -683,10 +686,12 @@ messaging:
       fresh: true
       effort: medium
       prompt: >-
-        Evening crypto run. Follow CLAUDE.md in this directory. Equities and
-        options are closed — this run is for the crypto sleeve: check any
-        crypto position against its written stop, target and time stop, and
-        hunt for crypto swing setups worth taking overnight. Journal and push.
+        Evening run. Follow CLAUDE.md in this directory. Equities and options
+        are closed, so two lanes are open. Crypto: check any crypto position
+        against its written stop, target and time stop, and hunt for swing
+        setups worth taking overnight. Kalshi: check open contracts and resting
+        orders, then hunt for markets that clear the edge bar. Journal both,
+        including the Kalshi line, and push.
         Send nothing unless a failure or big-move trigger fires, and to send
         put [[notify]] on its own line — unmarked text is not delivered.
     - name: trading-crypto-weekend
@@ -697,10 +702,11 @@ messaging:
       fresh: true
       effort: medium
       prompt: >-
-        Weekend crypto run. Follow CLAUDE.md in this directory. The equity
-        market is closed all weekend, so crypto is the only lane open: manage
-        any crypto position against its written levels and hunt for setups —
-        a weekend run is not a formality. Journal and push. Send nothing
+        Weekend run. Follow CLAUDE.md in this directory. The equity market is
+        closed all weekend, so crypto and Kalshi are the lanes open. Manage any
+        crypto position against its written levels, and check Kalshi contracts
+        and resting orders. Hunt both for setups; a weekend run is not a
+        formality. Journal both, including the Kalshi line, and push. Send nothing
         unless a failure or big-move trigger fires, and to send put [[notify]]
         on its own line — unmarked text is not delivered.
   bash:
