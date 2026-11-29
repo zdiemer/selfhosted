@@ -30,11 +30,12 @@ spec:
         logging.zachd/external-ingress: "true"
         {{- end }}
     spec:
-      # Covers the preStop sleeps plus letting the long-lived terminal and
+      # Covers the preStop hooks (up to 30s of self-deploy wait plus the 3s
+      # endpoint sleep or the 8s Happy notice) plus letting the long-lived terminal and
       # WebSocket connections close rather than reset. Nothing here flushes to
       # disk on exit — the home PVC is written continuously — so this is
       # about the request path, not durability.
-      terminationGracePeriodSeconds: 45
+      terminationGracePeriodSeconds: 60
       {{- if or .Values.rbac.clusterAdmin .Values.rbac.namespaceDeploy }}
       # Cluster ops seat: kubectl/helm in the pod authenticate as this SA —
       # cluster-admin, or the namespace-scoped deploy Role. See rbac.yaml and
@@ -232,11 +233,16 @@ spec:
               value: /var/run/op-credentials/op-password
             {{- end }}
           # Endpoint removal races SIGTERM, so Traefik can still route here
-          # while the container is shutting down.
+          # while the container is shutting down. Also holds SIGTERM back while a
+          # self-deploy started from this terminal is still writing its helm
+          # record (see claude-workspace.selfUpgradeWait).
           lifecycle:
             preStop:
-              sleep:
-                seconds: 3
+              exec:
+                command:
+                  - /bin/sh
+                  - -c
+                  - {{ printf "%s; sleep 3" (include "claude-workspace.selfUpgradeWait" .) | quote }}
           ports:
             - name: term
               containerPort: {{ .Values.service.termPort }}
@@ -350,7 +356,16 @@ spec:
                 command:
                   - /bin/sh
                   - -c
-                  - timeout 8 /etc/claude-workspace/happy-restart-notice.sh down || true
+                  - {{ printf "%s; timeout 8 /etc/claude-workspace/happy-restart-notice.sh down || true" (include "claude-workspace.selfUpgradeWait" .) | quote }}
+          {{- else }}
+          # Self-deploys started from a Happy session run under this container.
+          lifecycle:
+            preStop:
+              exec:
+                command:
+                  - /bin/sh
+                  - -c
+                  - {{ include "claude-workspace.selfUpgradeWait" . | quote }}
           {{- end }}
           env:
             - name: HOME
@@ -565,6 +580,15 @@ spec:
               drop: ["ALL"]
           ports: [{name: gateway-metrics, containerPort: 9105}]
           command: ["bash", "-lc", "cd /opt/messaging-gateway && exec bun run src/main.ts"]
+          # Chat-driven deploys (gateway jobs, `claude -p` runs) are children of
+          # this container. Hold SIGTERM until their helm record is written.
+          lifecycle:
+            preStop:
+              exec:
+                command:
+                  - /bin/sh
+                  - -c
+                  - {{ include "claude-workspace.selfUpgradeWait" . | quote }}
           env:
             - name: HOME
               value: /home/node
