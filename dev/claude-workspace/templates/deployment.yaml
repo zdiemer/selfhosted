@@ -188,6 +188,12 @@ spec:
           env:
             - name: HOME
               value: /home/node
+            {{- if .Values.persistence.scratch.enabled }}
+            # Disposable bulk (throwaway checkouts, build/test output) goes
+            # here, not $HOME — see persistence.scratch and the janitor.
+            - name: WORKSPACE_SCRATCH
+              value: {{ .Values.persistence.scratch.mountPath | quote }}
+            {{- end }}
             # scripts/k3s/_common.sh: non-sudo node commands ssh as $SSH_USER.
             # The pod's local user `node` exists on no node, so go root — the
             # same access run_on_node_sudo already uses.
@@ -249,6 +255,10 @@ spec:
           volumeMounts:
             - name: home
               mountPath: /home/node
+            {{- if .Values.persistence.scratch.enabled }}
+            - name: scratch
+              mountPath: {{ .Values.persistence.scratch.mountPath }}
+            {{- end }}
             - name: tmp
               mountPath: /tmp
             {{- if .Values.secrets.onePassword.enabled }}
@@ -345,6 +355,12 @@ spec:
           env:
             - name: HOME
               value: /home/node
+            {{- if .Values.persistence.scratch.enabled }}
+            # Disposable bulk (throwaway checkouts, build/test output) goes
+            # here, not $HOME — see persistence.scratch and the janitor.
+            - name: WORKSPACE_SCRATCH
+              value: {{ .Values.persistence.scratch.mountPath | quote }}
+            {{- end }}
             # Same relay the term container's happy CLI uses; the daemon reads
             # HAPPY_SERVER_URL with highest precedence over ~/.happy/settings.json.
             - name: HAPPY_SERVER_URL
@@ -388,6 +404,10 @@ spec:
           volumeMounts:
             - name: home
               mountPath: /home/node
+            {{- if .Values.persistence.scratch.enabled }}
+            - name: scratch
+              mountPath: {{ .Values.persistence.scratch.mountPath }}
+            {{- end }}
             - name: tmp
               mountPath: /tmp
             {{- if .Values.happy.restartNotice.enabled }}
@@ -407,6 +427,66 @@ spec:
             {{- end }}
           resources:
             {{- toYaml .Values.resources.happyDaemon | nindent 12 }}
+        {{- end }}
+        {{- if .Values.janitor.enabled }}
+        # Deletes regenerable bulk — idle scratch, idle clean linked worktrees,
+        # idle git-ignored build dirs — before it fills a disk. Its own container
+        # so a crash or a slow sweep never touches a session. Policy and
+        # guards: janitor/workspace-janitor.py.
+        - name: janitor
+          image: "{{ .Values.image.repository }}:{{ .Values.image.tag }}"
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: {{ .Values.security.readOnlyRootFilesystem }}
+            capabilities:
+              drop: ["ALL"]
+          command: ["python3", "/etc/claude-workspace-janitor/workspace-janitor.py"]
+          env:
+            - name: HOME
+              value: /home/node
+            - name: PYTHONDONTWRITEBYTECODE
+              value: "1"
+            {{- if .Values.persistence.scratch.enabled }}
+            - name: WORKSPACE_SCRATCH
+              value: {{ .Values.persistence.scratch.mountPath | quote }}
+            {{- end }}
+            {{- with .Values.janitor }}
+            - name: JANITOR_DRY_RUN
+              value: {{ .dryRun | quote }}
+            - name: JANITOR_INTERVAL_MINUTES
+              value: {{ .intervalMinutes | quote }}
+            - name: JANITOR_SCRATCH_IDLE_HOURS
+              value: {{ .idleHours.scratch | quote }}
+            - name: JANITOR_WORKTREE_IDLE_HOURS
+              value: {{ .idleHours.worktree | quote }}
+            - name: JANITOR_SIBLING_WORKTREE_IDLE_HOURS
+              value: {{ .idleHours.siblingWorktree | quote }}
+            - name: JANITOR_BUILD_IDLE_HOURS
+              value: {{ .idleHours.build | quote }}
+            - name: JANITOR_PRESSURE_IDLE_HOURS
+              value: {{ .pressure.idleHours | quote }}
+            - name: JANITOR_HIGH_WATER_PERCENT
+              value: {{ .pressure.highWaterPercent | quote }}
+            - name: JANITOR_LOW_WATER_PERCENT
+              value: {{ .pressure.lowWaterPercent | quote }}
+            - name: JANITOR_BUILD_DIRS
+              value: {{ join "," .buildDirs | quote }}
+            {{- end }}
+          volumeMounts:
+            - name: home
+              mountPath: /home/node
+            {{- if .Values.persistence.scratch.enabled }}
+            - name: scratch
+              mountPath: {{ .Values.persistence.scratch.mountPath }}
+            {{- end }}
+            - name: tmp
+              mountPath: /tmp
+            - name: janitor
+              mountPath: /etc/claude-workspace-janitor
+              readOnly: true
+          resources:
+            {{- toYaml .Values.resources.janitor | nindent 12 }}
         {{- end }}
         {{- if .Values.journal.enabled }}
         # Journal viewer: a read-only HTTP view of the trading journal checkout
@@ -488,6 +568,12 @@ spec:
           env:
             - name: HOME
               value: /home/node
+            {{- if .Values.persistence.scratch.enabled }}
+            # Disposable bulk (throwaway checkouts, build/test output) goes
+            # here, not $HOME — see persistence.scratch and the janitor.
+            - name: WORKSPACE_SCRATCH
+              value: {{ .Values.persistence.scratch.mountPath | quote }}
+            {{- end }}
             - name: GW_APP_DIR
               value: /opt/messaging-gateway
             - name: GW_SIGNAL_ENABLED
@@ -658,6 +744,10 @@ spec:
           volumeMounts:
             - name: home
               mountPath: /home/node
+            {{- if .Values.persistence.scratch.enabled }}
+            - name: scratch
+              mountPath: {{ .Values.persistence.scratch.mountPath }}
+            {{- end }}
             - name: tmp
               mountPath: /tmp
             {{- if .Values.secrets.onePassword.enabled }}
@@ -756,6 +846,17 @@ spec:
         - name: home
           persistentVolumeClaim:
             claimName: {{ include "claude-workspace.fullname" . }}-home
+        {{- if .Values.persistence.scratch.enabled }}
+        - name: scratch
+          persistentVolumeClaim:
+            claimName: {{ include "claude-workspace.fullname" . }}-scratch
+        {{- end }}
+        {{- if .Values.janitor.enabled }}
+        - name: janitor
+          configMap:
+            name: {{ include "claude-workspace.fullname" . }}-janitor
+            defaultMode: 0555
+        {{- end }}
         # Shared node-backed scratch space for sockets, caches and build files.
         # Avoid charging large temporary files against container memory limits.
         - name: tmp

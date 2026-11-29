@@ -220,7 +220,11 @@ persistence:
   # and all repo checkouts under ~/code. Everything that matters survives
   # pod restarts and reschedules; nothing is node-pinned.
   home:
-    size: 80Gi
+    # 80Gi until 2026-11-29, when agent test checkouts and build output filled it
+    # and took every Happy session down. Growth is online (truenas-iscsi allows
+    # expansion; zvols are thin, so this reserves nothing on the pool). Bulk
+    # belongs on `scratch` below; this headroom is for what doesn't go there.
+    size: 160Gi
     # iSCSI, NOT nfs. This holds ~100k small files (node_modules, git objects),
     # and NFS pays a round-trip per file: copying it to truenas-nfs ran at
     # 349kB/s and would have taken hours. iSCSI presents a block device with a
@@ -228,6 +232,16 @@ persistence:
     # claim is ReadWriteOnce anyway, so it never needed RWX.
     storageClass: truenas-iscsi
     accessMode: ReadWriteOnce
+  # Disposable bulk, mounted at $WORKSPACE_SCRATCH in every container an agent
+  # runs in: throwaway checkouts, build and test output, browser caches. Its own
+  # claim so filling it fails only the job writing to it, never sessions, git
+  # or the vault cache on $HOME. Not backed up; idle entries are deleted by the
+  # janitor. Agents are told to use it in docs/code-tree-CLAUDE.md.
+  scratch:
+    enabled: true
+    size: 100Gi
+    storageClass: truenas-iscsi
+    mountPath: /home/node/scratch
 
 tmp:
   # Disk-backed emptyDir; cleared on pod replacement. Kubelet enforces this
@@ -979,6 +993,33 @@ tokenExpiry:
     existingSecret: claude-workspace-ntfy
     passwordKey: NTFY_PASSWORD
 
+# Deletes regenerable bulk before it fills a disk (janitor/workspace-janitor.py
+# for the policy and every guard). Only scratch entries, linked git worktrees
+# with no uncommitted or untracked files, and git-ignored build directories are
+# ever candidates, and only after nothing inside them changed for idleHours.
+# Above highWaterPercent the wait drops to pressure.idleHours, oldest first,
+# until usage is under lowWaterPercent.
+janitor:
+  enabled: true
+  # Log what would be removed without removing anything.
+  dryRun: false
+  intervalMinutes: 30
+  idleHours:
+    scratch: 24
+    # Linked worktrees nested in a repo (node_modules/.commercial-work/*,
+    # .dev/worktree/*): what agents make in bulk.
+    worktree: 48
+    # Linked worktrees directly in ~/code: usually hand-made, opened by path.
+    siblingWorktree: 336
+    build: 24
+  pressure:
+    idleHours: 6
+    highWaterPercent: 85
+    lowWaterPercent: 70
+  # Top-level directory names, at a repo or worktree root, that are deleted
+  # only when git confirms they are ignored there.
+  buildDirs: [dist, build, test-results, playwright-report, coverage]
+
 resources:
   # tmux spawns `claude` (and `happy`, which wraps another claude) — hungry
   # Node processes, so a roomy memory ceiling.
@@ -996,6 +1037,14 @@ resources:
   # spawns (they are its children) — so give it the same roomy ceiling as the
   # term container's tmux-hosted sessions, with a low request (idle when no
   # phone session is running).
+  # A filesystem walk and some git: small, but a sweep of a big tree reads a
+  # lot of metadata, so not the tightest possible ceiling.
+  janitor:
+    requests:
+      cpu: 10m
+      memory: 32Mi
+    limits:
+      memory: 256Mi
   happyDaemon:
     requests:
       cpu: 50m
