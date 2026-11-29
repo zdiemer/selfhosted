@@ -77,19 +77,24 @@ interface Entry {
 /**
  * Split a month file into its runs.
  *
- * One `##` per run is the journal's own convention (CLAUDE.md: every run
- * appends an entry), so the heading level is the record boundary rather than a
- * formatting choice. Anything above the first `##` — the `# September 2026`
- * title — is not an entry and is dropped.
+ * Each run appends an entry under its own heading. That used to be `##`, but
+ * from 2026-10-28 the agent drifted to `### 2026-10-28 12:45pm ET — …`, and
+ * November has no `##` at all. That left the front page frozen at October 31.
+ * So a run boundary is any `##`, or a `###` that starts with a date. An
+ * undated `###` (`### Hunt`, `### Positions`) is a section inside a run and
+ * stays in its body. Anything above the first boundary (the `# October 2026`
+ * title) is not an entry and is dropped.
  */
+const RUN_HEADING = /^(## |### \d{4}-\d{2}-\d{2})/;
+
 function entriesOf(md: string, month: string): Entry[] {
   const out: Entry[] = [];
   let heading = "";
   let body: string[] = [];
   for (const line of md.split("\n")) {
-    if (/^## /.test(line)) {
+    if (RUN_HEADING.test(line)) {
       if (heading) out.push({ heading, body: body.join("\n").trim(), month });
-      heading = line.replace(/^##\s*/, "").trim();
+      heading = line.replace(/^#{2,3}\s*/, "").trim();
       body = [];
     } else if (heading) {
       body.push(line);
