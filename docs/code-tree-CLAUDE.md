@@ -86,6 +86,17 @@ exists on no remote, and selfhosted's `pre-commit` hook rejects it.
 
 ## Deploying
 
+**Default: merge, then deploy.** Once your PR's CI is green, squash-merge it
+(`gh pr merge --squash --delete-branch`) and deploy what it changed. Don't stop
+at an open PR and wait to be asked. The owner set this on 2026-11-29. Exceptions:
+
+- CI is failing or pending: wait for green, or fix it. Never merge red.
+- A merge needs a bypass (`--admin`, `--no-verify`, a forced push): stop and ask.
+- A pin-only change in selfhosted (`submodules: record what the cluster is
+  running`) has nothing to deploy. It records a deploy that already happened.
+- Redeploying `dev/claude-workspace` restarts the pod your session runs in. Do
+  it last, after everything else is merged and reported, and say so first.
+
 Prefer each repo's `./upgrade.sh` over a raw `helm upgrade` — several do real
 pre-flight work (Minecraft flushes the world and takes a backup first). If you
 changed anything the image is built from, `./build.sh` first and bump the tag:
