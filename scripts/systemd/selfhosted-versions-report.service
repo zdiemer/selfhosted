@@ -26,6 +26,11 @@ Type=oneshot
 # falls back to the root-only /etc/rancher/k3s/k3s.yaml unless KUBECONFIG is
 # set. Login shells set it in ~/.bashrc; units never read that.
 Environment=KUBECONFIG=%h/.kube/config
+# gh lives in ~/.local/bin, which the user manager's PATH does not include;
+# without it the issue comment is silently skipped.
+Environment=PATH=%h/.local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+# gh would otherwise try to write its update-check state under ~/.config/gh.
+Environment=GH_NO_UPDATE_NOTIFIER=1
 WorkingDirectory=%h/Code/selfhosted
 ExecStart=%h/Code/selfhosted/scripts/k3s/versions-report.sh
 
@@ -39,6 +44,9 @@ TimeoutStartSec=20min
 PrivateTmp=true
 ProtectSystem=strict
 ProtectHome=read-only
+# tailscale ssh records each node's host key here; read-only, every ssh fails
+# with "ssh_known_hosts: read-only file system" and the node reads unreachable.
+ReadWritePaths=%h/.config/tailscale
 NoNewPrivileges=true
 
 [Install]
