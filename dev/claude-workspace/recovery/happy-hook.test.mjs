@@ -79,3 +79,18 @@ test("an existing receipt does not inject the same recovery prompt twice", async
   await install(f.session, f.callback);
   assert.equal(f.messages.length, 0);
 });
+
+test("a failed recovery write (full disk) never throws into the session", async () => {
+  const f = fixture();
+  delete process.env.HAPPY_WORKSPACE_RESUME_TOKEN;
+  delete process.env.HAPPY_WORKSPACE_RESUME_PROMPT;
+  await install(f.session, f.callback);
+  // Make every later write fail: the live/ directory becomes a plain file.
+  fs.rmSync(path.join(f.root, "live"), { recursive: true, force: true });
+  fs.writeFileSync(path.join(f.root, "live"), "");
+  assert.doesNotThrow(() => f.session.keepAlive(true, "remote"));
+  assert.doesNotThrow(() => f.session.sendSessionProtocolMessage({ ev: { t: "text" } }));
+  await f.session.pendingMessageCallback({ role: "user", content: { type: "text", text: "hi" }, meta: {} });
+  assert.equal(f.messages.length, 1);
+  assert.doesNotThrow(() => process.emit("exit", 0));
+});
