@@ -170,8 +170,9 @@ VALUE_ARGS+=(--set-string "happy.modelCatalog.imageDigest=${CATALOG_DIGEST}")
 # Helm writes the new revision as `pending-upgrade` first and only marks it
 # `deployed` once the apply returns, so being killed in between leaves a
 # permanently pending revision, and every later upgrade fails with "another
-# operation (install/upgrade/rollback) is in progress". The SIGTERM guard below
-# is what stops this happening; this is the cleanup for records already stuck.
+# operation (install/upgrade/rollback) is in progress". The self-upgrade lock
+# and preStop wait below are what stop this happening. This is the cleanup for
+# records stuck before that existed, or by a run killed some other way.
 #
 # The repair is "forget the dead revision", not "assume it worked": a killed run
 # may or may not have applied its manifests, so the pending revision is dropped,
@@ -234,17 +235,35 @@ PY
 fi
 
 echo "==> helm upgrade --install ${RELEASE} ${HERE} -n ${NAMESPACE}"
-# Ignore SIGTERM for the duration of the upgrade. When this chart upgrades
-# itself, applying the new template deletes this very pod, and the kubelet's
-# SIGTERM would otherwise kill the shell — and helm with it — in the seconds
-# between "pending-upgrade written" and "deployed written". An ignored signal
-# disposition survives exec, so helm inherits this and runs to completion inside
-# the pod's termination grace period, which is orders of magnitude longer than
-# it needs. The pod still goes down; it just doesn't take the release record
-# with it.
+# Keep helm alive until it has written the release record. When this chart
+# upgrades itself, applying the new template deletes this very pod
+# (`strategy: Recreate`) in the seconds between helm writing `pending-upgrade`
+# and writing `deployed`.
+#
+# Ignoring SIGTERM is not enough on its own. That was the only guard until
+# 2026-11-29, and every self-deploy still left a pending revision. The shell
+# survives its signal, but the container's PID 1 (the gateway, ttyd, the happy
+# daemon) does not, and when PID 1 exits the kernel SIGKILLs everything else in
+# that container, helm included.
+#
+# So the deploying shell also drops a lock on the shared $HOME volume, and the
+# containers a deploy can run from (term, happy-daemon, messaging-gateway) wait
+# in preStop while it exists, before kubelet sends them SIGTERM at all. See
+# "claude-workspace.selfUpgradeWait" in templates/_helpers.tpl. The lock is
+# per release, so a delegated-profile deploy never holds up this pod. It is
+# bounded on both sides: preStop waits at most 30s, and it ignores a lock older
+# than 5 minutes left behind by a crashed run.
+SELF_UPGRADE_LOCK="${HOME}/.cache/claude-workspace/self-upgrade-${RELEASE}.lock"
+mkdir -p "$(dirname "$SELF_UPGRADE_LOCK")"
+: > "$SELF_UPGRADE_LOCK"
+sv_trap_add "rm -f '${SELF_UPGRADE_LOCK}'"
 trap '' TERM
-helm upgrade --install "$RELEASE" "$HERE" -n "$NAMESPACE" "${VALUE_ARGS[@]}" -f <(sv_fd "$SECRET_STEM") --cleanup-on-fail
+helm_rc=0
+helm upgrade --install "$RELEASE" "$HERE" -n "$NAMESPACE" "${VALUE_ARGS[@]}" -f <(sv_fd "$SECRET_STEM") --cleanup-on-fail \
+  || helm_rc=$?
+rm -f "$SELF_UPGRADE_LOCK"
 trap - TERM
+(( helm_rc == 0 )) || exit "$helm_rc"
 
 echo "==> Waiting for ${RELEASE} rollout"
 # Expected to be cut short when upgrading from inside the pod being replaced:
