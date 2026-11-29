@@ -15,6 +15,11 @@
 #
 # Both checks look only at staged gitlink (mode 160000) changes, so ordinary
 # commits pay one `git diff --cached --raw` and nothing else.
+#
+# --no-abbrev matters: --raw prints 7-char shas, and a bad pin that shares its
+# first 7 chars with the real commit (#84 recorded 0534f27a4551… for
+# 0534f2724551…) made the correcting commit look like it went "backwards" —
+# the short old sha resolved to the very commit being pinned.
 # `git commit --no-verify` skips this, for when you know and mean it.
 
 set -uo pipefail
@@ -49,7 +54,7 @@ while IFS=$'\t' read -r meta path; do
     echo "            push it from ~/Code/$(basename "$path") first — other clones cannot fetch it." >&2
     fail=1; continue
   fi
-done < <(git diff --cached --raw --no-renames)
+done < <(git diff --cached --raw --no-renames --no-abbrev)
 
 if [[ $fail -eq 1 ]]; then
   echo "pre-commit: refusing the commit — git commit --no-verify overrides" >&2
