@@ -961,6 +961,10 @@ tokenExpiry:
   # and the once-a-day cadence IS the reminder interval — the check keeps no
   # state, so each run inside the window publishes one notification.
   schedule: "0 16 * * *"
+  # Explicit: without it the controller uses the node's clock (Pacific) and runs
+  # at 16:00 local, while kube-state-metrics reads the schedule as UTC — so the
+  # "CronJob overdue" alert fired every day at 17:00 UTC for a run that wasn't due.
+  timeZone: Etc/UTC
   # Days of remaining refresh-token life that start the warnings. Renewal is a
   # two-minute interactive login, so a week of nagging is plenty.
   warnDays: 7
