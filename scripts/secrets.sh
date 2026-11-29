@@ -339,6 +339,13 @@ discover_local() {
 # stays the submodule path (so op://homelab/games-gamedex/... keeps working)
 # while the bytes live under ~/Code. Everything downstream operates on absolute
 # paths, which is what lets one code path serve both.
+#
+# A template with no {{ op://… }} reference (games/dmgss: a static site, kept
+# only for shape) has nothing to resolve, sync, relay or back up, so it is not
+# a pair at all. Every verb used to inject it anyway, and op inject — not
+# YAML-aware — failed on the "op://" in its comment: `check` called it
+# UNRESOLVABLE, `status` too, and `backup` refused to write any archive. Only
+# `check` still wants to see them, to report them; it sets DISCOVER_EMPTY=1.
 discover_pairs() {
   local t out logical dir ext etpl eout
   while IFS= read -r t; do
@@ -346,6 +353,7 @@ discover_pairs() {
     out="$(tpl_output "$t")"
     is_excluded "$out" && continue
     is_mirror "$out" && continue
+    [[ ${DISCOVER_EMPTY:-0} -eq 1 ]] || has_refs "${ROOT}/${t}" || continue
     printf '%s\t%s\t%s\n' "$out" "${ROOT}/${t}" "${ROOT}/${out}"
   done < <(repo_scan . \( -name 'values.local.tpl.yaml' -o -name 'criteria.tpl.yaml' \))
 
@@ -357,6 +365,7 @@ discover_pairs() {
     etpl="${ext}/values.local.tpl.yaml"
     eout="${ext}/values.local.yaml"
     [[ -f "$etpl" ]] || continue
+    [[ ${DISCOVER_EMPTY:-0} -eq 1 ]] || has_refs "$etpl" || continue
     printf '%s\t%s\t%s\n' "${logical}/values.local.yaml" "$etpl" "$eout"
   done
   return 0
@@ -620,7 +629,7 @@ cmd_check() {
       failures+=("$logical")
       rc=1
     fi
-  done < <(discover_pairs)
+  done < <(DISCOVER_EMPTY=1 discover_pairs)
   rm -f "$tmp/probe"
   # The journal only keeps the last few lines for the failure text, so the count
   # is what tells you a "passing" run actually looked at everything.
