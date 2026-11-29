@@ -7,6 +7,7 @@ import unittest
 ROOT = Path(__file__).resolve().parents[2]
 source = (ROOT / 'scripts/secrets.sh').read_text()
 CHECK = source[source.index('check_probe() {'):source.index('# ------------------------------------------------------------ sync markers')]
+HAS_REFS = source[source.index('has_refs() {'):source.index('# Read-only check retries.')]
 spec = importlib.util.spec_from_file_location('detail', ROOT / 'scripts/lib/failure-detail.py')
 detail = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(detail)
@@ -58,6 +59,21 @@ exit $rc
         r = self.check('return 0', '[[ $attempts -ge 2 ]] || return 1; echo secret')
         self.assertEqual(r.returncode, 0)
         self.assertIn('attempts=2', r.stdout)
+
+    def has_refs(self, text):
+        with tempfile.TemporaryDirectory() as tmp:
+            template = Path(tmp) / 'test.tpl.yaml'
+            template.write_text(text)
+            return subprocess.run(['bash', '-c', HAS_REFS + '\nhas_refs "$1"', 'test', str(template)]).returncode == 0
+
+    def test_reference_counts(self):
+        self.assertTrue(self.has_refs('{{ op://homelab/test/values.local.yaml }}'))
+        self.assertTrue(self.has_refs('key: "{{op://homelab/test/field}}"'))
+
+    def test_comment_mentioning_op_is_not_a_reference(self):
+        # games/dmgss: op inject rejects this as a malformed reference.
+        self.assertFalse(self.has_refs('# populate only with verified op:// references.\n'))
+        self.assertFalse(self.has_refs(''))
 
     def test_notification_keeps_actual_failure(self):
         text = '  UNRESOLVABLE infra/sms-relay/values.local.yaml\n' + 'ok another-chart\n'*45
