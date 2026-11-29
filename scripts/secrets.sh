@@ -499,6 +499,17 @@ inject_probe() {
   return 0
 }
 
+# A template with no `{{ op://… }}` reference has nothing to resolve: a static
+# chart (games/dmgss) keeps one only so every deploying repo has the same shape.
+# Probing it is worse than pointless, because op inject is not YAML-aware: it
+# parses a bare "op://" inside a COMMENT as a reference and fails. That is how
+# dmgss's "populate only with verified op:// references." note made `check`
+# fail with nothing actually wrong. Only the delimited form counts, which is the
+# same pattern inject_probe uses to detect a reference left unresolved.
+has_refs() {
+  grep -q '{{ *op://' "$1"
+}
+
 # Read-only check retries. Keep these separate from sync/write operations:
 # retrying a failed lookup is safe; repeating a vault mutation is not.
 check_probe() {
@@ -593,13 +604,16 @@ cmd_check() {
   [[ $HAVE_REPO -eq 1 ]] \
     || note "no selfhosted checkout found — only the standalone clones under ${EXTERNAL_BASE} are checked"
 
-  local tmp rc=0 n=0; tmp="$(scratch)"
+  local tmp rc=0 n=0 skipped=0; tmp="$(scratch)"
   local logical tpl out
   local -a failures=()
   while IFS=$'\t' read -r logical tpl out; do
     [[ -n "$logical" ]] || continue
     n=$((n + 1))
-    if check_probe "$tpl" "$tmp/probe"; then
+    if ! has_refs "$tpl"; then
+      echo "  no refs       $logical"
+      skipped=$((skipped + 1))
+    elif check_probe "$tpl" "$tmp/probe"; then
       echo "  ok            $logical"
     else
       echo "  FAILED        $logical"
@@ -610,7 +624,11 @@ cmd_check() {
   rm -f "$tmp/probe"
   # The journal only keeps the last few lines for the failure text, so the count
   # is what tells you a "passing" run actually looked at everything.
-  note "${n} chart(s) checked"
+  if [[ $skipped -gt 0 ]]; then
+    note "${n} chart(s) checked, ${skipped} with no references"
+  else
+    note "${n} chart(s) checked"
+  fi
   [[ $rc -eq 0 ]] || note "FAILED secrets check: ${failures[*]}"
   return $rc
 }
