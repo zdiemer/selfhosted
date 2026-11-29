@@ -11,11 +11,22 @@ export function identity(pid = process.pid) {
       stat.slice(stat.lastIndexOf(")") + 2).split(" ")[19];
   } catch { return undefined; }
 }
+// Recovery bookkeeping must never take its session down. save() runs on a
+// heartbeat timer and inside Happy's keepAlive/message paths, so a throw here
+// is an uncaught exception in Happy — which archives the session. On
+// 2026-11-29 a full disk (ENOSPC) did exactly that to two live sessions. A
+// missed write costs at most a stale recovery record; the next one retries.
 function atomic(file, data) {
-  fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
   const temporary = `${file}.${process.pid}.tmp`;
-  fs.writeFileSync(temporary, JSON.stringify(data), { mode: 0o600 });
-  fs.renameSync(temporary, file);
+  try {
+    fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
+    fs.writeFileSync(temporary, JSON.stringify(data), { mode: 0o600 });
+    fs.renameSync(temporary, file);
+    return true;
+  } catch {
+    try { fs.rmSync(temporary, { force: true }); } catch {}
+    return false;
+  }
 }
 const installed = new WeakSet();
 export async function install(session, callback) {
@@ -46,9 +57,8 @@ export async function install(session, callback) {
   try { previous = JSON.parse(fs.readFileSync(file, "utf8")); } catch {}
   function save(state = "running", force = false) {
     if (!force && Date.now() - lastWrite < 5000) return;
-    lastWrite = Date.now();
     const metadata = session.getMetadata() ?? {};
-    atomic(file, {
+    const written = atomic(file, {
       sessionId: session.sessionId, container: process.env.WORKSPACE_CONTAINER ?? "happy-daemon",
       podUid: process.env.WORKSPACE_POD_UID, pid: process.pid, identity: identity(),
       state: ["archived", "archiveRequested"].includes(metadata.lifecycleState) ? "stopped" : state,
@@ -59,6 +69,7 @@ export async function install(session, callback) {
         codexThreadId: metadata.codexThreadId ?? previous.metadata?.codexThreadId,
       }, resumeToken: token,
     });
+    if (written) lastWrite = Date.now();
   }
   // Keep the session's own behavior; observe, don't replace, its heartbeat.
   const keepAlive = session.keepAlive.bind(session);
