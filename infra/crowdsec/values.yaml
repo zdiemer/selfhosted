@@ -53,6 +53,9 @@ profiles:
     - crowdsecurity/http-path-traversal-probing
     - crowdsecurity/http-cve-probing
     - LePresidente/http-generic-403-bf
+    # Webshell/backdoor path scans. The only thing that notified in the two
+    # weeks to 2026-12-02 (six messages), every one a scanner banned on sight.
+    - crowdsecurity/http-backdoors-attempts
 
 # NOTIFICATIONS LIVE IN values.local.yaml, both halves of them, and the reason
 # is a failure mode rather than tidiness.

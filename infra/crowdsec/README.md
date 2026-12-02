@@ -33,7 +33,8 @@ plugin aggregates for five minutes or 20 alerts; the existing summary format
 reports the first event and additional count. `profiles.routineScenarios` in
 `values.yaml` is authoritative: the post-renderer applies it over the vault's
 older list and rolls the profile consumer when it changes. Path-traversal and
-CVE probing, plus generic HTTP 403 brute-force scans, are banned silently.
+CVE probing, backdoor/webshell path scans, plus generic HTTP 403 brute-force
+scans, are banned silently.
 Other scenarios retain notifications. Ban decisions, durations, and notifier
 credentials remain intact. Credentials stay in the `infra-crowdsec` vault item.
 See [routing](../../docs/notification-routing.md).

@@ -189,7 +189,7 @@ Longer telemetry outages need the separate telemetry alerts; missing data is
 not evidence of a successful Job.
 
 The dashboard still shows retained terminal failures as historical inventory.
-Warning notifications use `ntfy-primary`. Regression checks use the actual rule
+Job failures are dashboard-only (see "Page list only"). Regression checks use the actual rule
 expression and Prometheus' engine:
 
 ```sh
@@ -259,3 +259,17 @@ ongoing incidents repeat every 24 hours. Delivery checks aggregate by cluster,
 preserving all failure signals without creating separate incidents when the
 failure type changes. The local handset monitor debounces outages for 15 minutes,
 reminds daily, and silently rearms after 15 minutes of sampled health.
+
+### Page list only (2026-12-02)
+
+`notification_policy.PAGE` is now an allowlist: only outages (node, public
+hostname, tunnel, whole-cluster telemetry), filling disks and volumes, an
+overdue backup, NVMe temperature and TLS expiry reach `ntfy-primary`. Every
+other rule routes to `unwired` and stays on the dashboards, including workload
+churn, OOMs, Job/CronJob trouble, 5xx, the messaging gateway and notification
+delivery, which together sent most of the ~7 pushes a day before this change.
+`sh-node-notready` and `sh-probe-down` hold for ten minutes instead of two and
+five, so a node reboot or a brief blip does not page. A new rule is quiet until
+it is added to `PAGE`; `tests/test_notification_policy.py` checks that every
+listed uid exists.
+
