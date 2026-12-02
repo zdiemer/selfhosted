@@ -445,3 +445,18 @@ Install `infra/gpu-devices` before this chart. Jellyfin requests a render-device
 slot, runs as UID 1000 with no Linux capabilities, and cannot gain privileges.
 The writable media library remains intentional so authorized UI deletion still
 works; device isolation does not make those files read-only.
+
+## Audio and subtitle defaults (2026-12-02)
+
+All four users had "Preferred audio language: English" with "Play default
+audio track regardless of language" off, so Jellyfin picked an English **dub**
+whenever a foreign film carried one. Every user is now set to:
+
+- Play default audio track regardless of language: **on**
+- Subtitle mode: **Smart**, preferred subtitle language English
+
+so foreign films play in their original language with English subtitles, and
+English films play without subtitles. This depends on files flagging the
+original audio as default, which arr's `audio-defaults` CronJob maintains
+(media/arr/README.md). These are per-user settings in Jellyfin's database; a new
+user starts with Jellyfin's defaults and needs the same two settings.

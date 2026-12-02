@@ -10,9 +10,10 @@ sync is a few seconds of API calls. Nothing here holds state — the config is a
 Secret (it embeds both API keys), and recyclarr's git clone of the guides is a
 scratch emptyDir it rebuilds each run.
 
-What it does NOT do: reassign existing series or movies to the profiles it
-creates. New quality profiles show up in each app; pointing a series at one
-stays a deliberate act in the UI.
+What it does NOT do: assign titles to the profiles it creates. That is
+assign-profiles.py, run by upgrade.sh right after a one-off sync: it moves every
+movie/series off unmanaged profiles and points Jellyseerr's defaults at
+recyclarr.assign. Without it, nothing used these profiles for months.
 */}}
 apiVersion: v1
 kind: Secret

@@ -39,6 +39,20 @@ done
 echo "==> Enforcing executable and dangerous-file rejection"
 python3 "${HERE}/harden-downloads.py" --apply
 
+# recyclarr only creates the profiles; assign-profiles.py looks them up by name,
+# so sync once now rather than waiting for Monday's run after a profile change.
+echo "==> recyclarr sync"
+JOB="${RELEASE}-recyclarr-upgrade-$(date +%s)"
+$K create job "$JOB" --from="cronjob/${RELEASE}-recyclarr" >/dev/null
+if ! $K wait --for=condition=complete "job/${JOB}" --timeout=300s; then
+  $K logs "job/${JOB}" --tail=40 || true
+  echo "FAIL: recyclarr sync did not complete"; exit 1
+fi
+$K delete job "$JOB" --wait=false >/dev/null
+
+echo "==> Assigning movies, series and Jellyseerr defaults to managed profiles"
+python3 "${HERE}/assign-profiles.py" --apply
+
 echo "==> Pods"
 $K get pods -l app.kubernetes.io/instance="${RELEASE}"
 

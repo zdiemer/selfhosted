@@ -128,16 +128,25 @@ recyclarr:
   # this is just API churn.
   schedule: "0 4 * * 1"
   sonarrProfiles:
-    # WEB-1080p — the everyday TV profile.
-    - 72dae194fc92bf828f32cde7744e51a1
+    # WEB-1080p (Alternative) — the everyday TV profile. Not plain WEB-1080p:
+    # that allows ONLY WEB 1080p, and an existing file of a quality the profile
+    # does not allow (every Bluray-1080p season here) reads as upgradable, so
+    # Sonarr would churn them for WEB copies. The Alternative variant keeps
+    # Bluray/HDTV 1080p and 720p as acceptable.
+    - 9d142234e45d6143785ac55f5a9e8dc9
     # [Anime] Remux-1080p — anime scoring is its own world (dual audio, sub
     # groups, absolute numbering), so it gets its own profile rather than
     # polluting the TV one. Remux means big files; nothing uses this profile
     # until a series is deliberately pointed at it.
     - 20e0fc959f1f1704bed501f23bdae76f
   radarrProfiles:
-    # HD Bluray + WEB
-    - d1d67249d3890e49bc12e275d989a7e9
+    # Remux 2160p (Alternative) — 4K remux first, then 4K encode/WEB, then
+    # 1080p and on down to DVD for films nothing better exists for. The library
+    # was already mostly 4K remuxes (stock "Any" grabs the biggest file); this
+    # keeps that taste and adds the guide's scoring. Every quality is allowed,
+    # so no existing file reads as a downgrade target. Was HD Bluray + WEB,
+    # which nothing used.
+    - dd3cd75deb9645bae838d1c5da6388d5
     # [Anime] Remux-1080p — same caveat as above.
     - 722b624f9af1e492284c4bc842153a38
   # Per-quality size overrides on top of the guide's quality definitions, in MB
@@ -152,12 +161,37 @@ recyclarr:
   # WEB-DL bitrates, and fakes and microscopic re-encodes are still rejected.
   # Once the size gate is out of the way, the seeder comparison outranks file
   # size, so well-seeded packs win.
+  # Which managed profile each title lands on. recyclarr only creates
+  # profiles; assign-profiles.py (run by upgrade.sh) moves every movie/series
+  # off unmanaged profiles onto these and points Jellyseerr's defaults here.
+  # Names, not trash_ids: they must match the guide profile names above.
+  assign:
+    radarr:
+      default: Remux 2160p (Alternative)
+      anime: "[Anime] Remux-1080p"
+    sonarr:
+      default: WEB-1080p (Alternative)
+      anime: "[Anime] Remux-1080p"
   sonarrQualities:
     - name: Bluray-1080p
       min: 15
   radarrQualities:
     - name: Bluray-1080p
       min: 12.5
+
+# Makes the original-language audio track each file's default (Jellyfin plays
+# the default track). Releases flag dubs default constantly: Italian on
+# Ninja Scroll and Colony, Ukrainian on When Evil Lurks, English on I Saw the
+# Devil. Header-only mkvpropedit; a file still hardlinked to a seeding torrent
+# is copied first so the torrent stays valid. Source: audio-defaults/.
+audioDefaults:
+  enabled: true
+  image: registry.zachd.duckdns.org/zdiemer/arr-audio-defaults
+  tag: "0.1.1"
+  # Hourly: an import plays with the wrong track for at most an hour, and a
+  # run that finds nothing reads only multi-language files' headers.
+  schedule: "17 * * * *"
+  apply: true
 
 qbittorrent:
   image: lscr.io/linuxserver/qbittorrent
@@ -272,6 +306,13 @@ resources:
       memory: 512Mi
     limits:
       memory: 4Gi
+  # Header reads/edits; a copy only when breaking a seeding hardlink.
+  audioDefaults:
+    requests:
+      cpu: 20m
+      memory: 64Mi
+    limits:
+      memory: 256Mi
   # Runs weekly for a few seconds; clones the guides into an emptyDir.
   recyclarr:
     requests:
