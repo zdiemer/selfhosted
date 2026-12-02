@@ -1,0 +1,69 @@
+{{- if .Values.audioDefaults.enabled }}
+{{/*
+audio-defaults — flips each library file's Matroska default-audio flag to the
+original-language track (Jellyfin plays the default track). Reads Radarr and
+Sonarr for each title's original language; source in audio-defaults/.
+*/}}
+apiVersion: v1
+kind: Secret
+metadata:
+  name: {{ include "arr.fullname" . }}-audio-defaults
+  labels:
+    {{- include "arr.labels" . | nindent 4 }}
+    app.kubernetes.io/component: audio-defaults
+type: Opaque
+stringData:
+  RADARR_API_KEY: {{ required "audio-defaults needs decluttarr.radarrApiKey" .Values.decluttarr.radarrApiKey | quote }}
+  SONARR_API_KEY: {{ required "audio-defaults needs decluttarr.sonarrApiKey" .Values.decluttarr.sonarrApiKey | quote }}
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: {{ include "arr.fullname" . }}-audio-defaults
+  labels:
+    {{- include "arr.labels" . | nindent 4 }}
+    app.kubernetes.io/component: audio-defaults
+spec:
+  schedule: {{ .Values.audioDefaults.schedule | quote }}
+  timeZone: {{ .Values.timezone | quote }}
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 1
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      backoffLimit: 0
+      activeDeadlineSeconds: 3000
+      template:
+        metadata:
+          labels:
+            {{- include "arr.appSelectorLabels" (dict "root" . "app" "audio-defaults") | nindent 12 }}
+        spec:
+          restartPolicy: Never
+          securityContext:
+            runAsUser: {{ .Values.puid }}
+            runAsGroup: {{ .Values.pgid }}
+          containers:
+            - name: audio-defaults
+              image: "{{ .Values.audioDefaults.image }}:{{ .Values.audioDefaults.tag }}"
+              imagePullPolicy: IfNotPresent
+              env:
+                - name: APPLY
+                  value: {{ ternary "1" "0" .Values.audioDefaults.apply | quote }}
+                - name: RADARR_URL
+                  value: http://{{ include "arr.fullname" . }}-radarr:{{ .Values.apps.radarr.port }}
+                - name: SONARR_URL
+                  value: http://{{ include "arr.fullname" . }}-sonarr:{{ .Values.apps.sonarr.port }}
+              envFrom:
+                - secretRef:
+                    name: {{ include "arr.fullname" . }}-audio-defaults
+              volumeMounts:
+                - name: media
+                  mountPath: {{ .Values.media.mountPath }}
+              resources:
+                {{- toYaml .Values.resources.audioDefaults | nindent 16 }}
+          volumes:
+            - name: media
+              nfs:
+                server: {{ .Values.media.server | quote }}
+                path: {{ .Values.media.path | quote }}
+{{- end }}

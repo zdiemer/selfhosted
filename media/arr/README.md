@@ -153,3 +153,51 @@ and ~30 MB/s.
 a reset qBittorrent config cannot quietly regress to this. Binding to the
 tunnel is also killswitch-aligned: with `tun0` down, qBittorrent has no
 interface at all. Check it with `/api/v2/transfer/info` → `dht_nodes` > 0.
+
+## Quality profiles are assigned, not just created (2026-12-02)
+
+recyclarr had been syncing TRaSH profiles for months while **no title used
+them**: all 46 movies and 11 series sat on the stock "Any"/"HD-1080p"
+profiles, and Jellyseerr sent every request to "Any". So none of the guide's
+scoring applied, and Train to Busan was filled by a 4MovieRulz Indian dub pack
+(five 2.0 MP3 tracks, desynced Korean).
+
+- Movies: **Remux 2160p (Alternative)**. 4K remux first, then 4K encodes/WEB,
+  down through 1080p to DVD for films with nothing better. The library was
+  already mostly 4K remuxes; every quality is allowed, so no existing file
+  reads as a downgrade target.
+- TV: **WEB-1080p (Alternative)**, not plain WEB-1080p, whose WEB-only quality
+  list would make every Bluray-1080p season look upgradable.
+- Anime (series type `anime`): **[Anime] Remux-1080p**.
+
+`assign-profiles.py --apply` (run by `upgrade.sh` after a one-off recyclarr
+sync) moves anything on an unmanaged profile to `recyclarr.assign` and keeps
+Jellyseerr's Radarr/Sonarr/anime defaults there. A title deliberately put on
+another *managed* profile is left alone. Without `--apply` it reports drift and
+exits 1.
+
+Note the guide scores 1080p x265 at -10000 ("x265 (HD)"), so Radarr will not
+auto-grab QxR-style 1080p HEVC encodes; that is intended. Grab one by hand and
+expect a manual import ("Not a Custom Format upgrade").
+
+## Original-language audio is the default track (2026-12-02)
+
+Jellyfin users play each file's default audio track and show English subtitles
+when that audio is not English (media/jellyfin/README.md). Releases flag dubs
+default all the time — Italian on Ninja Scroll, Colony, Spider-Man and all of
+1883; Ukrainian on When Evil Lurks; English on I Saw the Devil; Portuguese on
+41 SVU episodes. The first run changed 66 files.
+
+The `audio-defaults` CronJob (hourly, image built from `audio-defaults/` with
+`audio-defaults/build.sh`) asks Radarr/Sonarr for each title's original
+language and, when the first default-flagged audio track is not
+original-language audio (or is commentary), makes the best original track
+default with `mkvpropedit`. Header edit only, no remux. A file whose default is
+already original-language is left alone, even if another original track has
+more channels (Hellraiser's original stereo mix stays ahead of the 5.1 upmix).
+A file still hardlinked to a seeding torrent is copied before editing, so the
+torrent's pieces stay valid. MKV only; single-language files are never opened.
+
+Dry run: set `audioDefaults.apply: false`, or run the image with `APPLY=0`.
+`NO-ORIGINAL` lines in its log are files with no original-language audio at
+all — those need a different release, not a flag.
