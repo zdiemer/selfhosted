@@ -227,6 +227,17 @@ if [[ -n "$ONLY" ]]; then
   SUBMODULES=("${selected[@]}")
 fi
 
+# Start from worktrees that match their pins. A checkout that ran against the
+# read-only lock moves a submodule's HEAD but leaves its files behind, and every
+# later `checkout` below then aborts with "local changes would be overwritten".
+# That broke this timer daily from 2026-11-30 until the host was repaired by
+# hand on 2026-12-02. The refresh repairs that state itself, saving anything it
+# discards as a patch under .git/ first.
+if [[ $DO_COMMIT -eq 1 ]]; then
+  "${ROOT}/scripts/submodules-refresh.sh" --quiet >/dev/null 2>&1 \
+    || echo "WARN: submodules-refresh.sh failed; continuing" >&2
+fi
+
 load_live_images
 
 # Checkout needs write access, which the lock deliberately removes. Unlock for
@@ -254,16 +265,31 @@ if [[ $DO_COMMIT -eq 0 ]]; then
 fi
 
 BODY=""
+STAGED=()
+FAILED=()
 for m in "${MOVED[@]}"; do
   p="${m%%:*}"; rest="${m#*:}"; target="${rest%%:*}"; desc="${rest#*:}"
-  git -C "$p" checkout --quiet --detach "$target"
+  # One submodule that cannot check out must not strand the others: under
+  # set -e this used to exit after `git add`-ing earlier pins, leaving them
+  # staged and uncommitted. Skip it, record the rest, and fail at the end.
+  if ! git -C "$p" checkout --quiet --detach "$target"; then
+    FAILED+=("$p")
+    continue
+  fi
   git add "$p"
+  STAGED+=("$p")
   # The newline goes outside the substitution: $(...) strips trailing newlines,
   # so building the line with a \n inside it ran every pin onto one line.
   BODY+="$(printf '  %-28s %s  %s' "$p" "$(short "$p" "$target")" "$desc")"$'\n'
 done
 
-git diff --cached --quiet -- "${MOVED[@]%%:*}" && { note "pins already matched — nothing staged"; exit 0; }
+finish() {
+  [[ ${#FAILED[@]} -eq 0 ]] && exit 0
+  echo "FAIL: could not check out ${FAILED[*]}; run scripts/submodules-refresh.sh" >&2
+  exit 1
+}
+[[ ${#STAGED[@]} -gt 0 ]] || finish
+git diff --cached --quiet -- "${STAGED[@]}" && { note "pins already matched — nothing staged"; finish; }
 
 git commit --quiet -m "submodules: record what the cluster is running
 
@@ -271,4 +297,5 @@ $(printf '%s' "$BODY")
 
 Moved by scripts/sync-submodules.sh, which only advances a pin once the chart's
 image tag at that commit matches the image the cluster is actually running."
-note "committed ${#MOVED[@]} pin(s) — not pushed"
+note "committed ${#STAGED[@]} pin(s) — not pushed"
+finish
