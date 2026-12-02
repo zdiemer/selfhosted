@@ -84,7 +84,9 @@ def reconcile_jellyseerr(kind, want, apply):
         if patch:
             drift += 1
             if apply:
-                jellyseerr(f"/settings/{kind}/{server['id']}", 'PUT', {**server, **patch})
+                # The id travels in the path; Jellyseerr rejects it in the body.
+                body = {k: v for k, v in {**server, **patch}.items() if k != 'id'}
+                jellyseerr(f"/settings/{kind}/{server['id']}", 'PUT', body)
         print(f"jellyseerr {kind} '{server['name']}': " + ('verified' if not patch else 'updated' if apply else f'drift {sorted(patch)}'), flush=True)
     return drift
 
