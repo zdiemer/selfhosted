@@ -136,3 +136,20 @@ qBittorrent's pod-subnet authentication bypass to disabled and disables external
 program hooks. Sonarr/Radarr must retain their configured download-client login.
 Loopback authentication bypass remains solely for Gluetun's port updates and
 local administrative reconciliation.
+
+### qBittorrent is bound to `tun0` (2026-12-02)
+
+qBittorrent was listening on "any interface", so libtorrent also opened
+sockets on `eth0`. Gluetun's killswitch allows `eth0` to reach only cluster
+and LAN ranges. The result was every UDP tracker announce failing with
+`Operation not permitted`, and DHT at **0 nodes** — on every torrent, silently.
+Well-seeded torrents hid it (HTTP trackers and PeX still found peers); an old
+release with a thin HTTP-tracker swarm crawled at ~170 KiB/s with 3 seeds.
+Setting **Advanced → Network interface** to `tun0` brought 33 DHT nodes and
+working UDP trackers within seconds, and the same torrent jumped to 27 seeds
+and ~30 MB/s.
+
+`harden-downloads.py --apply` reconciles `current_network_interface: tun0`, so
+a reset qBittorrent config cannot quietly regress to this. Binding to the
+tunnel is also killswitch-aligned: with `tun0` down, qBittorrent has no
+interface at all. Check it with `/api/v2/transfer/info` → `dht_nodes` > 0.

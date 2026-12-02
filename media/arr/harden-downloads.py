@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Reconcile arr executable rejection and qBittorrent exclusions via their APIs."""
+"""Reconcile arr executable rejection and qBittorrent exclusions/interface binding via their APIs."""
 import argparse
 import json
 import os
@@ -81,14 +81,19 @@ def main():
     patch = {'excluded_file_names_enabled': True, 'excluded_file_names': '\n'.join(merged),
              'bypass_auth_subnet_whitelist_enabled': False,
              'bypass_auth_subnet_whitelist': '',
-             'autorun_enabled': False, 'autorun_on_torrent_added_enabled': False}
+             'autorun_enabled': False, 'autorun_on_torrent_added_enabled': False,
+             # Bind libtorrent to the tunnel. Left on "any interface" it also
+             # opens sockets on eth0, where gluetun's killswitch denies public
+             # egress: every UDP tracker failed with EPERM and DHT sat at zero
+             # nodes, leaving thin swarms to the few HTTP trackers (README).
+             'current_network_interface': 'tun0'}
     # Loopback bypass remains for Gluetun's port-forward reconciliation only.
     changed = any(prefs.get(k) != v for k, v in patch.items())
     if changed and args.apply:
         api.call('/api/v2/app/setPreferences', 'POST', {'json': json.dumps(patch)}, form=True)
         prefs = api.call('/api/v2/app/preferences')
         assert all(prefs.get(k) == v for k, v in patch.items()), 'qBittorrent: verification failed'
-    print(f'qBittorrent: {len(EXTENSIONS)} executable/script/shortcut patterns; ' + ('updated' if changed and args.apply else 'drift' if changed else 'verified'))
+    print(f'qBittorrent: {len(EXTENSIONS)} executable/script/shortcut patterns, bound to tun0; ' + ('updated' if changed and args.apply else 'drift' if changed else 'verified'))
     if not args.apply and (drift or changed):
         raise SystemExit(1)
 
