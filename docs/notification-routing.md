@@ -4,19 +4,37 @@ ntfy is primary; SMS is selected only when ntfy publication fails. Grafana Cloud
 email is reserved for an explicit unhealthy ntfy check lasting five minutes.
 Critical severity and missing telemetry alone do not trigger email.
 
+## What pages
+
+A push means something is down or about to break and will not fix itself.
+Since 2026-12-02 that is the whole policy; before it, the phone got several
+alerts a day, almost all routine.
+
+| Pages | Stays quiet (dashboard, task log or journal) |
+|---|---|
+| Node down 10 min; public hostname down 10 min; tunnel down; whole-cluster telemetry gone | Pod, Deployment, StatefulSet, DaemonSet and CronJob churn; OOMs; failed Jobs; 5xx |
+| Disk, volume or Postgres SSD filling; weekly backup overdue; secrets backup failed | Messaging gateway, notification-path and metrics-pipeline health; Arr |
+| TLS, Tailscale key and Claude token deadlines; NVMe overheating | CrowdSec bans of known scanner scenarios (the ban is the response) |
+| SMS handset down 15 min (Talaria customer SMS depends on it); trading watchdog | secrets-check, submodules-sync and versions-report failures |
+| Talaria: three or more sources failing at once, or queued work with no worker | Single-source Talaria failures, queue backlogs, every recovery message |
+
+Grafana's list lives in `infra/grafana-dashboards/notification_policy.py`
+(`PAGE`); a rule not on it is quiet. The host timers' list is `PAGE_UNITS` in
+`scripts/notify-failure.sh`. Talaria's is in its `scraper_failure_alerts.py`.
+
 ## Topics and owners
 
 Subscribe on `https://ntfy.zachd.duckdns.org`.
 
 | Source | Topic | Delivery owner |
 |---|---|---|
-| Systemd checks, backups, sync, watchdog, version report | `alerts` | Local sender and relay |
-| CrowdSec non-routine remediation | `security` | Aggregate for five minutes or 20 alerts; routine scanners stay silent |
-| Talaria scraper health | `talaria` | Talaria monitor; queue hysteresis and four-hour reminders |
+| Secrets backup and trading watchdog failures (other timers: journal only) | `alerts` | Local sender and relay |
+| CrowdSec remediation for scenarios not on the routine list | `security` | Aggregate for five minutes or 20 alerts; routine scanners stay silent |
+| Talaria fleet outage or lost queue consumers | `talaria` | Talaria monitor; one message per incident, four-hour reminders |
 | Talaria customer listings and verification | SMS only | SMS relay; no ntfy route |
 | SMS handset outage | `alerts` | `cluster-status-sms-monitor` CronJob; 15-minute debounce, daily reminders, silent recovery |
-| Node outage (two minutes, per node, including cordoned nodes) | `alerts` | Grafana `sh-node-notready`; replaces Talaria SMS task |
-| Grafana actionable application and infrastructure rules | `alerts` | `ntfy-primary` webhook to relay; Arr warnings and CrowdSec overflow spikes remain dashboard-only |
+| Node outage (ten minutes, per node, including cordoned nodes) | `alerts` | Grafana `sh-node-notready`; replaces Talaria SMS task |
+| Grafana rules on the `PAGE` list | `alerts` | `ntfy-primary` webhook to relay; every other rule is dashboard-only |
 | Claude workspace login expiry (refresh token, seven-day window) | `alerts` | `claude-workspace-token-expiry` CronJob; daily, stateless, silent outside the window |
 | ntfy explicitly unavailable for five minutes | Email | Grafana Cloud `notification-path-email` |
 
@@ -77,21 +95,19 @@ delivery. The generic probe rule excludes `sms-gateway` to avoid duplicate alert
 Grafana waits 30 seconds for grouping, groups changes for five minutes, repeats
 ongoing incidents every 24 hours, and suppresses recovery-only ntfy notifications.
 The dedicated ntfy-unavailable email receiver retains recovery messages. Related
-instances group by rule rather than pod. Arr warnings and CrowdSec overflow
-spikes evaluate in Grafana but use the non-notifying `unwired` receiver. Arr
-errors retain fifteen-minute detection and normal notification timing. Arr alert
-identities use cluster, namespace, and app; changing check names or exporter pods
-cannot create a new incident. Bounded check identifiers remain in the source
-metrics for diagnosis. OOMs, outages, delivery failures, and other actionable
-rules retain firing notifications. Delivery checks aggregate into one incident per
-cluster, so changing failure types do not create new alert instances. A failed
+instances group by rule rather than pod. Rules not on the `PAGE` list evaluate
+in Grafana but use the non-notifying `unwired` receiver. Arr alert identities
+use cluster, namespace, and app; changing check names or exporter pods cannot
+create a new incident. Bounded check identifiers remain in the source metrics
+for diagnosis. Delivery checks aggregate into one incident per cluster, so
+changing failure types do not create new alert instances. A failed
 delivery aging out of the one-hour metric window does not prove the gateway is
 healthy; the independent handset monitor tracks connectivity. It waits 15 minutes
 before notifying, reminds daily, and requires 15 minutes of sampled health before
 silently rearming. Brief reconnects preserve the existing incident cooldown.
 
-CrowdSec also bans path-traversal probing, CVE probing, and generic HTTP 403
-brute-force scans silently, alongside the existing routine scanner list. Other
+CrowdSec also bans path-traversal probing, CVE probing, backdoor/webshell path
+scans, and generic HTTP 403 brute-force scans silently, alongside the existing routine scanner list. Other
 scenarios still notify. `infra/crowdsec/values.yaml` owns the list, applied after
 vault overrides by the post-renderer; enforcement decisions are unchanged.
 

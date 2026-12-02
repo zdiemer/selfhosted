@@ -4,7 +4,7 @@
     "title": "Node not Ready",
     "condition": "C",
     "ruleGroup": "selfhosted",
-    "for": "2m",
+    "for": "10m",
     "isPaused": false,
     "noDataState": "NoData",
     "execErrState": "Error",
@@ -13,7 +13,7 @@
       "cluster": "home-k3s"
     },
     "annotations": {
-      "summary": "Node {{ $labels.node }} has not been Ready for two minutes. Check workload placement and node connectivity."
+      "summary": "Node {{ $labels.node }} has not been Ready for ten minutes. Check workload placement and node connectivity."
     },
     "notification_settings": {
       "receiver": "unwired"
@@ -637,7 +637,7 @@
     "title": "Public hostname unreachable",
     "condition": "C",
     "ruleGroup": "selfhosted",
-    "for": "5m",
+    "for": "10m",
     "isPaused": false,
     "noDataState": "NoData",
     "execErrState": "Error",
@@ -646,7 +646,7 @@
       "cluster": "home-k3s"
     },
     "annotations": {
-      "summary": "A public hostname has failed its probe for 5 minutes. Includes the Minecraft and Jellyfin VPS relays, which have no other monitoring at all."
+      "summary": "A public hostname has failed its probe for 10 minutes. Includes the Minecraft and Jellyfin VPS relays, which have no other monitoring at all."
     },
     "notification_settings": {
       "receiver": "unwired"

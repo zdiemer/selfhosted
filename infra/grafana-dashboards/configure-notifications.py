@@ -87,7 +87,7 @@ def main():
             rule['notification_settings'] = notification_settings(rule, cfg)
             api('/api/v1/provisioning/alert-rules/'+rule['uid'],rule,'PUT')
         (HERE / 'notifications.json').write_text(json.dumps(cfg, indent=2)+'\n')
-        print('Grafana routing active: actionable alerts via relay; Arr warnings and CrowdSec spikes dashboard-only; email only for confirmed ntfy unavailability')
+        print('Grafana routing active: PAGE rules via relay, all others dashboard-only; email only for confirmed ntfy unavailability')
     else:
         print('STAGED: Cloudflare route and --activate are still required')
 
