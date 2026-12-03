@@ -1,6 +1,6 @@
 {{- if .Values.ingress.enabled }}
 {{/*
-One Ingress, four hosts — Traefik makes a router per host rule and the
+One Ingress, one host per admin UI — Traefik makes a router per host rule and the
 annotations (cert, forward-auth) apply to all of them. Every host here is an
 admin UI, so unlike jellyfin/jellyseerr they all sit behind Authelia.
 */}}
@@ -41,6 +41,18 @@ spec:
                 name: {{ include "arr.fullname" . }}-qbittorrent
                 port:
                   number: {{ .Values.qbittorrent.port }}
+    {{- if .Values.bazarr.enabled }}
+    - host: {{ .Values.bazarr.host }}
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: {{ include "arr.fullname" . }}-bazarr
+                port:
+                  number: {{ .Values.bazarr.port }}
+    {{- end }}
   {{- if .Values.ingress.tls.enabled }}
   tls:
     - hosts:
@@ -48,5 +60,8 @@ spec:
         - {{ $app.host }}
         {{- end }}
         - {{ .Values.qbittorrent.host }}
+        {{- if .Values.bazarr.enabled }}
+        - {{ .Values.bazarr.host }}
+        {{- end }}
   {{- end }}
 {{- end }}

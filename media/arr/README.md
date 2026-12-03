@@ -128,6 +128,14 @@ Executable rejection and qBittorrent's 25 exclusion patterns remained intact.
 These warnings became visible after the Grafana Arr alert's severity-label
 collision was fixed; the notification was reporting existing source failures.
 
+### TorrentByte and kickasstorrents.ws disabled (2026-12-03)
+
+The two "Search only (unreliable RSS)" sources from 2026-10-20 failed for more
+than six hours again, and both Radarr and Prowlarr raised it as a health
+warning. Disabled the same way as Torrentsome/Torrenttip, with their
+configurations retained, then ran an application sync. Retest a real search
+before re-enabling either.
+
 ### Download API isolation
 
 The qBittorrent API admits only Traefik and this release's Sonarr, Radarr and
@@ -201,3 +209,53 @@ torrent's pieces stay valid. MKV only; single-language files are never opened.
 Dry run: set `audioDefaults.apply: false`, or run the image with `APPLY=0`.
 `NO-ORIGINAL` lines in its log are files with no original-language audio at
 all — those need a different release, not a flag.
+
+## Backlog search (2026-12-03)
+
+Radarr and Sonarr grab only from RSS. A title that is missing, or below its
+profile's cutoff, is never searched again unless someone clicks Search. On
+2026-12-03 that was 30 movies and 352 episodes, including three films stored
+as bare `.m2ts` streams and five 4K files whose quality Radarr could not parse.
+
+The `backlog-search` CronJob (02:40 nightly; `scripts/backlog-search.py`,
+mounted from a ConfigMap into `python:3.15-alpine`, so there is no image to
+build) searches the 5 least-recently-searched movies and 3 seasons per night.
+Sonarr is searched by season, which finds season packs and costs one indexer
+query per season instead of one per episode.
+
+Nothing is searched twice within 30 days. The TRaSH profiles put the
+custom-format cutoff at 10000, which no release reaches, so most of the library
+stays "cutoff unmet" forever. Without that limit the job would search the same
+titles every night. A search grabs only a release that beats the current
+file's score, so a monthly cycle settles on the best available release.
+`DRY_RUN=1` prints the picks without searching.
+
+The Radarr/Sonarr keys for this job and `audio-defaults` now live in one
+`arr-api-keys` Secret.
+
+## Bazarr: subtitle sidecars (2026-12-03)
+
+`bazarr.zachd.duckdns.org`, behind Authelia like the other admin UIs. Bazarr
+writes `<video>.en.srt` next to each file. Jellyfin picks those up on its next
+library scan. Settings are applied by `configure-bazarr.py` from `upgrade.sh`,
+not stored in the chart:
+
+- **One language profile, "English", with "exclude if audio matches" on.** A
+  foreign film gets English subtitles; an English film gets none. This is the
+  same rule as Jellyfin's Smart subtitle mode, which every user is on.
+- **Embedded English text subtitles count; PGS and VobSub do not.** Those are
+  images. A client that cannot draw them makes Jellyfin burn them in, which is a
+  full video transcode (media/jellyfin/README.md). An `.srt` avoids that, so a
+  Blu-ray whose only English track is PGS (*The Orphanage*) gets one.
+- **Every downloaded subtitle is re-timed against the audio** with ffsubsync
+  (`subsync.use_subsync`, no score threshold). This is the fix for drifting
+  subtitles. It decodes the audio track, which is why the memory limit is 2Gi.
+- **Providers:** YIFY Subtitles (movies), Gestdown (Addic7ed's catalogue) and
+  TVsubtitles (TV). These are the providers in 1.6 that need no account.
+  Podnapisi was removed in 1.6. OpenSubtitles.com has the largest catalogue but
+  needs a login. If these three come up short, add an account in the UI and
+  record it in the vault.
+
+Bazarr is not in the `apps` loop in `arr-apps.yaml`. It has no `/ping` (its
+probes are TCP), and no `config.xml` for the health exporter to read. Its own
+login is off because Authelia is in front of it.

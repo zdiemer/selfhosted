@@ -1,0 +1,75 @@
+{{- if .Values.backlogSearch.enabled }}
+{{/*
+backlog-search — Radarr and Sonarr only grab from RSS, so a title that is
+missing or below its profile's cutoff is never searched for again. This
+searches a few of them per run, least recently searched first. Source and the
+reasoning behind the limits: scripts/backlog-search.py.
+*/}}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "arr.fullname" . }}-backlog-search
+  labels:
+    {{- include "arr.labels" . | nindent 4 }}
+    app.kubernetes.io/component: backlog-search
+data:
+  backlog-search.py: |
+{{ .Files.Get "scripts/backlog-search.py" | indent 4 }}
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: {{ include "arr.fullname" . }}-backlog-search
+  labels:
+    {{- include "arr.labels" . | nindent 4 }}
+    app.kubernetes.io/component: backlog-search
+spec:
+  schedule: {{ .Values.backlogSearch.schedule | quote }}
+  timeZone: {{ .Values.timezone | quote }}
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 1
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      backoffLimit: 0
+      activeDeadlineSeconds: 600
+      template:
+        metadata:
+          annotations:
+            checksum/script: {{ .Files.Get "scripts/backlog-search.py" | sha256sum }}
+          labels:
+            {{- include "arr.appSelectorLabels" (dict "root" . "app" "backlog-search") | nindent 12 }}
+        spec:
+          restartPolicy: Never
+          containers:
+            - name: backlog-search
+              image: {{ .Values.backlogSearch.image | quote }}
+              imagePullPolicy: IfNotPresent
+              command: [python3, /app/backlog-search.py]
+              env:
+                - {name: MOVIES, value: {{ .Values.backlogSearch.movies | quote }}}
+                - {name: SEASONS, value: {{ .Values.backlogSearch.seasons | quote }}}
+                - {name: MIN_AGE_DAYS, value: {{ .Values.backlogSearch.minAgeDays | quote }}}
+                - name: RADARR_URL
+                  value: http://{{ include "arr.fullname" . }}-radarr:{{ .Values.apps.radarr.port }}
+                - name: SONARR_URL
+                  value: http://{{ include "arr.fullname" . }}-sonarr:{{ .Values.apps.sonarr.port }}
+              envFrom:
+                - secretRef:
+                    name: {{ include "arr.fullname" . }}-api-keys
+              securityContext:
+                runAsUser: 1000
+                runAsNonRoot: true
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities: {drop: [ALL]}
+                seccompProfile: {type: RuntimeDefault}
+              resources:
+                {{- toYaml .Values.resources.backlogSearch | nindent 16 }}
+              volumeMounts:
+                - {name: script, mountPath: /app, readOnly: true}
+          volumes:
+            - name: script
+              configMap:
+                name: {{ include "arr.fullname" . }}-backlog-search
+{{- end }}

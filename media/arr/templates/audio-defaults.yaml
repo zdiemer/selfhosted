@@ -4,18 +4,6 @@ audio-defaults — flips each library file's Matroska default-audio flag to the
 original-language track (Jellyfin plays the default track). Reads Radarr and
 Sonarr for each title's original language; source in audio-defaults/.
 */}}
-apiVersion: v1
-kind: Secret
-metadata:
-  name: {{ include "arr.fullname" . }}-audio-defaults
-  labels:
-    {{- include "arr.labels" . | nindent 4 }}
-    app.kubernetes.io/component: audio-defaults
-type: Opaque
-stringData:
-  RADARR_API_KEY: {{ required "audio-defaults needs decluttarr.radarrApiKey" .Values.decluttarr.radarrApiKey | quote }}
-  SONARR_API_KEY: {{ required "audio-defaults needs decluttarr.sonarrApiKey" .Values.decluttarr.sonarrApiKey | quote }}
----
 apiVersion: batch/v1
 kind: CronJob
 metadata:
@@ -55,7 +43,7 @@ spec:
                   value: http://{{ include "arr.fullname" . }}-sonarr:{{ .Values.apps.sonarr.port }}
               envFrom:
                 - secretRef:
-                    name: {{ include "arr.fullname" . }}-audio-defaults
+                    name: {{ include "arr.fullname" . }}-api-keys
               volumeMounts:
                 - name: media
                   mountPath: {{ .Values.media.mountPath }}
