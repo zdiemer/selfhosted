@@ -193,6 +193,34 @@ audioDefaults:
   schedule: "17 * * * *"
   apply: true
 
+# Subtitles. Fetches an English .srt sidecar when a file has no usable English
+# subtitle, and re-times sidecars against the audio (ffsubsync) when a match is
+# loose. Settings (providers, language profile, Radarr/Sonarr connections) are
+# applied by configure-bazarr.py from upgrade.sh, not stored here.
+bazarr:
+  enabled: true
+  image: lscr.io/linuxserver/bazarr
+  tag: "1.6.2"
+  port: 6767
+  host: bazarr.zachd.duckdns.org
+  configSize: 2Gi
+  # The 1.6 providers that work without an account: YIFY for movies, Gestdown
+  # (Addic7ed's catalogue) and TVsubtitles for TV. Podnapisi was removed in 1.6.
+  # OpenSubtitles.com is the biggest catalogue but needs a login; add it in the
+  # UI (and the vault) if these come up short.
+  providers: [yifysubtitles, gestdown, tvsubtitles]
+
+# Searches a few missing or below-cutoff titles per night, least recently
+# searched first; nothing is searched twice within minAgeDays. See
+# scripts/backlog-search.py.
+backlogSearch:
+  enabled: true
+  image: python:3.15-alpine
+  schedule: "40 2 * * *"
+  movies: 5
+  seasons: 3
+  minAgeDays: 30
+
 qbittorrent:
   image: lscr.io/linuxserver/qbittorrent
   tag: "5.3.0"
@@ -307,6 +335,19 @@ resources:
     limits:
       memory: 4Gi
   # Header reads/edits; a copy only when breaking a seeding hardlink.
+  bazarr:
+    requests:
+      cpu: 20m
+      memory: 256Mi
+    # ffsubsync decodes the audio track to re-time a subtitle; that is the peak.
+    limits:
+      memory: 2Gi
+  backlogSearch:
+    requests:
+      cpu: 10m
+      memory: 32Mi
+    limits:
+      memory: 128Mi
   audioDefaults:
     requests:
       cpu: 20m

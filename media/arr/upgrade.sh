@@ -4,7 +4,8 @@
 # Flow:
 #   1. Resolve the PIA credentials from 1Password into memory
 #   2. helm upgrade
-#   3. Wait for all four rollouts
+#   3. Wait for the rollouts, then apply the API-side settings
+#      (download hardening, recyclarr + profile assignment, Bazarr)
 #   4. Print pods + the VPN egress IP (should be a PIA address, never the house)
 
 set -euo pipefail
@@ -31,7 +32,7 @@ command -v kubectl >/dev/null || { echo "kubectl required"; exit 1; }
 echo "==> helm upgrade ${RELEASE} ${HERE} -n ${NAMESPACE}"
 helm upgrade --install "$RELEASE" "$HERE" -n "$NAMESPACE" -f "$VALUES" -f <(sv_fd) --cleanup-on-fail
 
-for d in prowlarr sonarr radarr qbittorrent flaresolverr decluttarr; do
+for d in prowlarr sonarr radarr bazarr qbittorrent flaresolverr decluttarr; do
   echo "==> Waiting for ${RELEASE}-${d} rollout"
   $K rollout status "deployment/${RELEASE}-${d}" --timeout=300s
 done
@@ -52,6 +53,9 @@ $K delete job "$JOB" --wait=false >/dev/null
 
 echo "==> Assigning movies, series and Jellyseerr defaults to managed profiles"
 python3 "${HERE}/assign-profiles.py" --apply
+
+echo "==> Bazarr settings (connections, English profile, providers, subsync)"
+python3 "${HERE}/configure-bazarr.py" --apply
 
 echo "==> Pods"
 $K get pods -l app.kubernetes.io/instance="${RELEASE}"

@@ -1,0 +1,100 @@
+{{- if .Values.bazarr.enabled }}
+{{/*
+Bazarr — fetches and re-times subtitle sidecars for what Radarr and Sonarr
+import. Not part of the apps loop in arr-apps.yaml: it has no /ping, no
+config.xml for the health exporter, and its settings are applied over its API by
+configure-bazarr.py rather than living in this chart.
+
+Writes `<video>.en.srt` next to each file on the shared NFS mount, which
+Jellyfin picks up on its next library scan.
+*/}}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "arr.fullname" . }}-bazarr
+  labels:
+    {{- include "arr.labels" . | nindent 4 }}
+    app.kubernetes.io/component: bazarr
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      {{- include "arr.appSelectorLabels" (dict "root" . "app" "bazarr") | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "arr.appSelectorLabels" (dict "root" . "app" "bazarr") | nindent 8 }}
+        ingress.enabled: "true"
+    spec:
+      # SQLite on /config, same reasoning as the other arr apps.
+      terminationGracePeriodSeconds: 60
+      containers:
+        - name: bazarr
+          image: "{{ .Values.bazarr.image }}:{{ .Values.bazarr.tag }}"
+          imagePullPolicy: IfNotPresent
+          env:
+            - {name: PUID, value: {{ .Values.puid | quote }}}
+            - {name: PGID, value: {{ .Values.pgid | quote }}}
+            - {name: TZ, value: {{ .Values.timezone }}}
+          lifecycle:
+            preStop:
+              sleep:
+                seconds: 3
+          ports:
+            - name: http
+              containerPort: {{ .Values.bazarr.port }}
+          volumeMounts:
+            - {name: config, mountPath: /config}
+            - {name: media, mountPath: {{ .Values.media.mountPath }}}
+          readinessProbe:
+            tcpSocket: {port: http}
+            initialDelaySeconds: 15
+            periodSeconds: 10
+          livenessProbe:
+            tcpSocket: {port: http}
+            initialDelaySeconds: 90
+            periodSeconds: 30
+          resources:
+            {{- toYaml .Values.resources.bazarr | nindent 12 }}
+      volumes:
+        - name: config
+          persistentVolumeClaim:
+            claimName: {{ include "arr.fullname" . }}-bazarr-config
+        - name: media
+          nfs:
+            server: {{ .Values.media.server | quote }}
+            path: {{ .Values.media.path | quote }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "arr.fullname" . }}-bazarr
+  labels:
+    {{- include "arr.labels" . | nindent 4 }}
+    app.kubernetes.io/component: bazarr
+spec:
+  type: ClusterIP
+  selector:
+    {{- include "arr.appSelectorLabels" (dict "root" . "app" "bazarr") | nindent 4 }}
+  ports:
+    - name: http
+      port: {{ .Values.bazarr.port }}
+      targetPort: http
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: {{ include "arr.fullname" . }}-bazarr-config
+  labels:
+    {{- include "arr.labels" . | nindent 4 }}
+    app.kubernetes.io/component: bazarr
+spec:
+  accessModes:
+    - {{ .Values.persistence.accessMode }}
+  storageClassName: {{ .Values.persistence.storageClass }}
+  resources:
+    requests:
+      storage: {{ .Values.bazarr.configSize }}
+{{- end }}

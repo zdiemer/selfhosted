@@ -39,7 +39,27 @@ Enable hardware decode/encode for H.264 and HEVC, the common capability set.
 Leave AV1 off because the older Vega 8 cannot decode it in hardware. Setting
 `transcode.enabled: false` remains the CPU-only emergency fallback.
 
+### HDR tone mapping (on since 2026-12-03)
+
+About two dozen films are 2160p HDR10 or Dolby Vision. A client that cannot
+show HDR (browsers, most phones, SDR TVs) gets a transcode, and without tone
+mapping that transcode keeps the HDR signal values and plays grey and washed
+out. `EnableTonemapping` is now on (algorithm `bt2390`, VPP tone mapping off).
+
+On these AMD GPUs Jellyfin does it in Vulkan: VAAPI decode, `libplacebo` tone
+map, VAAPI H.264 encode, all on the GPU. Tested on the Vega 8 with a 4K HDR10
+HEVC remux to 1080p SDR H.264 at 8 Mbit/s: 35 fps, 1.48x realtime, no errors.
+The 680M on ubuntu-6 is a newer RDNA2 part with better Vulkan support, but it
+has not been tested.
+
+Runtime setting in `encoding.xml`, not a chart value: check it after a
+Jellyfin upgrade along with the hardware-acceleration settings below.
+
 ## Preferred audio and subtitle language
+
+> Superseded on 2026-12-03 by [Audio and subtitle defaults](#audio-and-subtitle-defaults-2026-12-02):
+> users now play the file's default track, which arr's `audio-defaults` job
+> keeps on the original language. Kept for the history of the problem files.
 
 The four existing accounts prefer English audio and subtitles as of 2026-10-15:
 `AudioLanguagePreference: eng`, `PlayDefaultAudioTrack: false`, and
@@ -455,7 +475,11 @@ whenever a foreign film carried one. Every user is now set to:
 - Play default audio track regardless of language: **on**
 - Subtitle mode: **Smart**, preferred subtitle language English
 
-so foreign films play in their original language with English subtitles, and
+Applied to all four accounts on 2026-12-03 through `POST /Users/{id}/Configuration`
+(the whole configuration object read back, with only those fields changed),
+using the API key Jellyseerr already holds in its `settings.json`.
+
+So foreign films play in their original language with English subtitles, and
 English films play without subtitles. This depends on files flagging the
 original audio as default, which arr's `audio-defaults` CronJob maintains
 (media/arr/README.md). These are per-user settings in Jellyfin's database; a new
