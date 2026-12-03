@@ -107,20 +107,42 @@ def plan(tracks, codes):
     return changes
 
 
+import errno
+
 CHUNK = 8 << 20
-FLUSH_EVERY = 256 << 20
+FLUSH_EVERY = 32 << 20
 
 
 def copy(src, dst):
-    """Copy file contents only, holding little memory.
+    """Copy file contents only (no mode: chmod is refused over this NFS mount).
 
-    Not shutil.copy2: copying the mode is a chmod, which the NAS refuses over
-    NFS (EPERM). And a plain copy of a 60 GB file leaves gigabytes of dirty NFS
-    pages charged to this pod's memory cgroup faster than writeback drains
-    them, which OOM-killed the job at 256Mi. Flushing and dropping the cache
-    every FLUSH_EVERY bytes keeps it bounded.
+    First choice is copy_file_range, which on NFS 4.2 is a server-side COPY:
+    the NAS copies the file itself at ~140 MB/s and nothing passes through this
+    pod. Measured 2026-12-03 on a 74 GB remux: 8 MiB peak memory.
+
+    Fallback for a mount without it: a streamed copy that fsyncs and drops the
+    page cache every FLUSH_EVERY bytes. Without that, dirty NFS pages pile up
+    in the pod's memory cgroup faster than writeback drains them: 0.1.1 and
+    0.1.2 were OOM-killed at 256Mi before writing 256 MB. Measured at 32 MB:
+    86 MiB peak, but only ~25 MB/s.
     """
     with open(src, 'rb') as i, open(dst, 'wb') as o:
+        size, done = os.fstat(i.fileno()).st_size, 0
+        try:
+            while done < size:
+                n = os.copy_file_range(i.fileno(), o.fileno(), min(size - done, 1 << 30))
+                if n == 0:
+                    break
+                done += n
+        except OSError as exc:
+            if done or exc.errno not in (errno.EXDEV, errno.ENOSYS, errno.EOPNOTSUPP, errno.EINVAL):
+                raise
+        if done == size:
+            o.flush()
+            os.fsync(o.fileno())
+            return
+        i.seek(done)
+        o.seek(done)
         pending = 0
         while chunk := i.read(CHUNK):
             o.write(chunk)
@@ -161,6 +183,11 @@ def main():
     copies_left = int(os.environ.get('MAX_COPIES', '1'))
     changed = skipped = failed = deferred = 0
     for path, language, media_info in media_files():
+        stale = path + '.audio-defaults.tmp'
+        if write and os.path.exists(stale):
+            # Left by a run that was SIGKILLed (OOM) mid-copy; SIGTERM cleans up itself.
+            os.remove(stale)
+            print(f'REMOVED stale {stale}', flush=True)
         codes = LANGUAGES.get(language)
         if not codes or not path.lower().endswith('.mkv') or not worth_probing(media_info):
             continue
