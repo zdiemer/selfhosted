@@ -259,6 +259,10 @@
       changed_when: "'removed' in bootstrap_remove.stdout"
       when: bootstrap_guard.stat.exists and not ansible_check_mode
 
+    - name: Offer only the Ed25519 SSH host key
+      ansible.builtin.import_tasks: ../droplet-common/ssh-host-keys.yml
+      tags: [ssh_host_keys]
+
     - name: Mark this host as managed to prevent legacy bootstrap drift
       ansible.builtin.copy:
         content: "Managed by selfhosted/infra/egress-droplet. Use apply.sh.\n"

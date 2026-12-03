@@ -1,0 +1,79 @@
+# Offer only the Ed25519 SSH host key. Imported by infra/egress-droplet and
+# infra/whatnow-droplet (tag: ssh_host_keys).
+#
+# OpenSSH loads every default host key (RSA, ECDSA and Ed25519) unless some
+# HostKey line names one. A drop-in naming Ed25519 alone therefore retires the
+# other two without deleting their key files, and removing the drop-in brings
+# them back. A client that only knows this host's RSA or ECDSA key gets a
+# host-key mismatch, which is the point: it can no longer be steered onto the
+# older algorithms. Established sessions survive the reload.
+#
+# This covers OpenSSH only. Tailscale SSH (port 22 on the tailnet address, which
+# is how Ansible reaches egress-sfo3) is a separate server with its own keys.
+
+- name: Require the Ed25519 host key the drop-in will name
+  ansible.builtin.stat:
+    path: /etc/ssh/ssh_host_ed25519_key
+  register: ssh_ed25519_host_key
+  failed_when: not (ssh_ed25519_host_key.stat.exists and ssh_ed25519_host_key.stat.size > 0)
+
+- name: Restrict sshd to the Ed25519 host key
+  block:
+    - name: Install host-key drop-in
+      ansible.builtin.copy:
+        dest: /etc/ssh/sshd_config.d/10-host-keys.conf
+        content: |
+          # Managed by selfhosted infra/droplet-common/ssh-host-keys.yml.
+          # Ed25519 only. Remove this file to restore the RSA and ECDSA keys.
+          HostKey /etc/ssh/ssh_host_ed25519_key
+        owner: root
+        group: root
+        mode: '0644'
+      register: ssh_host_key_dropin
+
+    # Another config file that names a HostKey would add to this one, not
+    # replace it, so verify the effective result instead of trusting the file.
+    - name: Read effective sshd configuration
+      ansible.builtin.command: /usr/sbin/sshd -T
+      register: sshd_effective
+      changed_when: false
+      when: not ansible_check_mode
+
+    - name: Require Ed25519 to be the only effective host key
+      ansible.builtin.assert:
+        that:
+          - sshd_effective.stdout_lines | select('match', '^hostkey ') | list == ['hostkey /etc/ssh/ssh_host_ed25519_key']
+        fail_msg: >-
+          sshd would still load {{ sshd_effective.stdout_lines | select('match', '^hostkey ') | list }};
+          another file under /etc/ssh names a HostKey.
+      when: not ansible_check_mode
+
+    - name: Reload sshd
+      ansible.builtin.command: systemctl try-reload-or-restart ssh.service
+      when: ssh_host_key_dropin.changed and not ansible_check_mode
+
+    - name: Confirm sshd offers only Ed25519
+      ansible.builtin.shell: |
+        set -o pipefail
+        ssh-keyscan -T 5 -t rsa,ecdsa,ed25519 -p {{ sshd_effective.stdout_lines | select('match', '^port ') | first | split(' ') | last }} 127.0.0.1 2>/dev/null \
+          | awk '{print $2}' | sort -u
+      args:
+        executable: /bin/bash
+      register: ssh_offered_keys
+      changed_when: false
+      failed_when: ssh_offered_keys.stdout_lines != ['ssh-ed25519']
+      when: not ansible_check_mode
+
+  rescue:
+    - name: Restore default host keys after a failed change
+      ansible.builtin.file:
+        path: /etc/ssh/sshd_config.d/10-host-keys.conf
+        state: absent
+
+    - name: Reload sshd with defaults restored
+      ansible.builtin.command: systemctl try-reload-or-restart ssh.service
+      when: not ansible_check_mode
+
+    - name: Report the failed host-key change
+      ansible.builtin.fail:
+        msg: Host-key restriction failed and was rolled back; see the task output above.
