@@ -211,18 +211,27 @@ Dry run: set `audioDefaults.apply: false`, or run the image with `APPLY=0`.
 all — those need a different release, not a flag.
 
 
-### Seeding files: low-memory copy, one per run (2026-12-03)
+### Seeding files: server-side copy, one per run (2026-12-03)
 
 A file still hardlinked to a seeding torrent is copied before its flags are
-edited, so the torrent's pieces stay valid. With 0.1.1 that broke on the first
-4K remux (*Spider-Man: Brand New Day*). `shutil.copy2` copies the file mode,
-and the NAS refuses that chmod over NFS (EPERM). A plain copy of a 60 GB file
-also piled up dirty NFS pages faster than writeback drained them, and the
-kernel charges those to the pod's 256Mi cgroup, so two runs were OOM-killed.
-0.1.2 copies contents only and fsyncs/drops the cache every 256 MB. It copies
-at most `MAX_COPIES` (1) seeding file per run, printing `DEFER` for the rest,
-so a run stays inside its 50-minute deadline. On SIGTERM it removes its
-half-written `.audio-defaults.tmp`.
+edited, so the torrent's pieces stay valid. That broke on the first 4K remux
+(*Spider-Man: Brand New Day*, 78 GB):
+
+- 0.1.1 used `shutil.copy2`. It copies the file mode, and the NAS refuses that
+  chmod over NFS (EPERM).
+- A streamed copy piles up dirty NFS pages faster than writeback drains them.
+  The kernel charges those pages to the pod's 256Mi memory cgroup, so 0.1.1 and
+  0.1.2 were OOM-killed. 0.1.2 flushed every 256 MB and still died at 234 MB.
+  Flushing every 32 MB holds memory at 86 MiB, but runs at ~25 MB/s, which is
+  56 minutes for that file and past the 50-minute deadline.
+
+0.1.3 uses `copy_file_range`. On this NFS 4.2 mount that is a server-side
+COPY: the NAS copies the file at ~140 MB/s (74 GB in about 9 minutes), with
+8 MiB peak memory in the pod. The 32 MB streamed copy remains as the fallback
+for a mount that lacks it. Each run copies at most `MAX_COPIES` (1) seeding
+file and prints `DEFER` for the rest. On SIGTERM a run removes its own temp
+file. A SIGKILL cannot do that, so each run also deletes any stale
+`.audio-defaults.tmp` it finds.
 
 ## Backlog search (2026-12-03)
 

@@ -59,18 +59,27 @@ class PlanTest(unittest.TestCase):
 
 
 class CopyTest(unittest.TestCase):
-    def test_copies_contents_across_flush_boundaries(self):
-        old = module.CHUNK, module.FLUSH_EVERY
-        module.CHUNK, module.FLUSH_EVERY = 7, 20
+    def roundtrip(self):
+        with tempfile.TemporaryDirectory() as d:
+            src, dst = os.path.join(d, 'a.mkv'), os.path.join(d, 'a.mkv.tmp')
+            data = os.urandom(1000)
+            Path(src).write_bytes(data)
+            module.copy(src, dst)
+            self.assertEqual(Path(dst).read_bytes(), data)
+
+    def test_copy_file_range(self):
+        self.roundtrip()
+
+    def test_streamed_fallback_across_flush_boundaries(self):
+        import errno
+        def unsupported(*_):
+            raise OSError(errno.EXDEV, 'cross-device')
+        old = module.CHUNK, module.FLUSH_EVERY, module.os.copy_file_range
+        module.CHUNK, module.FLUSH_EVERY, module.os.copy_file_range = 7, 20, unsupported
         try:
-            with tempfile.TemporaryDirectory() as d:
-                src, dst = os.path.join(d, 'a.mkv'), os.path.join(d, 'a.mkv.tmp')
-                data = os.urandom(1000)
-                Path(src).write_bytes(data)
-                module.copy(src, dst)
-                self.assertEqual(Path(dst).read_bytes(), data)
+            self.roundtrip()
         finally:
-            module.CHUNK, module.FLUSH_EVERY = old
+            module.CHUNK, module.FLUSH_EVERY, module.os.copy_file_range = old
 
 
 if __name__ == '__main__':
