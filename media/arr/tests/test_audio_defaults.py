@@ -1,5 +1,7 @@
 import importlib.util
+import os
 from pathlib import Path
+import tempfile
 import unittest
 
 spec = importlib.util.spec_from_file_location('audio_defaults', Path(__file__).parents[1] / 'audio-defaults/audio_defaults.py')
@@ -54,6 +56,21 @@ class PlanTest(unittest.TestCase):
         self.assertFalse(module.worth_probing({'audioLanguages': 'eng'}))
         self.assertFalse(module.worth_probing({}))
         self.assertTrue(module.worth_probing({'audioLanguages': 'ita/eng'}))
+
+
+class CopyTest(unittest.TestCase):
+    def test_copies_contents_across_flush_boundaries(self):
+        old = module.CHUNK, module.FLUSH_EVERY
+        module.CHUNK, module.FLUSH_EVERY = 7, 20
+        try:
+            with tempfile.TemporaryDirectory() as d:
+                src, dst = os.path.join(d, 'a.mkv'), os.path.join(d, 'a.mkv.tmp')
+                data = os.urandom(1000)
+                Path(src).write_bytes(data)
+                module.copy(src, dst)
+                self.assertEqual(Path(dst).read_bytes(), data)
+        finally:
+            module.CHUNK, module.FLUSH_EVERY = old
 
 
 if __name__ == '__main__':
