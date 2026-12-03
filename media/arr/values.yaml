@@ -187,7 +187,7 @@ recyclarr:
 audioDefaults:
   enabled: true
   image: registry.zachd.duckdns.org/zdiemer/arr-audio-defaults
-  tag: "0.1.1"
+  tag: "0.1.2"
   # Hourly: an import plays with the wrong track for at most an hour, and a
   # run that finds nothing reads only multi-language files' headers.
   schedule: "17 * * * *"

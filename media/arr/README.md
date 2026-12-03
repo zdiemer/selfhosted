@@ -210,6 +210,20 @@ Dry run: set `audioDefaults.apply: false`, or run the image with `APPLY=0`.
 `NO-ORIGINAL` lines in its log are files with no original-language audio at
 all — those need a different release, not a flag.
 
+
+### Seeding files: low-memory copy, one per run (2026-12-03)
+
+A file still hardlinked to a seeding torrent is copied before its flags are
+edited, so the torrent's pieces stay valid. With 0.1.1 that broke on the first
+4K remux (*Spider-Man: Brand New Day*). `shutil.copy2` copies the file mode,
+and the NAS refuses that chmod over NFS (EPERM). A plain copy of a 60 GB file
+also piled up dirty NFS pages faster than writeback drained them, and the
+kernel charges those to the pod's 256Mi cgroup, so two runs were OOM-killed.
+0.1.2 copies contents only and fsyncs/drops the cache every 256 MB. It copies
+at most `MAX_COPIES` (1) seeding file per run, printing `DEFER` for the rest,
+so a run stays inside its 50-minute deadline. On SIGTERM it removes its
+half-written `.audio-defaults.tmp`.
+
 ## Backlog search (2026-12-03)
 
 Radarr and Sonarr grab only from RSS. A title that is missing, or below its
