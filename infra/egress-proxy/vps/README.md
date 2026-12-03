@@ -390,7 +390,8 @@ answers.
 - **The certificate is pinned, so reissuing it is a two-sided change.** Deleting
   `/etc/squid/tls/proxy.*` and re-running mints a new one, and the cluster keeps
   rejecting the peer until `caCert` in `values.local.yaml` is updated to match.
-  Ten-year expiry to make that rare.
+  It is only minted with `TLS_HOP=true`, as P-256 with a two-year expiry, so
+  plan that two-sided rotation when you turn the hop on.
 - **`bootstrap.sh` is not configuration management.** It is idempotent, but it
   does not converge drift — if you hand-edit `/etc/squid/squid.conf` on the box,
   re-running overwrites it, and nothing detects the difference in between.

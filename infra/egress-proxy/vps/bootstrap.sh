@@ -126,10 +126,17 @@ apt-get install -y -qq squid-openssl apt-transport-https ca-certificates \
 # This is invisible to the applications: only squid speaks to this box.
 # Playwright/Camoufox cannot use an https:// proxy URL at all, so if the
 # applications had to reach here directly this would not be an option.
+#
+# Only minted when TLS_HOP=true. With the hop off (the default, and what the
+# cluster runs) squid listens on plain http_port and a key here would be an
+# unused long-lived secret. P-256 and two years rather than RSA-2048 and ten:
+# the cert is pinned, so its expiry is a reminder to rotate, not a CA policy.
 install -d -m 0750 -o proxy -g proxy /etc/squid/tls
-if [[ ! -f /etc/squid/tls/proxy.pem ]]; then
-  echo "==> Generating a self-signed certificate for ${TLS_NAME} (10 years)"
-  openssl req -x509 -newkey rsa:2048 -nodes -days 3650 \
+if [[ "$TLS_HOP" != "true" ]]; then
+  echo "==> TLS_HOP=false: no certificate needed"
+elif [[ ! -f /etc/squid/tls/proxy.pem ]]; then
+  echo "==> Generating a self-signed certificate for ${TLS_NAME} (2 years)"
+  openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -days 730 \
     -keyout /etc/squid/tls/proxy.key -out /etc/squid/tls/proxy.crt \
     -subj "/CN=${TLS_NAME}" -addext "subjectAltName=DNS:${TLS_NAME}" >/dev/null 2>&1
   cat /etc/squid/tls/proxy.crt /etc/squid/tls/proxy.key > /etc/squid/tls/proxy.pem

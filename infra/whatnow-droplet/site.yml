@@ -94,6 +94,10 @@
       when: "'Status: active' not in ufw_status.stdout"
       tags: [host_firewall]
 
+    - name: Offer only the Ed25519 SSH host key
+      ansible.builtin.import_tasks: ../droplet-common/ssh-host-keys.yml
+      tags: [ssh_host_keys]
+
     - name: Install Docker signing key
       ansible.builtin.copy:
         src: docker.asc
