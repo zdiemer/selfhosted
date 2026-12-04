@@ -17,7 +17,14 @@ spec:
           image: {{ .Values.devicePluginImage }}
           args:
             - --device
-            - '{"name":"steam-display","groups":[{"paths":[{"path":"/dev/dri/card1"},{"path":"/dev/dri/renderD128"},{"path":"/dev/uinput"},{"path":"/dev/tty0"},{"path":"/dev/tty7"}]}]}'
+            # The GPU is addressed by its stable PCI symlink, not by card number.
+            # DRM numbering depends on whether a boot framebuffer (simpledrm)
+            # claimed card0 first: the GPU was card1 until the 2026-12-03
+            # power-outage cold boot made it card0, the plugin then advertised
+            # zero devices and Steam stayed Pending. by-path always names the
+            # GPU; mountPath keeps the in-container names Steam expects, and
+            # containerd resolves the symlink to the device node.
+            - '{"name":"steam-display","groups":[{"paths":[{"path":"/dev/dri/by-path/pci-*-card","mountPath":"/dev/dri/card1"},{"path":"/dev/dri/by-path/pci-*-render","mountPath":"/dev/dri/renderD128"},{"path":"/dev/uinput"},{"path":"/dev/tty0"},{"path":"/dev/tty7"}]}]}'
             - --listen=127.0.0.1:8080
           securityContext:
             allowPrivilegeEscalation: false

@@ -8,7 +8,10 @@ deadline; it deletes the Job afterwards. The AppArmor file is loaded immediately
 AppArmor service at boot. Reapply before moving Steam to a rebuilt node.
 
 The device plugin advertises one `devic.es/steam-display` allocation containing
-card1, renderD128, uinput, tty0 and tty7. Kubelet supplies container device nodes,
+the GPU's card and render nodes, uinput, tty0 and tty7. The GPU nodes are found by
+their stable `/dev/dri/by-path/pci-*` symlinks, because the DRM card number changes
+between boots, and they appear in the container as `/dev/dri/card1` and
+`/dev/dri/renderD128`, the names Steam expects. Kubelet supplies container device nodes,
 not a writable host `/dev` bind mount. The separate Jellyfin/RomM render plugin is
 unchanged.
 
