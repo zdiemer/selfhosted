@@ -1,5 +1,8 @@
 # Disaster recovery
 
+For a whole-cluster power loss with nothing to restore, start with
+[cold-start.md](cold-start.md).
+
 Use this as a recovery dependency checklist. Discover current node roles, volume
 bindings, replica counts, and backup availability before acting; a past health
 check or capacity inventory is not evidence that a restore will work.
