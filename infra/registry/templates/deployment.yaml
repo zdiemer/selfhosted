@@ -40,10 +40,23 @@ spec:
       # pulled fresh anywhere, which is one rung below "the ingress is down".
       priorityClassName: platform-core
       terminationGracePeriodSeconds: 30
+      # Leave a dead node after 60s, not the default 300s. Every rescheduled pod
+      # that needs a first-party image waits on this one (2026-12-03 power
+      # outage: ~40 pods in ImagePullBackOff behind it). The RWO volume still
+      # has to be force-detached from the dead node, so the total failover is
+      # this plus the attach-detach controller's wait.
+      tolerations:
+        - {key: node.kubernetes.io/unreachable, operator: Exists, effect: NoExecute, tolerationSeconds: 60}
+        - {key: node.kubernetes.io/not-ready, operator: Exists, effect: NoExecute, tolerationSeconds: 60}
       securityContext:
         runAsUser: 1000
         runAsGroup: 1000
         fsGroup: 1000
+        # Without this the kubelet recursively chowns every blob on every mount
+        # on a new node — minutes over iSCSI, during which no image can be
+        # pulled. The tree is only ever written by this uid, so checking the
+        # root is enough.
+        fsGroupChangePolicy: OnRootMismatch
       containers:
         - name: registry
           image: "{{ .Values.image.repository }}:{{ .Values.image.tag }}"
