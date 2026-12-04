@@ -58,6 +58,13 @@ spec:
       # no-persistence note above — so this only has to let open connections
       # close rather than reset.
       terminationGracePeriodSeconds: 30
+      # Leave a dead node after 30s, not the default 300s. Authelia exits at
+      # startup when this is unreachable, so while it sits on a dead node every
+      # gated service is down (2026-12-03 power outage). With no volume there is
+      # nothing to detach; moving it is free.
+      tolerations:
+        - {key: node.kubernetes.io/unreachable, operator: Exists, effect: NoExecute, tolerationSeconds: 30}
+        - {key: node.kubernetes.io/not-ready, operator: Exists, effect: NoExecute, tolerationSeconds: 30}
       securityContext:
         runAsNonRoot: true
         runAsUser: 999

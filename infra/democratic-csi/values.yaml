@@ -65,6 +65,14 @@ democratic-csi:
     nodeSelector: {}
     affinity: {}
 
+    # Leave a dead node after 60s, not the default 300s. While the controller
+    # sits on an unreachable node nothing in the cluster can attach a volume,
+    # so every stateful pod rescheduling off that same node waits on it
+    # (2026-12-03 power outage: both controllers were on zachd-ubuntu-5).
+    tolerations:
+      - {key: node.kubernetes.io/unreachable, operator: Exists, effect: NoExecute, tolerationSeconds: 60}
+      - {key: node.kubernetes.io/not-ready, operator: Exists, effect: NoExecute, tolerationSeconds: 60}
+
     driver:
       extraEnv: []
       extraVolumeMounts: []
