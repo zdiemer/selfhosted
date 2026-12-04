@@ -110,6 +110,13 @@ profiles:
 #   127.0.0.1      loopback, for completeness; health probes and Traefik's own
 #                  internal routers.
 #
+# A third whitelist, home-k3s/home-network, lives in values.local (1Password):
+# the home LAN's public IPv6 prefix. Cloudflare-fronted hosts see the browser's
+# real address, which from home is that prefix rather than 192.168.4.0/24, and
+# it stays out of this public repo. On 2026-12-03 a cold-started Traefik replica
+# 404'd every host and http-probing banned the owner from every site at once.
+# `secrets show infra/crowdsec` lists it; update it if the ISP renumbers.
+#
 # Deliberately NOT here: the Cloudflare edge ranges. Requests arriving from
 # Cloudflare carry the real client in CF-Connecting-IP, which is what the
 # parser reads — whitelisting CF's own addresses would be whitelisting the
