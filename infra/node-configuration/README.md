@@ -19,6 +19,17 @@ own image. The setting persists in tailscaled's state across reboots. The cost:
 nodes can't resolve `*.ts.net` names (tailnet IPs and `tailscale ssh` still
 work).
 
+It also points `/etc/resolv.conf` at systemd-resolved's upstream list
+(`/run/systemd/resolve/resolv.conf`) instead of its `127.0.0.53` stub. Every node
+runs an svclb pod for infra/adguard with `hostPort: 53`, and the CNI portmap
+rule behind it DNATs *any* local destination on port 53, so stub queries from
+the host (containerd's image pulls included) were silently answered by AdGuard
+through the pod network. When that path broke on 2026-12-03, the node could not
+resolve anything. Upstream servers are not local addresses, so they are never
+redirected. The switch refuses anything but the stock resolved symlink, checks
+an upstream answers first, checks again after, and restores the previous link
+on failure. Canary one node first: `apply.py --apply --node <name>`.
+
 This replaces Talaria's node-labeler CronJob and privileged Elasticsearch init
 container. Provision these prerequisites before deploying Talaria on new nodes.
 Legacy `talaria.io/memory-tier` labels can remain during migration; consumers now
