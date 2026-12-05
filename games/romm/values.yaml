@@ -398,7 +398,7 @@ resources:
 # Native emulators share one GPU-backed desktop/session.
 streaming:
   enabled: true
-  image: lscr.io/linuxserver/webstation:romm@sha256:6805fb07fe776e27ad97f361d7d4da7e1748f15877c863cf6f4d1102456a4cae
+  image: lscr.io/linuxserver/webstation:romm@sha256:3eccf8ff43ecdc897b02083d60ac9b6748e011b355c00616ac2837cdb996b78b
   node: zachd-ubuntu-6
   brokerSecret: ''
   storageClass: truenas-iscsi
