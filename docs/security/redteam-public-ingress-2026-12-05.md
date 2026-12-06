@@ -1,6 +1,6 @@
 # Red-team engagement — public ingress surface
 
-**Date:** 2026-12-05 · **Author:** Zach Diemer (self-directed) · **Status:** scoping / target list
+**Date:** 2026-12-05 (remediation 2026-12-06) · **Author:** Zach Diemer (self-directed) · **Status:** G1/ST1/G3 fixed & deployed; J1 accepted/monitor; external black-box pass pending
 **Companion to:** [`audit-2026-10-23.md`](audit-2026-10-23.md) (gray-box baseline). This doc
 is the *external, black-box* half: prove which of the baseline's unverified gaps a
 real internet attacker can reach and chain.
@@ -27,11 +27,11 @@ candidate (Jellyfin) is **now verified and largely contained** (J1 — Medium). 
 
 | ID | Host / component | Severity | Status |
 |---|---|---|---|
-| J1 | **Jellyfin 12.2 — CVE-2026-119549 (SVG gzip-data-URI SSRF, no fix published)** | **Medium** | **Network-SSRF leg contained** by live egress (public-IPv4 only); residual = *authed* local-file-read of the pod's /config (secrets) + /media, and a memory-exhaustion DoS — neither egress-gated. Planting needs a Jellyfin account; confirm no open registration |
-| G1 | gamedex `/api/img`,`/api/manual` SSRF (redirect-follow + DNS-rebind) | Low–Med | **Contained** by live egress (public-IPv4-only); fix redirect/rebind |
-| ST1 | Stirling `/api/v1/convert/url/pdf` SSRF (CVE-2026-71270, no fix published) | Low | **Auth-gated** (Authelia) + egress-contained; drop endpoint |
-| G2 | gamedex `/api/enrichment` unauth queue abuse | Low | Minor |
-| G3 | smite (smitele-bot-web) live & fully unauth | Low | **Benign read-only**; declare host (rule-4) + fix repo/prod drift |
+| J1 | **Jellyfin 12.2 — CVE-2026-119549 (SVG gzip-data-URI SSRF, no fix published)** | **Medium** | **ACCEPTED / MONITOR (2026-12-06).** No self-service registration, no signup plugin, `/Users/Public` empty → no anonymous path; trigger needs an admin-created account. No upstream patch. Network-SSRF leg egress-contained; residual *authed* local-file-read + mem-DoS. Action: don't share accounts loosely, bump the pin when a patch ships |
+| G1 | gamedex `/api/img`,`/api/manual` SSRF (redirect-follow + DNS-rebind) | Low–Med | **FIXED & DEPLOYED (2026-12-06).** Pin the validated IP + re-vet every redirect hop (`allow_redirects=False`). gamedex#30 → v1.89.6 (rev 644), verified live, pinned selfhosted#118 |
+| ST1 | Stirling `/api/v1/convert/url/pdf` SSRF (CVE-2026-71270, no fix published) | Low | **FIXED & DEPLOYED (2026-12-06).** Endpoint removed via `ENDPOINTS_TOREMOVE=url-to-pdf`. selfhosted#119 (rev 11), verified (`/convert/url/pdf` → 403). Still Authelia-gated + egress-contained underneath |
+| G2 | gamedex `/api/enrichment` unauth queue abuse | Low | **OPEN** — minor, not yet addressed |
+| G3 | smite (smitele-bot-web) live & fully unauth | Low | **FIXED & DEPLOYED (2026-12-06).** `ingress.zachd/public-unauthenticated: "true"` added. smitele-bot#27 (rev 117), verified live, pinned selfhosted#120. "web.enabled drift" was by-design (enablement lives in the op-backed `values.local`) — no change needed |
 
 **Cleared on version/config:** Jellyseerr `seerr v3.5.2` (past CVE-2026-27707), RomM `5.4.1` (CVEs
 pre-5.x + behind forward-auth), Stirling CVE-2026-119342 (fixed 2.13.2), gamedex writes (all
@@ -43,20 +43,34 @@ metadata/tailnet/LAN/cluster; the DuckDNS→tailnet cutover removes ~50 hosts fr
 is tightly locked (long-term creds + full private/metadata/tailnet peer denylist); the whatnow origin
 accepts only Cloudflare ranges.
 
-**Recommended priority**
-1. **Jellyfin (J1) — scoped; no patch available.** CVE-2026-119549 confirmed applicable to 12.2
-   (affects ≤12.4, no published fix). The network-SSRF leg is **egress-contained** to public IPv4;
-   residual is an *authenticated* local-file-read (pod /config secrets + /media) and a
-   memory-exhaustion DoS. Actions: **confirm Jellyfin has no open registration**, watch for an upstream
-   patch, and run the controlled-canary repro on the external pass.
-2. **Stirling:** disable the website-to-PDF endpoint (`ENDPOINTS_TO_REMOVE`); confirm whether 2.14.3
-   already carries a CVE-2026-71270 fix.
-3. **gamedex:** `allow_redirects=False` + pin the validated IP (defense-in-depth; egress already contains it).
-4. **smite:** add the `public-unauthenticated` marker or forward-auth, and reconcile the `web.enabled`
-   repo/prod drift (audit **C5/S3**).
-5. **Then run the external black-box pass** (`recon-external.sh` from an off-tailnet VPS) to turn these
-   code/config hypotheses into confirmed findings — including the forward-auth bypass test (**C3**) and
-   the direct-origin checks.
+**Remediation (closed out 2026-12-06)**
+1. **gamedex (G1) — DONE.** `assetcache._fetch` now resolves each hop once, requires every answer
+   public, and dials that pinned IP through a per-hop adapter that keeps the real hostname for Host /
+   SNI / cert verification; redirects are followed by hand with `allow_redirects=False`, re-vetting
+   each `Location` (cap 5). Unit suite in `tools/tests/assetcache_ssrf.py` wired into CI.
+   gamedex#30 → v1.89.6, deployed, verified live (legit images proxy; `169.254.169.254`/`10.0.0.1`
+   refused), pinned selfhosted#118.
+2. **Stirling (ST1) — DONE.** CVE-2026-71270 has no upstream fix; the url→PDF endpoint is removed
+   outright via `ENDPOINTS_TOREMOVE=url-to-pdf` (the env var is `…TOREMOVE`, no underscore — verified
+   against the running 2.14.3 `settings.yml` `endpoints.toRemove`). selfhosted#119, deployed, verified
+   (`POST /api/v1/convert/url/pdf` → 403; sibling converters + health intact). Authelia forward-auth +
+   egress containment remain underneath.
+3. **smite (G3) — DONE.** `ingress.zachd/public-unauthenticated: "true"` added to the web ingress
+   (benign read-only status page). smitele-bot#27, deployed, marker verified live on both hosts,
+   pinned selfhosted#120. The "web.enabled repo/prod drift" turned out to be **by design**: web /
+   matchData / snapshot are enabled in the op-backed `values.local` (which carries the NAS secrets they
+   `required`-gate on), while the tracked `values.yaml`/`.example` correctly default them off — no
+   committed-values change needed.
+4. **Jellyfin (J1) — ACCEPTED / MONITOR.** No patch exists for CVE-2026-119549 (≤12.4). Confirmed
+   there is **no anonymous path**: no self-service registration, no signup plugin, `/Users/Public`
+   empty — the exploit needs an admin-provisioned account. Residual is an *authed* local-file-read +
+   mem-DoS for an account-holder. Actions: keep account sharing tight, and bump the image pin when
+   upstream patches. Optional controlled-canary repro on the external pass.
+5. **Still open:** G2 (minor `/api/enrichment` queue abuse); gamedex's own ingress also lacks the
+   rule-4 marker (it is deliberately public-read) — a small follow-up. **And the external black-box
+   pass** (`recon-external.sh` from an off-tailnet VPS) is still pending — it turns the remaining
+   code/config hypotheses into confirmed findings, incl. the forward-auth bypass test (**C3**) and the
+   direct-origin checks.
 
 ---
 
