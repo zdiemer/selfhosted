@@ -1,0 +1,13 @@
+apiVersion: v2
+name: sms-gate
+description: Private SMSGate server (android-sms-gateway/server). The SMS Gateway app on the handset registers here in "Cloud server" mode, so sms-relay queues sends on a server and the phone is woken by push instead of having to keep a LAN HTTP listener alive.
+type: application
+version: 0.1.0
+# appVersion tracks the server image tag in values.yaml (image.tag).
+# renovate: image=ghcr.io/android-sms-gateway/server
+appVersion: "v1.54.0"
+home: https://docs.sms-gate.app/getting-started/private-server/
+sources:
+  - https://github.com/android-sms-gateway/server
+maintainers:
+  - name: zachd

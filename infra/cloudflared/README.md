@@ -57,6 +57,7 @@ so the only column that actually varies is the hostname:
 | `pdf.diemer.codes` | `docs/stirling` | `stirling:8080` |
 | `romm.diemer.codes` | `games/romm` | `romm:8080` |
 | `smite.diemer.codes` | `discord/smitele-bot-web` | `smitele-bot-web:8080` |
+| `sms-gate.diemer.codes` | `infra/sms-gate` (`/api/mobile/` only) | `sms-gate:3000` |
 | `talaria.deals` | `default/talaria-deals` | `talaria-nginx:80` |
 
 ### Deliberately absent from this table

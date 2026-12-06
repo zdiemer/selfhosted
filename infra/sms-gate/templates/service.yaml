@@ -1,0 +1,21 @@
+{{/*
+ClusterIP. In-cluster callers (sms-relay) use the third-party API on this
+Service directly; the Ingress publishes only the device API.
+*/}}
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "sms-gate.fullname" . }}
+  labels:
+    {{- include "sms-gate.labels" . | nindent 4 }}
+    app.kubernetes.io/component: server
+spec:
+  type: {{ .Values.service.type }}
+  ports:
+    - port: {{ .Values.service.port }}
+      targetPort: http
+      protocol: TCP
+      name: http
+  selector:
+    {{- include "sms-gate.selectorLabels" . | nindent 4 }}
+    app.kubernetes.io/component: server

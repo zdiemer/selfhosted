@@ -1,0 +1,121 @@
+{{/*
+The server has no SQLite option — it needs MySQL or MariaDB — so the database
+ships with the chart rather than being a prerequisite. Same shape as
+games/romm's: one Deployment, one RWO volume, Recreate.
+*/}}
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: {{ include "sms-gate.fullname" . }}-db
+  labels:
+    {{- include "sms-gate.labels" . | nindent 4 }}
+spec:
+  accessModes:
+    - ReadWriteOnce
+  {{- with .Values.db.persistence.storageClass }}
+  storageClassName: {{ . | quote }}
+  {{- end }}
+  resources:
+    requests:
+      storage: {{ .Values.db.persistence.size }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "sms-gate.fullname" . }}-db
+  labels:
+    {{- include "sms-gate.labels" . | nindent 4 }}
+    app.kubernetes.io/component: db
+spec:
+  type: ClusterIP
+  ports:
+    - port: 3306
+      targetPort: mysql
+      name: mysql
+  selector:
+    {{- include "sms-gate.selectorLabels" . | nindent 4 }}
+    app.kubernetes.io/component: db
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "sms-gate.fullname" . }}-db
+  labels:
+    {{- include "sms-gate.labels" . | nindent 4 }}
+    app.kubernetes.io/component: db
+spec:
+  replicas: 1
+  # Recreate: one RWO volume, never two mysqld on it at once. On truenas-iscsi
+  # RWO is single-node attach, so a surge pod would wedge the rollout.
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      {{- include "sms-gate.selectorLabels" . | nindent 6 }}
+      app.kubernetes.io/component: db
+  template:
+    metadata:
+      annotations:
+        checksum/secret: {{ include (print $.Template.BasePath "/secret.yaml") . | sha256sum }}
+      labels:
+        {{- include "sms-gate.selectorLabels" . | nindent 8 }}
+        app.kubernetes.io/component: db
+    spec:
+      enableServiceLinks: false
+      # InnoDB flushes its buffer pool and redo log on the way out; the 30s
+      # default can hard-kill it mid-flush and turn a drain into a crash
+      # recovery.
+      terminationGracePeriodSeconds: 60
+      # The official image starts as root only to chown the datadir and drop to
+      # mysql (999). Starting as 999 outright, with fsGroup owning the volume,
+      # skips that and satisfies the namespace's `restricted` warn level.
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 999
+        runAsGroup: 999
+        fsGroup: 999
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: mariadb
+          image: {{ .Values.db.image | quote }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
+          env:
+            # Run mariadb-upgrade on start after a major/minor image bump, so a
+            # Renovate PR does not leave the system tables a version behind.
+            - name: MARIADB_AUTO_UPGRADE
+              value: "1"
+          envFrom:
+            - secretRef:
+                name: {{ include "sms-gate.fullname" . }}
+          # Endpoint removal races SIGTERM: the server can still be handed this
+          # address while mysqld is shutting down.
+          lifecycle:
+            preStop:
+              sleep:
+                seconds: 3
+          ports:
+            - name: mysql
+              containerPort: 3306
+          volumeMounts:
+            - name: data
+              mountPath: /var/lib/mysql
+          livenessProbe:
+            exec:
+              command: ["healthcheck.sh", "--connect", "--innodb_initialized"]
+            initialDelaySeconds: 45
+            periodSeconds: 20
+          readinessProbe:
+            exec:
+              command: ["healthcheck.sh", "--connect", "--innodb_initialized"]
+            initialDelaySeconds: 10
+            periodSeconds: 10
+          resources:
+            {{- toYaml .Values.db.resources | nindent 12 }}
+      volumes:
+        - name: data
+          persistentVolumeClaim:
+            claimName: {{ include "sms-gate.fullname" . }}-db
