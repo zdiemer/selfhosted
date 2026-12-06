@@ -48,6 +48,9 @@ TEMPLATE_SKIP=(
   infra/renovate
   # registry.auth.password is `required` (op://homelab/infra-registry).
   infra/registry
+  # db.password, db.rootPassword and gateway.privateToken are `required`
+  # (op://homelab/infra-sms-gate).
+  infra/sms-gate
   # Added dee5b0d, which made crowdsec.bouncerKey a `required` — templating from
   # tracked values alone has failed since, and this list is where that belongs.
   infra/traefik
