@@ -1,0 +1,95 @@
+# Private SMSGate server — see README.md for why this exists and how the phone
+# is pointed at it. Secrets (database passwords, the registration token) live
+# ONLY in the vault: op://homelab/infra-sms-gate/values.local.yaml.
+
+image:
+  repository: ghcr.io/android-sms-gateway/server
+  # renovate: image=ghcr.io/android-sms-gateway/server
+  tag: "v1.54.0"
+  pullPolicy: IfNotPresent
+
+service:
+  type: ClusterIP
+  port: 3000
+
+gateway:
+  # Required in private mode: the token a NEW device must present to register
+  # (the app's "Private Token" field). Existing accounts add devices with their
+  # username/password instead. values.local.yaml only.
+  privateToken: ""
+
+  # Wake-up pushes. A private server has no Firebase project of its own, so it
+  # asks the public SMSGate server to send the FCM push for it. What crosses is
+  # the device's push token and a "wake up" — never a message body or a number.
+  # The body is fetched by the phone from THIS server once it is awake.
+  upstreamUrl: https://api.sms-gate.app/upstream/v1
+
+  # Trust X-Forwarded-For from Traefik (the pod CIDR). Without it every request
+  # appears to come from the ingress pod.
+  trustedProxies: "10.42.0.0/16"
+
+  # How long processed messages stay in the server's own table. sms-relay is
+  # the system of record; this copy only needs to outlive the status poll.
+  messageRetention: 720h
+
+db:
+  # Upstream supports MySQL 8.0.13+ or MariaDB 10.2.7+ and recommends MariaDB
+  # LTS. Same image and pin as games/romm, so one Renovate PR bumps both.
+  # renovate: datasource=docker depName=mariadb
+  image: mariadb:11.4.13
+  name: sms
+  user: sms
+  password: ""        # values.local.yaml
+  rootPassword: ""    # values.local.yaml
+  persistence:
+    # Device registrations and the message queue. Small. Backed up by the
+    # infra k8up schedule like every other PVC (opt-out cluster-wide); losing
+    # it means re-registering the phone and rotating sms-relay's credentials,
+    # not losing messages — sms-relay keeps those.
+    size: 2Gi
+    storageClass: truenas-iscsi
+  resources:
+    requests:
+      cpu: 25m
+      memory: 192Mi
+    limits:
+      memory: 512Mi
+
+ingress:
+  # The phone reaches this server over the public internet, through the shared
+  # Cloudflare tunnel (infra/cloudflared). NOT DuckDNS: those names resolve to
+  # tailnet addresses, and Tailscale on the handset is as unreliable as the
+  # gateway app's own LAN listener was — the very thing this replaces.
+  #
+  # Only the device API (/api/mobile/) is routed. The third-party API that
+  # sends messages (/api/3rdparty/) is never published; sms-relay calls it
+  # in-cluster on the Service.
+  enabled: true
+  className: traefik
+  # Also needs a Public Hostname on the tunnel in the Cloudflare dashboard —
+  # see README.md. Routing here without that entry is inert.
+  host: sms-gate.diemer.codes
+  rateLimit:
+    # Per client IP. One phone makes a handful of calls per message plus a
+    # periodic check-in; this is a brute-force brake on the login endpoints.
+    average: 60
+    period: 1m
+    burst: 30
+
+resources:
+  # A Go binary with an in-memory cache, serving one device.
+  requests:
+    cpu: 10m
+    memory: 32Mi
+  limits:
+    memory: 256Mi
+
+worker:
+  # Periodic cleanup: message retention, message hashing (replaces processed
+  # bodies and numbers with hashes), stale devices and tokens.
+  resources:
+    requests:
+      cpu: 5m
+      memory: 24Mi
+    limits:
+      memory: 128Mi

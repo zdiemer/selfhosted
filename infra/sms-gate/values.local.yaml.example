@@ -1,0 +1,19 @@
+# The shape of op://homelab/infra-sms-gate/values.local.yaml. Not read by any
+# deploy path — upgrade.sh resolves the vault item through values.local.tpl.yaml
+# — but this is the only human-readable record of what that item holds and why.
+#
+# All three are generated, never chosen: `openssl rand -hex 24`.
+
+gateway:
+  # The token the Android app's "Private Token" field must carry to register a
+  # NEW device (Settings → Cloud Server). Not needed by sms-relay, and not
+  # needed again once the phone is registered. Rotating it only affects future
+  # sign-ups.
+  privateToken: "..."
+
+db:
+  # The server's own MariaDB user. Changing it after the first install does
+  # NOT change the database's password (MARIADB_* only bootstrap an empty
+  # datadir) — rotate with ALTER USER first, then here.
+  password: "..."
+  rootPassword: "..."

@@ -1,0 +1,176 @@
+{{/*
+The API server. Its image entrypoint runs `db:migrate up` before the app when
+started with the default command, so schema changes ride along with an image
+bump and there is no separate migration Job.
+
+Single replica, on purpose: cache and pub/sub are in-memory (memory://), which
+is upstream's default and correct for one process. A second replica would need
+Redis for both, or devices connected to one pod would miss events published on
+the other.
+*/}}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "sms-gate.fullname" . }}
+  labels:
+    {{- include "sms-gate.labels" . | nindent 4 }}
+    app.kubernetes.io/component: server
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      {{- include "sms-gate.selectorLabels" . | nindent 6 }}
+      app.kubernetes.io/component: server
+  template:
+    metadata:
+      annotations:
+        checksum/secret: {{ include (print $.Template.BasePath "/secret.yaml") . | sha256sum }}
+      labels:
+        {{- include "sms-gate.selectorLabels" . | nindent 8 }}
+        app.kubernetes.io/component: server
+        {{- if .Values.ingress.enabled }}
+        # Ships this pod's logs to infra/alloy. Derived from the chart's own
+        # ingress switch, so the allowlist cannot drift out of sync.
+        logging.zachd/external-ingress: "true"
+        {{- end }}
+    spec:
+      enableServiceLinks: false
+      terminationGracePeriodSeconds: 30
+      # The image's USER is alpine's `guest` (405:100). Spelled out as numbers
+      # because runAsNonRoot cannot verify a non-numeric USER.
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 405
+        runAsGroup: 100
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: server
+          image: "{{ .Values.image.repository }}:{{ .Values.image.tag }}"
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          env:
+            {{- include "sms-gate.env" . | nindent 12 }}
+            - name: GATEWAY__MODE
+              value: private
+            - name: GATEWAY__PRIVATE_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "sms-gate.fullname" . }}
+                  key: GATEWAY__PRIVATE_TOKEN
+            - name: GATEWAY__UPSTREAM_URL
+              value: {{ .Values.gateway.upstreamUrl | quote }}
+            - name: HTTP__PROXIES
+              value: {{ .Values.gateway.trustedProxies | quote }}
+            {{- if .Values.ingress.enabled }}
+            # Host used in links the server generates (Location headers, the
+            # API catalog). The phone only ever sees this name.
+            - name: HTTP__API__HOST
+              value: {{ .Values.ingress.host | quote }}
+            {{- end }}
+            - name: HTTP__API__PATH
+              value: /api
+          # Endpoint removal races SIGTERM.
+          lifecycle:
+            preStop:
+              sleep:
+                seconds: 3
+          ports:
+            - name: http
+              containerPort: {{ .Values.service.port }}
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+          # Startup covers the migrations, which run before the listener opens
+          # and wait on MariaDB on a first install.
+          startupProbe:
+            httpGet:
+              path: /health/startup
+              port: http
+            periodSeconds: 5
+            failureThreshold: 60
+          readinessProbe:
+            httpGet:
+              path: /health/ready
+              port: http
+            periodSeconds: 15
+          livenessProbe:
+            httpGet:
+              path: /health/live
+              port: http
+            periodSeconds: 30
+          resources:
+            {{- toYaml .Values.resources | nindent 12 }}
+      volumes:
+        - name: tmp
+          emptyDir:
+            sizeLimit: 64Mi
+---
+{{/*
+The worker: periodic cleanup tasks only. Its command is not the bare default,
+so the entrypoint skips migrations here — the server owns the schema. Until the
+server has migrated on a first install the worker's tasks fail and it restarts,
+which is harmless.
+*/}}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "sms-gate.fullname" . }}-worker
+  labels:
+    {{- include "sms-gate.labels" . | nindent 4 }}
+    app.kubernetes.io/component: worker
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      {{- include "sms-gate.selectorLabels" . | nindent 6 }}
+      app.kubernetes.io/component: worker
+  template:
+    metadata:
+      annotations:
+        checksum/secret: {{ include (print $.Template.BasePath "/secret.yaml") . | sha256sum }}
+      labels:
+        {{- include "sms-gate.selectorLabels" . | nindent 8 }}
+        app.kubernetes.io/component: worker
+    spec:
+      enableServiceLinks: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 405
+        runAsGroup: 100
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: worker
+          image: "{{ .Values.image.repository }}:{{ .Values.image.tag }}"
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          args: ["/app/app", "worker"]
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          env:
+            {{- include "sms-gate.env" . | nindent 12 }}
+          ports:
+            - name: http
+              containerPort: {{ .Values.service.port }}
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+          livenessProbe:
+            httpGet:
+              path: /health/live
+              port: http
+            initialDelaySeconds: 30
+            periodSeconds: 30
+          resources:
+            {{- toYaml .Values.worker.resources | nindent 12 }}
+      volumes:
+        - name: tmp
+          emptyDir:
+            sizeLimit: 16Mi
