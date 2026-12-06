@@ -3,9 +3,10 @@
 #
 # The check that matters is not "pods are Running" but "the phone could reach
 # it": so after the rollout this probes the device API through the public
-# Cloudflare hostname. An unauthenticated GET of /api/mobile/v1/device must be
-# refused by the SERVER (401) — that proves tunnel, Traefik route and app in one
-# request. Anything else (a Cloudflare 404/530, a Traefik 404) means the phone
+# Cloudflare hostname. An unauthenticated device registration (POST
+# /api/mobile/v1/device without the private token) must be refused by the
+# SERVER (401) — that proves tunnel, Traefik route and app in one request.
+# (GET on the same path is anonymous by design: it only echoes the caller's IP.) Anything else (a Cloudflare 404/530, a Traefik 404) means the phone
 # will fail to register or check in, however healthy the pods look.
 
 set -euo pipefail
@@ -39,7 +40,11 @@ $K get pods -l app.kubernetes.io/instance="${RELEASE}"
 HOST="$($K get ingress "$RELEASE" -o jsonpath='{.spec.rules[0].host}' 2>/dev/null || true)"
 if [[ -n "$HOST" ]] && command -v curl >/dev/null; then
   echo "==> Probing the device API at https://${HOST}/api/mobile/v1/device"
-  CODE="$(curl -s -o /dev/null -w '%{http_code}' --max-time 15 "https://${HOST}/api/mobile/v1/device" || echo 000)"
+  # curl prints 000 itself when it cannot connect; `|| true` keeps set -e from
+  # firing without appending a second 000 to it.
+  CODE="$(curl -s -o /dev/null -w '%{http_code}' --max-time 15 -X POST \
+          -H 'Content-Type: application/json' -d '{}' \
+          "https://${HOST}/api/mobile/v1/device" || true)"
   case "$CODE" in
     401) echo "    ok (401 from the server: tunnel, route and app all answer)" ;;
     *)   echo "    !! got HTTP ${CODE}, expected 401. The phone cannot reach this server."
@@ -47,7 +52,7 @@ if [[ -n "$HOST" ]] && command -v curl >/dev/null; then
          ;;
   esac
   # The send API must NOT be reachable from outside.
-  CODE="$(curl -s -o /dev/null -w '%{http_code}' --max-time 15 "https://${HOST}/api/3rdparty/v1/messages" || echo 000)"
+  CODE="$(curl -s -o /dev/null -w '%{http_code}' --max-time 15 "https://${HOST}/api/3rdparty/v1/messages" || true)"
   if [[ "$CODE" == "401" || "$CODE" == "200" ]]; then
     echo "    !! /api/3rdparty answered ${CODE} on the public host — it should not be routed at all"
     exit 1
