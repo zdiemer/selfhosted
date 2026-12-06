@@ -484,3 +484,10 @@ English films play without subtitles. This depends on files flagging the
 original audio as default, which arr's `audio-defaults` CronJob maintains
 (media/arr/README.md). These are per-user settings in Jellyfin's database; a new
 user starts with Jellyfin's defaults and needs the same two settings.
+
+Exception, at the owner's request (2026-12-06): `zachd` uses subtitle mode
+**Always**, so English subtitles come on for English films too, whenever the
+file has an English track. Bazarr fetches English sidecars only for
+non-English audio, so an English film is subtitled only if the release carries
+English subtitles. If those are image-based (PGS), clients that can't draw
+them make Jellyfin burn them in, which is a full transcode.
