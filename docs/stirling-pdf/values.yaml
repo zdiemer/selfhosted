@@ -47,9 +47,17 @@ stirling:
 
   # Extra env vars passed straight to the container. See:
   #   https://docs.stirlingpdf.com/Configuration/
-  extraEnv: {}
-  # extraEnv:
-  #   SYSTEM_MAXFILESIZE: "100"   # MB
+  # Maps to settings.yml's `endpoints.toRemove` (Stirling binds SCREAMING_SNAKE
+  # env to the same keys as SYSTEM_* above). Disables the website→PDF converter,
+  # CVE-2026-71270: an unauthenticated-at-the-app SSRF in POST
+  # /api/v1/convert/url/pdf — the WeasyPrint subprocess fetches an attacker URL,
+  # and unlike its sibling html/markdown converters it never got the
+  # SsrfProtectionService guard. No upstream fix exists. Authelia forward-auth
+  # (auth.forwardAuth) and the egress NetworkPolicy already contain it; removing
+  # the endpoint entirely is the belt-and-braces mitigation the CVE advises until
+  # a patch ships. We render no URLs to PDF here, so nothing legitimate is lost.
+  extraEnv:
+    ENDPOINTS_TOREMOVE: "url-to-pdf"
 
 persistence:
   # /configs holds settings.yml, custom pipelines, generated JWT/signing keys,
