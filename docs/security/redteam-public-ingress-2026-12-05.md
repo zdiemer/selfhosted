@@ -66,10 +66,13 @@ accepts only Cloudflare ranges.
    empty — the exploit needs an admin-provisioned account. Residual is an *authed* local-file-read +
    mem-DoS for an account-holder. Actions: keep account sharing tight, and bump the image pin when
    upstream patches. Optional controlled-canary repro on the external pass.
-5. **Still open:** G2 (minor `/api/enrichment` queue abuse); gamedex's own ingress also lacks the
-   rule-4 marker (it is deliberately public-read) — a small follow-up. **And the external black-box
-   pass** (`recon-external.sh` from an off-tailnet VPS) is still pending — it turns the remaining
-   code/config hypotheses into confirmed findings, incl. the forward-auth bypass test (**C3**) and the
+5. **gamedex rule-4 marker — DONE.** gamedex's own public ingress lacked the
+   `ingress.zachd/public-unauthenticated` marker too (deliberately public-read, no forward-auth in
+   front). Added it (gamedex#31), deployed as helm revision 645, marker verified live on the Ingress
+   object with `games.diemer.codes` still 200; pinned selfhosted#123. Image unchanged (v1.89.6).
+6. **Still open:** G2 (minor `/api/enrichment` queue abuse). **And the external black-box pass**
+   (`recon-external.sh` from an off-tailnet VPS) is still pending — it turns the remaining code/config
+   hypotheses into confirmed findings, incl. the forward-auth bypass test (**C3**) and the
    direct-origin checks.
 
 ---
@@ -385,7 +388,7 @@ credentialed phase.
 
 ## Appendix 2 — gamedex unauthenticated surface
 
-**Host.** `games.diemer.codes` → CF tunnel → Traefik → `games/gamedex` (`registry.zachd.duckdns.org/zdiemer/gamedex:v1.89.5`, FastAPI/uvicorn `:8080`). **No edge auth** (the ingress-policy rule-4 gap).
+**Host.** `games.diemer.codes` → CF tunnel → Traefik → `games/gamedex` (`registry.zachd.duckdns.org/zdiemer/gamedex`, FastAPI/uvicorn `:8080`). **No edge auth** — this is intended (see mitigating context), and as of 2026-12-06 it is *declared*: the ingress now carries `ingress.zachd/public-unauthenticated: "true"` (gamedex#31), so what was a silent rule-4 policy gap is now an explicit, audited exposure.
 
 **Mitigating context.** gamedex *does* authenticate at the app layer: a single-admin **session cookie** (`gamedex_session`), seeded once from `ADMIN_INITIAL_PASSWORD`, enforced by a `require_admin` dependency. Every state-changing route (`POST/PUT/PATCH/DELETE` on games, edits, prefs, platforms, translations, `shelf/cover`, `enrichment/override`, `refresh`) is `require_admin`. So the missing edge gate does **not** expose the admin/write surface — the app closes it. The unauthenticated reads that remain are mostly **intended-public** (it's a public game collection): `/api/data`, `/api/catalogue`, `/api/games/meta`, the daily games (`dexle`/`hilo`/`picross`). `GET /api/nas` and `/api/romm` deliberately withhold file paths from anonymous callers; `POST /api/nas` is **`X-Nas-Token`-gated and fails shut** if the token is unset. Good data-minimization overall — which is what makes the one real finding stand out.
 
