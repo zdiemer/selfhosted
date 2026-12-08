@@ -9,10 +9,9 @@ driving it:
 | `selfhosted-secrets-backup` | Sun 03:00 | age-encrypted archive + vault dump to `//192.168.4.36/backups/selfhosted-secrets` |
 | `selfhosted-submodules-sync` | daily 04:30 | move submodule pins to the commits the cluster is actually running |
 | `selfhosted-versions-report` | Sat 07:00 | node-lane staleness report (apt/kernel/k3s/tailscale) → versions-report ConfigMap (status.diemer.codes panel) + pinned GitHub issue |
-| `selfhosted-trading-watchdog` | Mon–Fri 17:00 | dead-man's switch: fail (→ SMS) if the trading agent's journal repo stopped moving (see `scripts/trading-watchdog.sh`) |
 
 All run `OnFailure=selfhosted-alert@%n.service`, but only the secrets backup
-and the trading watchdog page (ntfy `alerts` first, SMS fallback on publish
+pages (ntfy `alerts` first, SMS fallback on publish
 failure); `PAGE_UNITS` in `scripts/notify-failure.sh` is the list. The others
 log to the journal. A reference that stops resolving still pages, one step
 later: the Sunday backup refuses to write a partial archive.
