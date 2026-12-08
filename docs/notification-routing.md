@@ -15,7 +15,7 @@ alerts a day, almost all routine.
 | Node down 10 min; public hostname down 10 min; tunnel down; whole-cluster telemetry gone | Pod, Deployment, StatefulSet, DaemonSet and CronJob churn; OOMs; failed Jobs; 5xx |
 | Disk, volume or Postgres SSD filling; weekly backup overdue; secrets backup failed | Messaging gateway, notification-path and metrics-pipeline health; Arr |
 | TLS, Tailscale key and Claude token deadlines; NVMe overheating | CrowdSec bans of known scanner scenarios (the ban is the response) |
-| SMS handset down 15 min (Talaria customer SMS depends on it); trading watchdog | secrets-check, submodules-sync and versions-report failures |
+| SMS handset down 15 min (Talaria customer SMS depends on it) | secrets-check, submodules-sync and versions-report failures |
 | Talaria: three or more sources failing at once, or queued work with no worker | Single-source Talaria failures, queue backlogs, every recovery message |
 
 Grafana's list lives in `infra/grafana-dashboards/notification_policy.py`
@@ -28,7 +28,7 @@ Subscribe on `https://ntfy.zachd.duckdns.org`.
 
 | Source | Topic | Delivery owner |
 |---|---|---|
-| Secrets backup and trading watchdog failures (other timers: journal only) | `alerts` | Local sender and relay |
+| Secrets backup failures (other timers: journal only) | `alerts` | Local sender and relay |
 | CrowdSec remediation for scenarios not on the routine list | `security` | Aggregate for five minutes or 20 alerts; routine scanners stay silent |
 | Talaria fleet outage or lost queue consumers | `talaria` | Talaria monitor; one message per incident, four-hour reminders |
 | Talaria customer listings and verification | SMS only | SMS relay; no ntfy route |

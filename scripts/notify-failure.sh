@@ -25,14 +25,14 @@ UNIT="${1:-unknown.service}"
 ENV_FILE="${ALERT_ENV:-$HOME/.config/selfhosted/alert.env}"
 
 # Only these failures reach a phone: the weekly secrets backup (the only copy
-# of the vault outside 1Password) and the trading dead-man's switch. The rest
+# of the vault outside 1Password). The trading dead-man's switch paged too
+# until the agent was retired on 2026-12-08. The rest
 # stay in the journal. secrets-check ran hourly into ntfy for a whole day on
 # 2026-11-29 over one stale reference, and submodules-sync and versions-report
 # failures are bookkeeping. A reference that stops resolving is still caught:
 # it makes Sunday's backup refuse to write a partial archive, which pages.
 PAGE_UNITS=(
   selfhosted-secrets-backup.service
-  selfhosted-trading-watchdog.service
 )
 if [[ " ${PAGE_UNITS[*]} " != *" ${UNIT} "* ]]; then
   echo "notify-failure: ${UNIT} failed; not a paging unit, see journalctl --user -u ${UNIT}" >&2

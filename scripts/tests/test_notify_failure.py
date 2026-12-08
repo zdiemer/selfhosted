@@ -29,7 +29,7 @@ class NotifyFailure(unittest.TestCase):
                 self.assertNotIn('sms-relay', result.stderr)
 
     def test_paging_units_reach_the_relay(self):
-        for unit in ('selfhosted-secrets-backup.service', 'selfhosted-trading-watchdog.service'):
+        for unit in ('selfhosted-secrets-backup.service',):
             with self.subTest(unit=unit):
                 result = run(unit)
                 self.assertNotIn('not a paging unit', result.stderr)

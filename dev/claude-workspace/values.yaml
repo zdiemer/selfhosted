@@ -438,10 +438,9 @@ happy:
 
 journal:
   # A read-only web view of the trading journal (journal/, baked at
-  # /opt/journal-viewer). The trading agent runs headless on the gateway
-  # schedules below and reports to Signal once a week; this is where the detail
-  # it deliberately doesn't send goes — the per-run entries, positions.md, the
-  # SPY benchmark, and the commit log that doubles as its heartbeat.
+  # /opt/journal-viewer): the per-run entries, positions.md, the SPY benchmark
+  # and the commit log. The agent was retired on 2026-12-08 and nothing writes
+  # here any more; the viewer stays up as the record of what it did.
   #
   # It reads `dir` straight off the same $HOME PVC the agent writes, so there
   # is nothing to sync and nothing to keep fresh. Read-only in the container
@@ -633,82 +632,11 @@ messaging:
   # that ends with no text sends nothing, so a schedule is quiet unless it has
   # something to say. Occurrences missed while the pod is down are skipped,
   # not caught up. Cron is five-field, evaluated in `timezone`.
-  schedules:
-    # Hourly through the session, not twice a day: the account has margin
-    # enabled (2026-08-31) and can now round-trip intraday, so the tactical
-    # sleeve needs a look often enough to actually manage a same-day position.
-    # 9:45 skips the opening auction; the 15:30 run below is the last one.
-    # Medium effort here and high at the close — the intraday runs are mostly
-    # reconcile-and-check, the close run writes the weekly report.
-    - name: trading-hourly
-      cron: "45 9-14 * * 1-5"
-      timezone: America/New_York
-      cwd: /home/node/code/trading
-      session: trading
-      fresh: true
-      effort: medium
-      prompt: >-
-        Scheduled intraday trading run. Follow CLAUDE.md in this directory:
-        read positions.md and the latest journal, reconcile against the live
-        book, manage the tactical sleeve against its written levels, check
-        the Kalshi book and hunt it, act where the theses or new edge say to,
-        journal and push. Send nothing
-        unless a failure or a big-move trigger fires — routine trades go in
-        Friday's weekly report, not to the phone. To send, put [[notify]] on
-        its own line in your final message; without it nothing is delivered,
-        so end a routine run with no text rather than a sign-off.
-    - name: trading-close
-      cron: "30 15 * * 1-5"
-      timezone: America/New_York
-      cwd: /home/node/code/trading
-      session: trading
-      fresh: true
-      effort: high
-      prompt: >-
-        Scheduled pre-close trading run. Follow CLAUDE.md in this directory:
-        manage the book before the 4pm bell (fills, invalidations, planned
-        exits, any same-day tactical position that must not carry overnight),
-        journal and push. Sending requires [[notify]] on its own line in your
-        final message — text without it is discarded. If today is Friday, the
-        weekly report always goes out, so it MUST carry that marker.
-        Otherwise send nothing unless a failure or big-move trigger fires.
-    # Crypto (Robinhood has no 24-hour equity trading here) and Kalshi
-    # prediction markets (a separate $50 account since 2026-11-29) are the
-    # lanes open while the equity market is shut, so they get the overnight and
-    # weekend slots. Same cwd and session slot as the market-hours runs: one
-    # journal, just different lanes open. The names keep "crypto" so the
-    # gateway's per-schedule state carries over.
-    - name: trading-crypto-evening
-      cron: "0 20 * * 1-5"
-      timezone: America/New_York
-      cwd: /home/node/code/trading
-      session: trading
-      fresh: true
-      effort: medium
-      prompt: >-
-        Evening run. Follow CLAUDE.md in this directory. Equities and options
-        are closed, so two lanes are open. Crypto: check any crypto position
-        against its written stop, target and time stop, and hunt for swing
-        setups worth taking overnight. Kalshi: check open contracts and resting
-        orders, then hunt for markets that clear the edge bar. Journal both,
-        including the Kalshi line, and push.
-        Send nothing unless a failure or big-move trigger fires, and to send
-        put [[notify]] on its own line — unmarked text is not delivered.
-    - name: trading-crypto-weekend
-      cron: "0 10,18 * * 6,0"
-      timezone: America/New_York
-      cwd: /home/node/code/trading
-      session: trading
-      fresh: true
-      effort: medium
-      prompt: >-
-        Weekend run. Follow CLAUDE.md in this directory. The equity market is
-        closed all weekend, so crypto and Kalshi are the lanes open. Manage any
-        crypto position against its written levels, and check Kalshi contracts
-        and resting orders. Hunt both for setups; a weekend run is not a
-        formality. Journal both, including the Kalshi line, and push. Send nothing
-        unless a failure or big-move trigger fires, and to send put [[notify]]
-        on its own line — unmarked text is not delivered.
+  # Empty since 2026-12-08: the Robinhood trading agent that motivated this
+  # feature was retired (it lost ~60% of what went in). Its four entries
+  # (trading-hourly/-close/-crypto-evening/-crypto-weekend) are in git history
+  # if a schedule is ever wanted again; the shape is one list item per run.
+  schedules: []
   bash:
     # `!bash <cmd>` — a shell command straight from chat, no model in the loop.
     # For the cheap questions (`kubectl get pods`) where a whole claude run plus

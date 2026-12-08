@@ -366,11 +366,11 @@ deploy/claude-workspace` — same session-death caveat.
 agent's journal (`journal/` in this chart, baked to `/opt/journal-viewer`,
 served by one bun container).
 
-The trading agent runs on the gateway schedules below and, by design, says
-almost nothing: routine runs are silent and the only scheduled message is
-Friday's weekly report (`trading/CLAUDE.md`, "Reporting — one message a
-week"). Everything it *doesn't* send still gets written down. This is where
-you read it.
+The trading agent was retired on 2026-12-08 (its gateway schedules are gone
+and `trading/CLAUDE.md` now opens with a do-not-trade notice). Nothing writes
+to the journal any more; the viewer stays up as the record of what it did.
+While it ran, routine runs were silent and the only scheduled message was
+Friday's weekly report, so this was where the detail went.
 
 - **Front page**: the last `journal.recent` runs (8 = a market day of hourly
   runs plus yesterday's tail), newest first, each collapsible, the latest one
