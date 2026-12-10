@@ -632,11 +632,45 @@ messaging:
   # that ends with no text sends nothing, so a schedule is quiet unless it has
   # something to say. Occurrences missed while the pod is down are skipped,
   # not caught up. Cron is five-field, evaluated in `timezone`.
-  # Empty since 2026-12-08: the Robinhood trading agent that motivated this
-  # feature was retired (it lost ~60% of what went in). Its four entries
-  # (trading-hourly/-close/-crypto-evening/-crypto-weekend) are in git history
-  # if a schedule is ever wanted again; the shape is one list item per run.
-  schedules: []
+  # The Robinhood trading agent that motivated this feature was retired on
+  # 2026-12-08 (it lost ~60% of what went in); its four entries are in git
+  # history.
+  schedules:
+    # The ideas agent (private github.com/zdiemer/ideas, cloned at
+    # ~/code/ideas). Each night it reads what changed across every repo under
+    # ~/code, takes a deep look at one of them in rotation, and writes at most
+    # three ideas, with evidence, for those repos or for new projects. It
+    # commits a night log every run. It is read-only toward every other repo:
+    # its CLAUDE.md says so, and its .claude/settings.json allows writes only
+    # inside ~/code/ideas, so anything else hits a prompt nobody answers at 2am.
+    # Silent; the Friday digest below is the only message it sends.
+    - name: ideas-nightly
+      cron: "0 2 * * *"
+      timezone: America/Los_Angeles
+      cwd: /home/node/code/ideas
+      session: ideas
+      fresh: true
+      effort: medium
+      prompt: >-
+        Scheduled nightly ideas run. Follow CLAUDE.md in this directory:
+        bin/ideas.py changes, tonight's deep look at the repo bin/ideas.py next
+        names, at most three ideas with evidence (zero is fine), tonight's log
+        in nights/, bin/ideas.py record, commit and push. Never write outside
+        this repo. Send nothing: end with no text unless the run itself failed,
+        and then put [[notify]] on its own line and say what broke.
+    - name: ideas-digest
+      cron: "0 17 * * 5"
+      timezone: America/Los_Angeles
+      cwd: /home/node/code/ideas
+      session: ideas
+      fresh: true
+      effort: medium
+      prompt: >-
+        Friday ideas digest. Follow the "Friday digest" section of CLAUDE.md in
+        this directory: pick the top three new ideas from this week, write
+        digests/, commit and push, then send them. The message is delivered
+        only if [[notify]] is on its own line in your final text; if nothing
+        is worth sending, end with no text.
   bash:
     # `!bash <cmd>` — a shell command straight from chat, no model in the loop.
     # For the cheap questions (`kubectl get pods`) where a whole claude run plus
