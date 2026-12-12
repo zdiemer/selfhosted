@@ -49,8 +49,32 @@ restarts this registry; CA rotation additionally needs every node's trust update
 
 ## Storage
 
-Keep the existing 200Gi capacity; do not shrink it during upgrades. Tag deletion
-is enabled, but deleting a manifest does not reclaim blobs until registry garbage
-collection runs. GC requires a deliberate stopped/read-only maintenance window;
-normal deployment does not delete images or data. Incomplete uploads expire after
-a week. Successful pulls/pushes are quiet; authentication failures remain logged.
+The claim is 300Gi (grown online from 200Gi on 2026-12-12; `truenas-iscsi` is
+thin-provisioned, so the size is a ceiling, not a reservation). Never shrink it.
+Tag deletion is enabled, but deleting a manifest does not reclaim blobs until
+registry garbage collection runs. GC requires a deliberate stopped/read-only
+maintenance window; normal deployment does not delete images or data. Incomplete
+uploads expire after a week. Successful pulls/pushes are quiet; authentication
+failures remain logged.
+
+### Pruning
+
+Every build pushes a new tag and nothing expires them, so the volume fills
+(it crossed the 85% alert at 176GiB). The 2026-12-12 prune went to 72GiB:
+
+1. Inventory every `repo tag digest` from the blob store, plus every
+   `zdiemer/` image and imageID referenced by pods, ReplicaSets, Deployments,
+   StatefulSets, DaemonSets, Jobs and CronJobs.
+2. Keep the newest 10 tags per repo **by digest**, plus every referenced tag
+   and digest, plus every child manifest of a kept index. Delete the rest by
+   digest through the API (`DELETE /v2/<repo>/manifests/<digest>`). There is no
+   delete-by-tag here, and a digest shared with a kept tag would untag it too;
+   that is how `fsu-pybank` lost every tag once.
+3. Delete orphaned untagged revisions (overwritten tags) the same way. Do not
+   use `garbage-collect --delete-untagged`; it has a history of removing the
+   platform manifests under a multi-arch index.
+4. HEAD every in-use tag and every blob it references before stopping anything.
+5. Scale the Deployment to 0, run `registry garbage-collect` in a one-off Job
+   with the same config and claim (dry-run first), and scale back to 1. It took
+   2 minutes for ~7,000 blobs. Nodes already have their images cached, so only
+   new pulls wait.
