@@ -186,6 +186,9 @@ schedules:
   - name: infra
     namespace: infra
     schedule: "30 1 * * 6"
+    # restic was OOMKilled at 1Gi indexing the ~176GiB registry-data volume
+    # (reproduced 2026-12-12); the weekly infra backup had failed since Dec 5.
+    memoryLimit: 2Gi
   - name: happy
     namespace: happy
     schedule: "0 2 * * 6"
