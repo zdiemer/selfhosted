@@ -287,6 +287,33 @@ variant (849 cues vs 739, speaker labels added); both open at `00:00:00,613`
 and close at `00:47:03,607`. Picking the "wrong" one costs you `[Narrator]`
 tags, not sync.
 
+### Remote clients, and the per-user bitrate cap (2026-12-13)
+
+Jellyfin decides "remote" by client IP, and it never sees a real one: every
+request reaches it through Traefik from a `10.42.x` address (klipper-lb SNATs
+the DuckDNS path before Traefik, so `KnownProxies` would not help). With the
+default `LocalNetworkSubnets` (all RFC1918), every client looked local, no
+remote cap applied, and the official iOS app asked for its LAN maximum: HEVC
+re-encoded to **27 Mbps** H.264, more than a remote phone could pull. The
+result was the spinning wheel.
+
+So Dashboard → Networking → LAN networks is set to `192.168.4.0/24` only.
+Everything arriving via the cluster now counts as remote, at home too.
+`/System/Endpoint` through the public hostname returns `IsInNetwork: false`.
+That changes nothing by itself, because the global
+`RemoteClientBitrateLimit` stays `0`. It only makes the **per-user** remote
+cap (Users → *user* → "Internet streaming bitrate limit") take effect:
+
+| User | Remote cap | Why |
+|---|---|---|
+| `masterncommander` | 8 Mbps | official iOS app, remote; buffered at 27 Mbps |
+| everyone else | none | |
+
+Every user has remote access allowed. That is required, because no client
+counts as local any more, so a user without it would be locked out. Both
+settings live in `/config` on the PVC, not in this chart. Re-check them
+after a restore or a major upgrade.
+
 ### Transcode cache growth
 
 `EnableSegmentDeletion` is **off**, which is why `/cache` grows the way
