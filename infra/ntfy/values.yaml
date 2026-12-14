@@ -106,6 +106,24 @@ ingress:
   tls:
     enabled: true
 
+# Publish-only paths on a public Cloudflare tunnel hostname, for publishers
+# outside the tailnet (the private host above resolves to a tailnet address).
+# Each topic is routed as Exact /<topic> (the publish path) and nothing else,
+# so no subscription or account endpoint is reachable here. Give each topic
+# its own write-only vault user scoped to that topic alone (see `users`).
+# The hostname must already be a tunnel public hostname pointed at Traefik with
+# Host preserved; notify.diemer.codes is (sms-relay's Grafana webhook).
+publicPublish:
+  host: notify.diemer.codes
+  topics:
+    # whatnow.gg production errors (the droplet is not on the tailnet).
+    - whatnowgg
+  maxBodyBytes: 16384
+  rateLimit:
+    average: 10
+    period: 1m
+    burst: 5
+
 # NOT behind Authelia forward-auth, and that is a decision rather than an
 # omission: every client here is an API client. The phone apps send
 # `Authorization: Bearer`, `curl` publishes with basic auth, and Grafana posts
