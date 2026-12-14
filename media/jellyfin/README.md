@@ -287,32 +287,45 @@ variant (849 cues vs 739, speaker labels added); both open at `00:00:00,613`
 and close at `00:47:03,607`. Picking the "wrong" one costs you `[Narrator]`
 tags, not sync.
 
-### Remote clients, and the per-user bitrate cap (2026-12-13)
+### Remote clients, and why there is no bitrate cap (2026-12-14)
 
-Jellyfin decides "remote" by client IP, and it never sees a real one: every
-request reaches it through Traefik from a `10.42.x` address (klipper-lb SNATs
-the DuckDNS path before Traefik, so `KnownProxies` would not help). With the
-default `LocalNetworkSubnets` (all RFC1918), every client looked local, no
-remote cap applied, and the official iOS app asked for its LAN maximum: HEVC
-re-encoded to **27 Mbps** H.264, more than a remote phone could pull. The
-result was the spinning wheel.
+Remote viewers use `https://jellyfin.diemer.codes`. Caddy on the
+`egress-sfo3` droplet (`infra/egress-droplet`) terminates TLS and proxies over
+Tailscale to the `jellyfin-lan` NodePort (`:30096`, `externalTrafficPolicy:
+Cluster`). `jellyfin.zachd.duckdns.org` is tailnet-only. Either way Jellyfin
+sees a `10.42.x` source address, never the viewer's.
 
-So Dashboard → Networking → LAN networks is set to `192.168.4.0/24` only.
-Everything arriving via the cluster now counts as remote, at home too.
-`/System/Endpoint` through the public hostname returns `IsInNetwork: false`.
-That changes nothing by itself, because the global
-`RemoteClientBitrateLimit` stays `0`. It only makes the **per-user** remote
-cap (Users → *user* → "Internet streaming bitrate limit") take effect:
+Dashboard → Networking → LAN networks is `192.168.4.0/24` only. Every client
+therefore counts as **remote**, at home too, and `/System/Endpoint` returns
+`IsInNetwork: false`. On its own that changes nothing: the global and every
+per-user `RemoteClientBitrateLimit` are `0`. What it does do is make a per-user
+"Internet streaming bitrate limit" take effect if one is ever set. Every user
+must keep remote access allowed, or they are locked out.
 
-| User | Remote cap | Why |
-|---|---|---|
-| `masterncommander` | 8 Mbps | official iOS app, remote; buffered at 27 Mbps |
-| everyone else | none | |
+**Don't reach for a cap when a remote iPhone "plays, then spins".** On
+2026-12-13 `masterncommander` (official iOS app 1.8.0) reported exactly that.
+An 8 Mbps cap was set on the theory that 27 Mbps transcodes outran the link.
+The cap didn't help, and Caddy's access log (`/var/log/caddy/access.log` on the
+droplet, JSON) disproved the theory:
 
-Every user has remote access allowed. That is required, because no client
-counts as local any more, so a user without it would be locked out. Both
-settings live in `/config` on the PVC, not in this chart. Re-check them
-after a restore or a major upgrade.
+- Each 3 s HLS segment (~650 KB) was delivered in ~0.07 s.
+- `/Playback/BitrateTest` measured ~100 Mbps.
+- The player went quiet for 10+ s at a time with segments already buffered.
+- After a resume (`-ss 00:06:03`, ffmpeg restart) it fetched two segments and
+  never asked for another.
+
+That is the AVPlayer wedge from
+[Pause/resume stutter](#pauseresume-stutter-and-video-freezing-while-audio-keeps-playing),
+not bandwidth. The fix is the client: Swiftfin on the VLCKit player, which
+direct-plays. A cap actively works against that, because it forces a
+re-encode of any file above it, so it was removed.
+
+To diagnose the next one, read Caddy's log before touching settings. Segment
+`duration` near zero with gaps between requests means the client is stalling.
+Long durations mean the network or the transcoder is the bottleneck.
+
+The network setting and the user policies live in `/config` on the PVC, not in
+this chart.
 
 ### Transcode cache growth
 
