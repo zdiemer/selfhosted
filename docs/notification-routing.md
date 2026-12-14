@@ -36,6 +36,7 @@ Subscribe on `https://ntfy.zachd.duckdns.org`.
 | Node outage (ten minutes, per node, including cordoned nodes) | `alerts` | Grafana `sh-node-notready`; replaces Talaria SMS task |
 | Grafana rules on the `PAGE` list | `alerts` | `ntfy-primary` webhook to relay; every other rule is dashboard-only |
 | Claude workspace login expiry (refresh token, seven-day window) | `alerts` | `claude-workspace-token-expiry` CronJob; daily, stateless, silent outside the window |
+| whatnow.gg production errors (deduplicated in the app) | `whatnowgg` | The whatnow app on its droplet, via `notify.diemer.codes/whatnowgg` with the scoped `whatnowgg` user |
 | ntfy explicitly unavailable for five minutes | Email | Grafana Cloud `notification-path-email` |
 
 All Talaria listing notifications, verification codes, and admin messages retain
@@ -62,10 +63,17 @@ The existing home Cloudflare Tunnel exposes this route:
 | No TLS Verify | On, matching the tunnel-origin TLS setup |
 | Interactive Access login | None; the webhook requires a dedicated bearer credential |
 
-Route through Traefik. It exposes only `/api/v1/grafana`, with a 64 KiB body
-limit and rate limit of 30 requests/minute, burst 10. The app accepts POST only
-and checks the dedicated credential. This hostname does not expose the SMS API
-or ntfy subscriptions. Keep ntfy's private hostname separate.
+Route through Traefik. It exposes two things:
+
+- `/api/v1/grafana` to sms-relay, with a 64 KiB body limit and rate limit of
+  30 requests/minute, burst 10. The app accepts POST only and checks the
+  dedicated credential.
+- `/whatnowgg` (Exact) to ntfy, from `infra/ntfy`'s `publicPublish`, with a
+  16 KiB body limit and 10 requests/minute, burst 5. The only credential that
+  can publish there is the `whatnowgg` user, write-only on that one topic.
+
+This hostname does not expose the SMS API or ntfy subscriptions. Keep ntfy's
+private hostname separate.
 
 The tunnel hostname normally creates its DNS record; if managing DNS separately,
 point the proxied record to the existing tunnel UUID target. No webhook credential

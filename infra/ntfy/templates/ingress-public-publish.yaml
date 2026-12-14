@@ -1,0 +1,79 @@
+{{- with .Values.publicPublish }}
+{{- if and .host .topics }}
+{{/*
+Publish-only paths for named topics on a public Cloudflare tunnel hostname.
+
+WHY
+ntfy.zachd.duckdns.org resolves to a tailnet address, so a publisher outside
+the tailnet (the whatnow.gg droplet) cannot reach it. This routes /<topic>
+for the listed topics, Exact match, on the tunnel hostname: the publish
+endpoint. Nothing else on ntfy is routed here: no subscription paths
+(/<topic>/json, /sse, /ws, /raw), no account API, no web app assets. A GET on
+the bare topic path only returns the web app's HTML shell. Keep the private
+hostname for everything else.
+
+HOW IT IS AUTHENTICATED (why public-unauthenticated is honest)
+ntfy's deny-all ACL. Each listed topic should have its own vault user that is
+write-only on that topic alone, so a leaked publisher credential can post to
+one topic and read nothing.
+
+Buffering caps the body (ntfy has no per-route limit of its own) and the rate
+limit is a brute-force and runaway-publisher brake. TLS ends at Cloudflare's
+edge, as for every tunnel host.
+*/}}
+apiVersion: traefik.io/v1alpha1
+kind: Middleware
+metadata:
+  name: {{ include "ntfy.fullname" $ }}-publish-limits
+  labels:
+    {{- include "ntfy.labels" $ | nindent 4 }}
+spec:
+  buffering:
+    maxRequestBodyBytes: {{ .maxBodyBytes }}
+---
+apiVersion: traefik.io/v1alpha1
+kind: Middleware
+metadata:
+  name: {{ include "ntfy.fullname" $ }}-publish-rate
+  labels:
+    {{- include "ntfy.labels" $ | nindent 4 }}
+spec:
+  rateLimit:
+    average: {{ .rateLimit.average }}
+    period: {{ .rateLimit.period }}
+    burst: {{ .rateLimit.burst }}
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: {{ include "ntfy.fullname" $ }}-publish
+  labels:
+    {{- include "ntfy.labels" $ | nindent 4 }}
+  annotations:
+    traefik.ingress.kubernetes.io/router.entrypoints: websecure
+    traefik.ingress.kubernetes.io/router.tls: "true"
+    ingress.zachd/tls-terminates-at-edge: "true"
+    # Declared for infra/ingress-policy: no forward-auth on purpose. ntfy's
+    # per-topic ACL is the gate — see above.
+    ingress.zachd/public-unauthenticated: "true"
+    traefik.ingress.kubernetes.io/router.middlewares: {{ $.Release.Namespace }}-{{ include "ntfy.fullname" $ }}-publish-limits@kubernetescrd,{{ $.Release.Namespace }}-{{ include "ntfy.fullname" $ }}-publish-rate@kubernetescrd
+spec:
+  ingressClassName: {{ $.Values.ingress.className }}
+  rules:
+    - host: {{ .host | quote }}
+      http:
+        paths:
+          {{- range .topics }}
+          {{- if not (regexMatch "^[A-Za-z0-9_-]{1,64}$" .) }}
+          {{- fail (printf "publicPublish.topics: %q is not a valid ntfy topic" .) }}
+          {{- end }}
+          - path: /{{ . }}
+            pathType: Exact
+            backend:
+              service:
+                name: {{ include "ntfy.fullname" $ }}
+                port:
+                  number: {{ $.Values.service.port }}
+          {{- end }}
+{{- end }}
+{{- end }}

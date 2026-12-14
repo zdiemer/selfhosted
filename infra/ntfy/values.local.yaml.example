@@ -25,3 +25,13 @@ ntfy:
       access:
         - topic: "*"
           permission: write-only
+
+    # whatnow.gg production errors, published from the droplet through the
+    # public path (publicPublish in values.yaml). Scoped to its one topic: this
+    # credential lives on a host outside the cluster.
+    - name: whatnowgg
+      role: user
+      password: "..."
+      access:
+        - topic: whatnowgg
+          permission: write-only

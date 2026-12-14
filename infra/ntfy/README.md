@@ -33,12 +33,13 @@ anyone on the internet can publish to and read from — including reading every
 notification the cluster has sent, since topics are just strings and there is
 nothing secret about guessing one.
 
-So there are exactly two accounts, seeded from the vault:
+So the accounts are seeded from the vault:
 
 | User | Role | Can do |
 |---|---|---|
 | `zach` | admin | read-write on every topic, including ones that don't exist yet |
 | `alerts` | user | **write-only** on `*` |
+| `whatnowgg` | user | **write-only** on `whatnowgg` only (whatnow.gg production errors) |
 
 `alerts` is the credential every automated publisher holds. Write-only is the
 point of it: a leaked publisher credential should be able to send a
@@ -82,6 +83,24 @@ they can't render.
 
 ntfy's own deny-all ACL is the gate instead, and unlike a wrapped app it is one
 the clients were designed for.
+
+## Public publish paths
+
+`ntfy.zachd.duckdns.org` resolves to a tailnet address, so a publisher outside
+the tailnet cannot reach it. `publicPublish` in `values.yaml` routes an Exact
+`/<topic>` path per listed topic on the Cloudflare tunnel hostname
+`notify.diemer.codes`, with a 16 KiB body cap and 10 requests/minute (burst 5).
+Nothing else is routed there: no subscription, account or web-app asset path.
+
+```bash
+curl -u whatnowgg:"$PW" -H "Title: test" -d "hello" https://notify.diemer.codes/whatnowgg
+```
+
+Each public topic gets its own vault user, write-only on that topic alone, so
+the credential that lives on an outside host can post to one topic and read
+nothing. To add a topic: add it to `publicPublish.topics`, add the scoped user
+to the vault item, run `./upgrade.sh`. The tunnel hostname already points at
+Traefik with Host preserved, so no Cloudflare change is needed.
 
 ## Users are seeded, not clicked
 
