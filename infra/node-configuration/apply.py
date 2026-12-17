@@ -184,13 +184,29 @@ print('networkmanager: k8s interfaces unmanaged, %d cni0 ports kept%s'
 # behind, needed an etcd snapshot from ubuntu-5, and stayed NotReady for 25 h.
 # Read-only: drift is reported, never "fixed" here. Pin the address with a DHCP
 # reservation on the router (or a reviewed static netplan), then re-run.
+# The source check alone is not enough: an `ip route replace ... src` stopgap
+# makes it pass until the next reboot or lease change, so a hand-added
+# secondary InternalIP or any other address on the interface is drift too.
 ADDRESS_CODE = """
-import subprocess, sys
+import json, subprocess, sys
 want = sys.argv[1]
 route = subprocess.check_output(['ip', '-4', 'route', 'get', '1.1.1.1'], text=True).split()
-src = route[route.index('src') + 1]
+src, dev = route[route.index('src') + 1], route[route.index('dev') + 1]
+info = json.loads(subprocess.check_output(['ip', '-4', '-j', 'addr', 'show', 'dev', dev]))[0]['addr_info']
+held = [a for a in info if a.get('scope') == 'global']
+mine = [a for a in held if a['local'] == want]
+problems = []
 if src != want:
-    print('node address: DRIFT default source %s, Kubernetes InternalIP %s' % (src, want))
+    problems.append('default source ' + src)
+if not mine:
+    problems.append('InternalIP not on ' + dev)
+elif mine[0].get('secondary'):
+    problems.append('InternalIP is a secondary address')
+others = [a['local'] for a in held if a['local'] != want]
+if others:
+    problems.append(dev + ' also holds ' + ','.join(others))
+if problems:
+    print('node address: DRIFT (InternalIP %s): %s' % (want, '; '.join(problems)))
 else:
     print('node address: ' + src)
 """
