@@ -53,6 +53,13 @@ hand-added secondary address, which a reboot or `netplan apply` drops. The
 check also flags an InternalIP held only as a secondary, or any other IPv4 on
 the interface, so a live `ip route replace ... src` stopgap does not hide drift.
 
+`CI_NODES` (`zachd-ubuntu-laptop`, `-laptop-2`) are labelled
+`infra.zachd.dev/ci-runner=preferred` and tainted with the same key as
+`PreferNoSchedule`. The label is what `infra/actions-runner` runner pods prefer.
+The taint steers other new pods elsewhere without evicting anything, so the
+laptops keep room for CI bursts. Removing a node from `CI_NODES` clears both on
+the next `--apply`.
+
 The maintenance Job pins `nodeName`, bypassing the scheduler, so on a node whose
 CPU requests are fully allocated the kubelet rejects it with `OutOfcpu` and the
 run stops at that node. Free capacity there, or run the step's embedded code

@@ -80,6 +80,22 @@ a cold cache every job.
 share nodes with everything else. talaria's "5000 categories in under 15ms"
 came in at 17.
 
+## Where runners land
+
+Runner pods prefer the two older laptops (`zachd-ubuntu-laptop`,
+`-laptop-2`). `infra/node-configuration` labels them `infra.zachd.dev/ci-runner=preferred`
+and taints them `PreferNoSchedule` with the same key. Runner pods prefer the
+label and tolerate the taint, and long-lived workloads drift off. It keeps CI
+bursts off the memory-tight servers. Both are soft: with the laptops full or
+down, a runner schedules on a server rather than queueing.
+
+talaria opts out (`preferCiNodes: false`). Its 8Gi limit is above a laptop's
+~6.4Gi allocatable, so a heavy Frontend Checks run could push the whole laptop
+out of memory. laptop-6 is left out because it is on Wi-Fi and gets unplugged.
+
+Jobs there run on 2015-16 mobile CPUs, so expect them to be slower than on the
+servers.
+
 ## Failure modes
 
 - **Jobs sit on "Waiting for a runner"** with listeners Running: the PAT has
@@ -88,6 +104,9 @@ came in at 17.
   different ARC versions. `upgrade.sh` pins both to `ARC_VERSION`.
 - **A runner pod is Pending**: `resources.requests` don't fit; maxRunners ×
   requests is the worst case per repo.
+- **A runner landed on a server while the laptops were idle**: check
+  `kubectl get node -l infra.zachd.dev/ci-runner`. An empty result means
+  node-configuration has not been applied there.
 
 ## Network boundary
 

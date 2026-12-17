@@ -12,6 +12,15 @@ from node_exec import node_session
 LABEL = 'infra.zachd.dev/memory-tier'
 THRESHOLD = 6 * 1024**3
 
+# Nodes that host GitHub Actions runner pods (infra/actions-runner). The label is
+# what runner pods prefer; the PreferNoSchedule taint steers every long-lived
+# workload elsewhere, so CI bursts have room without starving anything. Both are
+# soft: a runner still falls back to a server when these are busy or down, and
+# nothing is evicted. laptop-6 is left out on purpose: it is on Wi-Fi and gets
+# unplugged, which would kill jobs mid-run.
+CI_KEY = 'infra.zachd.dev/ci-runner'
+CI_NODES = {'zachd-ubuntu-laptop', 'zachd-ubuntu-laptop-2'}
+
 
 def memory_bytes(value):
     for suffix, multiplier in [('Ki', 1024), ('Mi', 1024**2), ('Gi', 1024**3)]:
@@ -219,6 +228,23 @@ def internal_ip(node):
     raise RuntimeError(f"{node['metadata']['name']}: no IPv4 InternalIP")
 
 
+def apply_ci_role(node):
+    """Label and taint CI_NODES, and clear both from any node no longer in it."""
+    name = node['metadata']['name']
+    has_label = CI_KEY in node['metadata'].get('labels', {})
+    has_taint = any(t['key'] == CI_KEY for t in node['spec'].get('taints') or [])
+    if name in CI_NODES:
+        subprocess.run(['kubectl', 'label', 'node', name, f'{CI_KEY}=preferred', '--overwrite'], check=True)
+        subprocess.run(['kubectl', 'taint', 'node', name, f'{CI_KEY}=preferred:PreferNoSchedule', '--overwrite'],
+                       check=True)
+        print(f'  ci-runner: labelled and tainted {CI_KEY}=preferred:PreferNoSchedule', flush=True)
+        return
+    if has_label:
+        subprocess.run(['kubectl', 'label', 'node', name, f'{CI_KEY}-'], check=True)
+    if has_taint:
+        subprocess.run(['kubectl', 'taint', 'node', name, f'{CI_KEY}-'], check=True)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--apply', action='store_true', help='write labels and persistent host sysctl')
@@ -236,7 +262,7 @@ def main():
         tier = 'low' if memory_bytes(node['status']['capacity']['memory']) < THRESHOLD else 'standard'
         print(f'{name}: {LABEL}={tier}; vm.max_map_count >= 262144; tailscale accept-dns=false; '
               'host resolv.conf -> resolved upstreams; NetworkManager leaves k8s interfaces; '
-              'source address == InternalIP', flush=True)
+              'source address == InternalIP' + ('; ci-runner node' if name in CI_NODES else ''), flush=True)
         if args.apply:
             with node_session(name) as execute:
                 result = execute(['python3', '-c', HOST_CODE]).decode().strip()
@@ -259,6 +285,7 @@ def main():
                 if 'DRIFT' in result:
                     drift.append(name)
             subprocess.run(['kubectl', 'label', 'node', name, f'{LABEL}={tier}', '--overwrite'], check=True)
+            apply_ci_role(node)
     if drift:
         raise SystemExit('address drift on: ' + ', '.join(drift) + ' -- pin with a DHCP reservation, see README')
 

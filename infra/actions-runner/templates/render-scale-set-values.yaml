@@ -39,6 +39,23 @@ template:
             readOnly: true
         resources:
           {{- toYaml $r.resources | nindent 10 }}
+    {{- if $r.preferCiNodes }}
+    # See runners.preferCiNodes in values.yaml.
+    affinity:
+      nodeAffinity:
+        preferredDuringSchedulingIgnoredDuringExecution:
+          - weight: 100
+            preference:
+              matchExpressions:
+                - key: infra.zachd.dev/ci-runner
+                  operator: In
+                  values: [preferred]
+    tolerations:
+      - key: infra.zachd.dev/ci-runner
+        operator: Equal
+        value: preferred
+        effect: PreferNoSchedule
+    {{- end }}
     volumes:
       - name: buildkit-client
         secret:
