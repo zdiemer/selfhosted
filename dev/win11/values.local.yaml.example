@@ -30,7 +30,7 @@ unattend:
 #     # One repo, or several — a runner registers against a single scope and a
 #     # personal account has no org scope, so each repo gets its own agent and
 #     # its own service in the guest. All of them answer to RUNNER_LABELS.
-#     GITHUB_REPO: "romnas,vxp,zodemu"
+#     GITHUB_REPO: "romnas,zodemu"
 #     # Fine-grained PAT, "Only select repositories" = every repo above,
 #     # Repository permissions -> Administration: Read and write. That is all
 #     # runner registration needs. The same shape infra/actions-runner uses.

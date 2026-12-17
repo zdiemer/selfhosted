@@ -14,7 +14,7 @@ agent installed inside the guest, registered as a service, long-lived.
 
 WHY ONE AGENT PER REPO. A runner registers against exactly one scope. A
 personal account has no org scope, so the only scope available is the repo --
-there is no way to make a single agent serve romnas, vxp and zodemu. Each repo
+there is no way to make a single agent serve romnas and zodemu. Each repo
 therefore gets its own install directory under C:\actions-runner and its own
 service (config.cmd names it actions.runner.<owner>-<repo>.<name>, so the names
 never collide). They share the machine, the toolchains and the Defender
@@ -30,7 +30,7 @@ cluster.
 
 Expected environment (set from provision.env in values):
   GITHUB_OWNER              required   e.g. zdiemer
-  GITHUB_REPO               required   one repo, or several: "romnas,vxp,zodemu"
+  GITHUB_REPO               required   one repo, or several: "romnas,zodemu"
   GITHUB_TOKEN              required   fine-grained PAT, Administration: RW on
                                        every repo listed above
   PROVISION_TOOLCHAINS      optional   comma-separated: msvc, rust, dotnet
@@ -304,6 +304,18 @@ foreach ($repo in $repos) {
   Write-Host ''
   Write-Host "=== $owner/$repo ==="
   $root = Join-Path $base $repo
+
+  # Never on a PUBLIC repo: a fork's pull request is untrusted code, and here it
+  # would run in this guest, inside the cluster. vxp went public while listed.
+  # The repo page answers an anonymous request 200 when public and 404 when
+  # private; anything else is not proof, so stop.
+  try {
+    Invoke-WebRequest -Uri "https://github.com/$owner/$repo" -Method Head -UseBasicParsing -TimeoutSec 15 | Out-Null
+    Write-Warning "$owner/$repo is PUBLIC -- skipped. Take it out of GITHUB_REPO."
+    continue
+  } catch {
+    if (-not ($_.Exception.Response -and [int]$_.Exception.Response.StatusCode -eq 404)) { throw }
+  }
 
   # "Already configured" is checked against the SERVER, not just the local
   # file. GitHub deletes a registration that has not connected in a while, and
