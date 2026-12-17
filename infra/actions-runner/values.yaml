@@ -52,6 +52,15 @@ runners:
   # (README), which needs no daemon on the runner. Turn on per repo only for a
   # workflow that runs plain `docker build` / `docker run`.
   dind: false
+  # Placement. Runner pods prefer nodes labelled infra.zachd.dev/ci-runner and
+  # tolerate that key's PreferNoSchedule taint, both set by
+  # infra/node-configuration (CI_NODES: the two older laptops). Runners suit
+  # them: ephemeral, idle at zero, and image builds already run on buildkitd, so
+  # a pod mostly checks out, installs and tests. Losing a laptop mid-job costs a
+  # re-run. Preferred, not required: when the laptops are full or down, jobs
+  # fall back to the servers instead of queueing. Expect jobs there to be slower
+  # (2015-16 mobile CPUs).
+  preferCiNodes: true
   resources:
     requests:
       cpu: 500m
@@ -68,6 +77,11 @@ repos:
     overrides:
       # Four jobs per run; let two of them run side by side.
       maxRunners: 3
+      # Stays on the servers. Its 8Gi limit is above a laptop's ~6.4Gi
+      # allocatable, and Frontend Checks has needed more than 4Gi, so a heavy
+      # run there could push the whole laptop out of memory. Without the
+      # toleration the CI nodes' taint also steers it away.
+      preferCiNodes: false
       # Frontend Checks (vite build + tsc + vitest) was OOMKilled at 4Gi.
       resources:
         requests:
