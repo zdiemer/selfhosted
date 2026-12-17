@@ -283,7 +283,7 @@ self-hosted GitHub Actions runner. Turn it on with the `provision` block in
 **One agent per repo.** A runner registers against exactly one scope, and a
 personal account has no org scope, so there is no way to make a single agent
 serve several repos. `GITHUB_REPO` therefore takes a list
-(`"romnas,vxp,zodemu"`) and the script installs one agent per entry — its own
+(`"romnas,zodemu"`) and the script installs one agent per entry — its own
 directory under `C:\actions-runner\<repo>` and its own service, since
 `config.cmd` names the service `actions.runner.<owner>-<repo>.<name>`. They
 share the machine and every toolchain on it, and all of them answer to
@@ -302,7 +302,9 @@ persist into the next job. That is tolerable for a private repo running its own
 code. **Never point a public repo at it** — a pull request from a fork is
 untrusted code, and here it would run on a persistent box inside the cluster.
 Same rule `infra/actions-runner`'s `values.yaml` argues at length, with less
-margin for error because nothing gets torn down afterwards.
+margin for error because nothing gets torn down afterwards. A repo's visibility can
+change after it is listed (vxp went public), so `actions-runner.ps1` checks each
+repo anonymously and skips any that answers as public.
 
 What the script does, and why each part is there:
 
@@ -339,7 +341,7 @@ opt-in:
 |---|---|---|
 | `msvc` | VS Build Tools, C++ workload: `link.exe` and the Windows SDK | anything native; `rustc` finds it by itself through `vswhere`, so no step has to source vcvars |
 | `rust` | `rustup` + stable-msvc, with `CARGO_HOME`/`RUSTUP_HOME` under `C:\rust` (machine-wide, because the service account is not the account that installed it) | zodemu's release build |
-| `dotnet` | the .NET 8 SDK in `C:\Program Files\dotnet` | vxp's CI |
+| `dotnet` | the .NET 8 SDK in `C:\Program Files\dotnet` | nothing now (was vxp's CI; vxp is public, so it is off the runner list) |
 
 ### Two things to set before it will work
 

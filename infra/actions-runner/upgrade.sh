@@ -72,6 +72,19 @@ echo "==> 3/3 scale sets"
 # The repo list and each repo's values are rendered out of this very chart, so
 # values.yaml is the single place the fleet is described.
 REPOS="$(helm template "$HERE" -f "$VALUES" --set render=repos -s templates/render-repos.yaml | sed -n 's/^  - //p')"
+# Refuse a PUBLIC repo (values.yaml: PUBLIC REPOS ARE DELIBERATELY ABSENT).
+# Visibility changes after a repo is listed: vxp went public with a scale set
+# still pointed at it. The repo page answers an anonymous request 200 when
+# public and 404 when private; anything else is not proof, so stop.
+OWNER="$(awk '/^  owner:/{print $2; exit}' "$VALUES")"
+for REPO in $REPOS; do
+  code="$(curl -s -o /dev/null -w '%{http_code}' --max-time 15 "https://github.com/${OWNER}/${REPO}" || true)"
+  case "$code" in
+    404) ;;
+    200) echo "FAIL: ${OWNER}/${REPO} is public; take it out of repos in values.yaml" >&2; exit 1 ;;
+    *)   echo "FAIL: cannot tell whether ${OWNER}/${REPO} is private (HTTP ${code})" >&2; exit 1 ;;
+  esac
+done
 for REPO in $REPOS; do
   echo "    arc-${REPO}  (https://github.com/$(awk '/^  owner:/{print $2; exit}' "$VALUES")/${REPO})"
   helm upgrade --install "arc-${REPO}" "${OCI}/gha-runner-scale-set" --version "$ARC_VERSION" \
