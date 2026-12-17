@@ -30,6 +30,34 @@ redirected. The switch refuses anything but the stock resolved symlink, checks
 an upstream answers first, checks again after, and restores the previous link
 on failure. Canary one node first: `apply.py --apply --node <name>`.
 
+It writes `/etc/NetworkManager/conf.d/90-selfhosted-k8s-unmanaged.conf` so
+NetworkManager never manages `cni0`, `flannel*` or pod `veth*` interfaces, and
+applies it with `nmcli general reload conf` (no NetworkManager restart). Without
+it, anything that restarts NetworkManager (`netplan apply`, a package upgrade)
+detaches every pod's veth from `cni0`: the node stays Ready while every pod on
+it loses networking (zachd-ubuntu-5, 2026-12-17). The step fails if a surviving
+veth leaves the bridge or NetworkManager still reports a Kubernetes interface
+as managed. Until it has run on a node, do not `netplan apply` or restart
+NetworkManager there.
+
+Last, it checks read-only that each node's default-route source address is its
+Kubernetes InternalIP, and exits non-zero naming any node that drifted. Etcd
+peer certificates and `infra/host-containment` allowlists are keyed to that
+address. A control-plane node sourcing from another address keeps its
+established etcd streams but cannot open new ones, so a lagging peer never
+receives the snapshot it needs to rejoin. On 2026-12-16 zachd-ubuntu-3 stayed
+NotReady for 25 h that way: zachd-ubuntu-5 sourced from a fresh DHCP lease
+(`.29`) with `.21` hand-added as a secondary after the 2026-12-03 reboot. Every
+node uses DHCP; pin each node's address with a router reservation, never a
+hand-added secondary address, which a reboot or `netplan apply` drops. The
+check also flags an InternalIP held only as a secondary, or any other IPv4 on
+the interface, so a live `ip route replace ... src` stopgap does not hide drift.
+
+The maintenance Job pins `nodeName`, bypassing the scheduler, so on a node whose
+CPU requests are fully allocated the kubelet rejects it with `OutOfcpu` and the
+run stops at that node. Free capacity there, or run the step's embedded code
+over `tailscale ssh root@<node> 'python3 -'` (zachd-ubuntu-1, 2026-12-17).
+
 This replaces Talaria's node-labeler CronJob and privileged Elasticsearch init
 container. Provision these prerequisites before deploying Talaria on new nodes.
 Legacy `talaria.io/memory-tier` labels can remain during migration; consumers now
