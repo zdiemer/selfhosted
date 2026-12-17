@@ -126,6 +126,82 @@ if not any(answers(n) for n in active) or any(n.startswith('127.') for n in acti
 print('host dns: upstream ' + ','.join(active) + ('' if before != UPSTREAM else ' (unchanged)'))
 """
 
+# NetworkManager must never own Kubernetes interfaces. Every node runs netplan's
+# NetworkManager renderer, and NM "assumes" cni0, flannel.1 and each pod's veth
+# as external devices. When NM restarts -- `netplan apply`, a package upgrade --
+# it tears those down: on 2026-12-17 a `netplan apply` on zachd-ubuntu-5
+# detached every pod veth from cni0, and every pod on the node lost networking
+# while the node itself stayed Ready. Marking them unmanaged makes NM leave
+# them alone. `nmcli general reload conf` re-reads the setting without a
+# restart; the step proves NM now reports them unmanaged and that no pod lost
+# its cni0 port, and fails loudly otherwise.
+NM_CODE = """
+import shutil, subprocess
+from pathlib import Path
+if not shutil.which('nmcli') or subprocess.run(['systemctl', 'is-active', '--quiet', 'NetworkManager']).returncode:
+    print('networkmanager: not running')
+    raise SystemExit
+PATH = Path('/etc/NetworkManager/conf.d/90-selfhosted-k8s-unmanaged.conf')
+CONTENT = ('# Managed by selfhosted/infra/node-configuration\\n'
+           '[keyfile]\\n'
+           'unmanaged-devices=interface-name:cni0;interface-name:flannel*;interface-name:veth*\\n')
+
+def k8s(device):
+    return device == 'cni0' or device.startswith(('flannel', 'veth'))
+
+def cni_ports():
+    r = subprocess.run(['ip', '-o', 'link', 'show', 'master', 'cni0'], capture_output=True, text=True)
+    return {l.split(':')[1].strip().split('@')[0] for l in r.stdout.splitlines()}
+
+def exists(link):
+    return subprocess.run(['ip', 'link', 'show', link], capture_output=True).returncode == 0
+
+before = cni_ports()
+changed = not PATH.exists() or PATH.read_text() != CONTENT
+if changed:
+    PATH.write_text(CONTENT)
+    PATH.chmod(0o644)
+    subprocess.run(['nmcli', 'general', 'reload', 'conf'], check=True)
+devices = subprocess.check_output(['nmcli', '-t', '-f', 'DEVICE,STATE', 'device'], text=True)
+managed = [d for d, _, s in (l.rpartition(':') for l in devices.splitlines()) if k8s(d) and s != 'unmanaged']
+# A pod deleted meanwhile takes its veth with it; only a surviving veth that
+# left the bridge means NM touched pod networking.
+lost = sorted(p for p in before - cni_ports() if exists(p))
+if lost:
+    raise SystemExit('networkmanager: FAILED veths detached from cni0: ' + ','.join(lost))
+if managed:
+    raise SystemExit('networkmanager: FAILED still managed: ' + ','.join(managed))
+print('networkmanager: k8s interfaces unmanaged, %d cni0 ports kept%s'
+      % (len(cni_ports()), '' if changed else ' (unchanged)'))
+"""
+
+# A node must originate traffic from its Kubernetes InternalIP. Etcd peer
+# certificates and infra/host-containment's allowlists are keyed to that
+# address, so a node that sources from anything else can still dial out on
+# established streams but cannot open new peer connections. zachd-ubuntu-5
+# took a fresh DHCP lease (.29) on its 2026-12-03 reboot with .21 hand-added as
+# a secondary; nothing noticed until 2026-12-16, when zachd-ubuntu-3 fell
+# behind, needed an etcd snapshot from ubuntu-5, and stayed NotReady for 25 h.
+# Read-only: drift is reported, never "fixed" here. Pin the address with a DHCP
+# reservation on the router (or a reviewed static netplan), then re-run.
+ADDRESS_CODE = """
+import subprocess, sys
+want = sys.argv[1]
+route = subprocess.check_output(['ip', '-4', 'route', 'get', '1.1.1.1'], text=True).split()
+src = route[route.index('src') + 1]
+if src != want:
+    print('node address: DRIFT default source %s, Kubernetes InternalIP %s' % (src, want))
+else:
+    print('node address: ' + src)
+"""
+
+
+def internal_ip(node):
+    for address in node['status']['addresses']:
+        if address['type'] == 'InternalIP' and ':' not in address['address']:
+            return address['address']
+    raise RuntimeError(f"{node['metadata']['name']}: no IPv4 InternalIP")
+
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
@@ -138,11 +214,13 @@ def main():
         missing = set(args.node) - {n['metadata']['name'] for n in nodes}
         if missing:
             raise SystemExit('unknown node(s): ' + ', '.join(sorted(missing)))
+    drift = []
     for node in nodes:
         name = node['metadata']['name']
         tier = 'low' if memory_bytes(node['status']['capacity']['memory']) < THRESHOLD else 'standard'
         print(f'{name}: {LABEL}={tier}; vm.max_map_count >= 262144; tailscale accept-dns=false; '
-              'host resolv.conf -> resolved upstreams', flush=True)
+              'host resolv.conf -> resolved upstreams; NetworkManager leaves k8s interfaces; '
+              'source address == InternalIP', flush=True)
         if args.apply:
             with node_session(name) as execute:
                 result = execute(['python3', '-c', HOST_CODE]).decode().strip()
@@ -156,7 +234,17 @@ def main():
                 if not result.startswith('host dns: upstream'):
                     raise RuntimeError(f'{name}: host DNS switch failed: {result}')
                 print(f'  {result}', flush=True)
+                result = execute(['python3', '-c', NM_CODE]).decode().strip()
+                if not result.startswith('networkmanager: ') or 'FAILED' in result:
+                    raise RuntimeError(f'{name}: NetworkManager step failed: {result}')
+                print(f'  {result}', flush=True)
+                result = execute(['python3', '-c', ADDRESS_CODE, internal_ip(node)]).decode().strip()
+                print(f'  {result}', flush=True)
+                if 'DRIFT' in result:
+                    drift.append(name)
             subprocess.run(['kubectl', 'label', 'node', name, f'{LABEL}={tier}', '--overwrite'], check=True)
+    if drift:
+        raise SystemExit('address drift on: ' + ', '.join(drift) + ' -- pin with a DHCP reservation, see README')
 
 
 if __name__ == '__main__':
