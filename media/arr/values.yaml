@@ -200,7 +200,7 @@ audioDefaults:
 bazarr:
   enabled: true
   image: lscr.io/linuxserver/bazarr
-  tag: "1.6.2"
+  tag: "1.6.3"
   port: 6767
   host: bazarr.zachd.duckdns.org
   configSize: 2Gi
@@ -223,7 +223,7 @@ backlogSearch:
 
 qbittorrent:
   image: lscr.io/linuxserver/qbittorrent
-  tag: "5.3.0"
+  tag: "5.3.1"
   port: 8080
   host: qbit.zachd.duckdns.org
   configSize: 2Gi
