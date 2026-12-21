@@ -52,6 +52,46 @@ Traefik watches the Secret and picks up a new certificate **without
 restarting**, so the job deliberately does not trigger a rollout — restarting
 ingress to install a cert would give back the outage this exists to remove.
 
+## Further certificates
+
+`additionalCertificates` in `values.yaml` adds a certificate with its own
+CronJob (`traefik-certs-<name>`), lego state Secret
+(`traefik-certs-<name>-lego-state`) and TLS Secret. infra/traefik lists that
+Secret in its TLSStore's `certificates`, and Traefik serves it by SNI. The
+wildcard stays the store's default certificate.
+
+A host outside duckdns.org validates through **CNAME delegation**, with no API
+credential for its own zone. Two DNS-only records at that zone:
+
+| Record | Target |
+|---|---|
+| `<host>` | `zachd.duckdns.org` (tailnet-only, like every `*.zachd.duckdns.org`) |
+| `_acme-challenge.<host>` | `zachd.duckdns.org` |
+
+lego follows the `_acme-challenge` CNAME (pinned v4.35.2:
+`dns01.GetChallengeInfo` resolves the effective FQDN through CNAMEs unless
+`LEGO_DISABLE_CNAME_SUPPORT` is set), and the duckdns provider derives the
+account subdomain from that effective name, so the TXT lands on
+`zachd.duckdns.org` exactly as it does for the wildcard.
+
+**DuckDNS holds a single TXT value for the whole account.** Two challenges in
+flight at once overwrite each other, so every entry runs on its own day. The
+chart fails to render if two schedules are identical.
+
+`dev.talaria.deals` (the talaria-dev Tilt environment) is the first entry.
+First issuance, once its two CNAMEs resolve:
+
+```bash
+./upgrade.sh                       # installs traefik-certs-talaria-dev
+./upgrade.sh --run-now talaria-dev # issues talaria-dev-tls
+../traefik/upgrade.sh              # adds it to the TLSStore
+```
+
+To trial against Let's Encrypt staging, set that entry's `acme.server`. Before
+switching back, delete its state and TLS Secrets: lego keeps the staging
+certificate in its state, and `renew` will not replace a certificate that is
+not yet due.
+
 ## Order of operations
 
 ```bash
@@ -109,7 +149,8 @@ land in the same window as the change that can take all ingress down.
   burns rate limit.
 - **`concurrencyPolicy: Forbid`** — two legos racing on one account key is the
   failure this design exists to avoid.
-- **RBAC is scoped by `resourceNames`** to exactly the two Secrets. `create`
+- **RBAC is scoped by `resourceNames`** to exactly the two Secrets per
+  certificate. `create`
   cannot be restricted that way (no name exists at admission time), so it is a
   separate rule; `get`/`patch`/`update` are the narrow ones, and those are what
   an attacker would actually want in a namespace that also holds the DuckDNS

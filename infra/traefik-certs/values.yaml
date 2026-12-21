@@ -63,8 +63,8 @@ tokenSecret:
   name: duckdns-token
   key: token
 
-# Where the issued certificate lands. infra/traefik names this Secret in its
-# tlsStore, so the two must agree; renaming it on one side alone means Traefik
+# Where the wildcard lands. infra/traefik names this Secret as its tlsStore
+# default certificate, so the two must agree; renaming it on one side alone means Traefik
 # quietly falls back to its self-signed default certificate on every host.
 certSecret:
   name: traefik-wildcard-tls
@@ -83,6 +83,40 @@ schedule:
   activeDeadlineSeconds: 900
   successfulJobsHistoryLimit: 3
   failedJobsHistoryLimit: 3
+
+# Further certificates, each with its own CronJob, lego state Secret
+# (`traefik-certs-<name>-lego-state`) and TLS Secret. The fields mirror the
+# wildcard's above; `sans` and `acme.server` are optional. infra/traefik lists
+# each certSecret in its TLSStore so the right one is served by SNI.
+#
+# A name outside duckdns.org validates by CNAME delegation: point
+# `_acme-challenge.<host>` at `zachd.duckdns.org` (DNS-only) and lego follows it
+# (lego v4.35.2: dns01.GetChallengeInfo resolves EffectiveFQDN through CNAMEs
+# unless LEGO_DISABLE_CNAME_SUPPORT is set, and the duckdns provider derives the
+# account subdomain from that effective name). Nothing beyond the DuckDNS token
+# is needed — no API credential for the other zone.
+#
+# DuckDNS holds ONE TXT value for the whole account, so these must never run
+# while another entry's challenge is in flight. The chart refuses identical
+# schedules; keep them on different days.
+additionalCertificates:
+  # dev.talaria.deals, the talaria-dev Tilt environment. Tailnet-only: its
+  # public record is a DNS-only CNAME to zachd.duckdns.org, which infra/duckdns
+  # keeps on a node's 100.x address.
+  - name: talaria-dev
+    domains:
+      main: dev.talaria.deals
+    certSecret:
+      name: talaria-dev-tls
+    schedule:
+      # Thursday, three days clear of the wildcard's Monday run.
+      cron: "47 4 * * 4"
+    # For a first trial, uncomment to issue from Let's Encrypt staging. Before
+    # switching back, delete `traefik-certs-talaria-dev-lego-state` and
+    # `talaria-dev-tls`: lego keeps the staging cert in its state and `renew`
+    # will not replace a cert that is not yet due.
+    # acme:
+    #   server: https://acme-staging-v02.api.letsencrypt.org/directory
 
 images:
   # Does the ACME work. The binary lives at /lego, NOT on PATH — the image has

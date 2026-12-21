@@ -1,6 +1,6 @@
 {{/*
-The job reads and writes exactly two Secrets in this namespace: the lego state
-and the issued certificate. Scoped with resourceNames so a compromise of this
+Each job reads and writes exactly two Secrets in this namespace: its lego state
+and its issued certificate. Scoped with resourceNames so a compromise of this
 service account cannot read the DuckDNS token it is handed, Authelia's session
 secret, or anything else in kube-system — which is a busy namespace to be
 granted blanket secret access in.
@@ -32,8 +32,10 @@ rules:
   - apiGroups: [""]
     resources: ["secrets"]
     resourceNames:
-      - {{ include "traefik-certs.stateSecretName" . }}
-      - {{ include "traefik-certs.certSecretName" . }}
+      {{- range (include "traefik-certs.certificates" . | fromYaml).items }}
+      - {{ printf "%s-lego-state" .name }}
+      - {{ .certSecret }}
+      {{- end }}
     verbs: ["get", "patch", "update"]
 ---
 apiVersion: rbac.authorization.k8s.io/v1

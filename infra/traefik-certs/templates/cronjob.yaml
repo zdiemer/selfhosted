@@ -11,22 +11,24 @@ Nothing here touches a volume that outlives the pod, which is the entire point:
 the thing that renews the cluster's certificate must not be pinned to a node,
 because the node it is pinned to is the one you eventually need to drain.
 */}}
+{{- range $c := (include "traefik-certs.certificates" . | fromYaml).items }}
+---
 apiVersion: batch/v1
 kind: CronJob
 metadata:
-  name: {{ include "traefik-certs.fullname" . }}
-  namespace: {{ .Release.Namespace }}
+  name: {{ $c.name }}
+  namespace: {{ $.Release.Namespace }}
   labels:
-    {{- include "traefik-certs.labels" . | nindent 4 }}
+    {{- include "traefik-certs.labels" $ | nindent 4 }}
 spec:
-  schedule: {{ .Values.schedule.cron | quote }}
-  timeZone: {{ .Values.schedule.timeZone | default "America/Los_Angeles" | quote }}
-  concurrencyPolicy: {{ .Values.schedule.concurrencyPolicy }}
-  successfulJobsHistoryLimit: {{ .Values.schedule.successfulJobsHistoryLimit }}
-  failedJobsHistoryLimit: {{ .Values.schedule.failedJobsHistoryLimit }}
+  schedule: {{ $c.cron | quote }}
+  timeZone: {{ $.Values.schedule.timeZone | default "America/Los_Angeles" | quote }}
+  concurrencyPolicy: {{ $.Values.schedule.concurrencyPolicy }}
+  successfulJobsHistoryLimit: {{ $.Values.schedule.successfulJobsHistoryLimit }}
+  failedJobsHistoryLimit: {{ $.Values.schedule.failedJobsHistoryLimit }}
   jobTemplate:
     spec:
-      activeDeadlineSeconds: {{ .Values.schedule.activeDeadlineSeconds }}
+      activeDeadlineSeconds: {{ $.Values.schedule.activeDeadlineSeconds }}
       # One attempt. A failed renewal is not urgent — the existing cert has
       # weeks left by construction — and retrying an ACME order that failed
       # for a real reason just burns rate limit.
@@ -34,10 +36,10 @@ spec:
       template:
         metadata:
           labels:
-            {{- include "traefik-certs.selectorLabels" . | nindent 12 }}
+            {{- include "traefik-certs.selectorLabels" $ | nindent 12 }}
         spec:
           restartPolicy: Never
-          serviceAccountName: {{ include "traefik-certs.fullname" . }}
+          serviceAccountName: {{ include "traefik-certs.fullname" $ }}
           securityContext:
             runAsNonRoot: true
             runAsUser: 1000
@@ -52,7 +54,7 @@ spec:
             # Absent on the very first run, which is not an error: the issue
             # step below branches on whether a certificate came back.
             - name: restore
-              image: {{ .Values.images.kubectl }}
+              image: {{ $.Values.images.kubectl }}
               command:
                 - /bin/sh
                 - -ec
@@ -70,12 +72,12 @@ spec:
                   fi
               env:
                 - name: STATE_SECRET
-                  value: {{ include "traefik-certs.stateSecretName" . }}
+                  value: {{ printf "%s-lego-state" $c.name }}
               volumeMounts:
                 - name: state
                   mountPath: /state
               resources:
-                {{- toYaml .Values.resources | nindent 16 }}
+                {{- toYaml $.Values.resources | nindent 16 }}
 
             # ---------------------------------------------------------------
             # 2. Issue or renew.
@@ -87,7 +89,7 @@ spec:
             # re-issue straight into the rate limit — so the branch is load
             # bearing, not defensive.
             - name: issue
-              image: {{ .Values.images.lego }}
+              image: {{ $.Values.images.lego }}
               command:
                 - /bin/sh
                 - -ec
@@ -103,20 +105,20 @@ spec:
                     declares --dns.resolvers as a StringSlice, and repeating it
                     is the form its own docs use.
                   */}}
-                  {{- range .Values.acme.resolvers }}
+                  {{- range $.Values.acme.resolvers }}
                          --dns.resolvers {{ . | quote }} \
                   {{- end }}
                          --domains "$MAIN_DOMAIN" \
-                  {{- range .Values.domains.sans }}
+                  {{- range $c.sans }}
                          --domains {{ . | quote }} \
                   {{- end }}
 
                   if [ -f "$CERT" ]; then
-                    echo "==> renewing if within {{ .Values.acme.renewDays }} days of expiry"
+                    echo "==> renewing if within {{ $.Values.acme.renewDays }} days of expiry"
                     # --no-random-sleep: the sleep exists to spread load from
                     # many hosts renewing on the same cron minute. There is one
                     # host here, and the wait only makes the job look hung.
-                    /lego "$@" renew --days {{ .Values.acme.renewDays }} --no-random-sleep
+                    /lego "$@" renew --days {{ $.Values.acme.renewDays }} --no-random-sleep
                   else
                     echo "==> no certificate in state; requesting a new one"
                     /lego "$@" run
@@ -126,27 +128,27 @@ spec:
                   ls -l /state/.lego/certificates/ | sed 's/^/    /'
               env:
                 - name: MAIN_DOMAIN
-                  value: {{ .Values.domains.main | quote }}
+                  value: {{ $c.main | quote }}
                 - name: ACME_EMAIL
-                  value: {{ .Values.acme.email | quote }}
+                  value: {{ $.Values.acme.email | quote }}
                 - name: ACME_SERVER
-                  value: {{ .Values.acme.server | quote }}
+                  value: {{ $c.server | quote }}
                 # lego's duckdns provider reads the token and its timing knobs
                 # from the environment; they are not CLI flags.
                 - name: DUCKDNS_TOKEN
                   valueFrom:
                     secretKeyRef:
-                      name: {{ .Values.tokenSecret.name }}
-                      key: {{ .Values.tokenSecret.key }}
+                      name: {{ $.Values.tokenSecret.name }}
+                      key: {{ $.Values.tokenSecret.key }}
                 - name: DUCKDNS_PROPAGATION_TIMEOUT
-                  value: {{ .Values.acme.propagationTimeout | quote }}
+                  value: {{ $.Values.acme.propagationTimeout | quote }}
                 - name: DUCKDNS_POLLING_INTERVAL
-                  value: {{ .Values.acme.pollingInterval | quote }}
+                  value: {{ $.Values.acme.pollingInterval | quote }}
               volumeMounts:
                 - name: state
                   mountPath: /state
               resources:
-                {{- toYaml .Values.resources | nindent 16 }}
+                {{- toYaml $.Values.resources | nindent 16 }}
 
           containers:
             # ---------------------------------------------------------------
@@ -160,7 +162,7 @@ spec:
             # that finds the Secret already there updates it instead of failing
             # — which is every run after the first.
             - name: publish
-              image: {{ .Values.images.kubectl }}
+              image: {{ $.Values.images.kubectl }}
               command:
                 - /bin/sh
                 - -ec
@@ -190,20 +192,21 @@ spec:
                   echo "==> done; Traefik will pick this up without a restart"
               env:
                 - name: MAIN_DOMAIN
-                  value: {{ .Values.domains.main | quote }}
+                  value: {{ $c.main | quote }}
                 - name: STATE_SECRET
-                  value: {{ include "traefik-certs.stateSecretName" . }}
+                  value: {{ printf "%s-lego-state" $c.name }}
                 - name: CERT_SECRET
-                  value: {{ include "traefik-certs.certSecretName" . }}
+                  value: {{ $c.certSecret }}
               volumeMounts:
                 - name: state
                   mountPath: /state
                 - name: tmp
                   mountPath: /tmp
               resources:
-                {{- toYaml .Values.resources | nindent 16 }}
+                {{- toYaml $.Values.resources | nindent 16 }}
           volumes:
             - name: state
               emptyDir: {}
             - name: tmp
               emptyDir: {}
+{{- end }}
