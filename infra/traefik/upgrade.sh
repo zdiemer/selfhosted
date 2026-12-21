@@ -79,6 +79,22 @@ echo "==> default certificate (${CERT_SECRET}):"
 kubectl -n "$HCC_NS" get secret "$CERT_SECRET" -o jsonpath='{.data.tls\.crt}' | base64 -d \
   | openssl x509 -noout -subject -enddate -ext subjectAltName 2>/dev/null | sed 's/^/    /'
 
+# Further SNI certificates. Traefik skips a missing one without affecting the
+# store, so this warns rather than refuses: the host just gets the wildcard
+# (a certificate error) until infra/traefik-certs issues it.
+STORE_CERTS="$(python3 -c "
+import yaml; print(' '.join(yaml.safe_load(open('${VALUES}')).get('storeCertificates') or []))")"
+for secret in $STORE_CERTS; do
+  if kubectl -n "$HCC_NS" get secret "$secret" >/dev/null 2>&1; then
+    echo "==> store certificate (${secret}):"
+    kubectl -n "$HCC_NS" get secret "$secret" -o jsonpath='{.data.tls\.crt}' | base64 -d \
+      | openssl x509 -noout -subject -enddate -ext subjectAltName 2>/dev/null | sed 's/^/    /'
+  else
+    echo "==> WARNING: store certificate ${secret} not in ${HCC_NS} yet; its host gets the wildcard."
+    echo "    Issue it with infra/traefik-certs/upgrade.sh --run-now <name>."
+  fi
+done
+
 # One namespace per project; created manually, never chart-managed.
 kubectl get namespace "$NAMESPACE" >/dev/null 2>&1 || kubectl create namespace "$NAMESPACE"
 

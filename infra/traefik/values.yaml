@@ -71,6 +71,17 @@ helmChart:
 defaultCertificate:
   secretName: traefik-wildcard-tls
 
+# Further certificates in the same TLSStore, served by SNI for the hosts they
+# name; everything else still gets the default above. Each is an
+# infra/traefik-certs `additionalCertificates` entry's `certSecret.name`, in
+# this namespace. Traefik 3.7 skips a listed Secret that does not exist yet
+# (logged, retried on the next config refresh) without touching the rest of
+# the store, but issue it first anyway: until then its host gets the wildcard,
+# which is a certificate error.
+storeCertificates:
+  # dev.talaria.deals, the talaria-dev Tilt environment (tailnet-only).
+  - talaria-dev-tls
+
 # ---------------------------------------------------------------------------
 # Scale
 # ---------------------------------------------------------------------------

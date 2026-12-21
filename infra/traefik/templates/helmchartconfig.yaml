@@ -91,6 +91,12 @@ spec:
       default:
         defaultCertificate:
           secretName: {{ .Values.defaultCertificate.secretName }}
+        {{- with .Values.storeCertificates }}
+        certificates:
+          {{- range . }}
+          - secretName: {{ . }}
+          {{- end }}
+        {{- end }}
     {{- if or .Values.httpsRedirect.enabled .Values.forwardedHeaders.trustedIPs .Values.rateLimit.enabled (and .Values.crowdsec.enabled .Values.crowdsec.entrypoint) }}
     ports:
       {{- if .Values.httpsRedirect.enabled }}
