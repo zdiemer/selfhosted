@@ -102,6 +102,27 @@ spec:
               chmod 700 /home/node/.local/share/muse
               mkdir -p /home/node/.config/selfhosted
               chmod 700 /home/node/.config/selfhosted
+              # A named kube context for the pod's own service account, so
+              # tools that check the context by name (talaria's Tiltfile
+              # allow_k8s_contexts) work here. Equivalent to the in-cluster
+              # config kubectl falls back to: tokenFile, not a copied token,
+              # because the projected token rotates. Only added when missing,
+              # current-context only when none is set, and never fatal — a bad
+              # ~/.kube/config must not keep the pod from starting.
+              sa=/var/run/secrets/kubernetes.io/serviceaccount
+              if [ -f "$sa/token" ] && ! kubectl config get-contexts claude-workspace >/dev/null 2>&1; then
+                {
+                  kubectl config set-cluster claude-workspace \
+                    --server=https://kubernetes.default.svc \
+                    --certificate-authority="$sa/ca.crt" >/dev/null &&
+                  kubectl config set users.claude-workspace.tokenFile "$sa/token" >/dev/null &&
+                  kubectl config set-context claude-workspace \
+                    --cluster=claude-workspace --user=claude-workspace >/dev/null &&
+                  { [ -n "$(kubectl config current-context 2>/dev/null)" ] ||
+                    kubectl config use-context claude-workspace >/dev/null; } &&
+                  chmod 600 /home/node/.kube/config
+                } || echo "init-home: could not add the claude-workspace kube context; continuing"
+              fi
               {{- if .Values.messaging.enabled }}
               # Signal registration + gateway state (session map, Baileys
               # auth keys). Both survive restarts on the PVC — losing either
