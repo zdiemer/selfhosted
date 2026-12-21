@@ -49,6 +49,13 @@ ARG BUILDKIT_VERSION=v0.32.2
 # Key expected at ~/.age/keys.txt via SOPS_AGE_KEY_FILE (see README).
 # renovate: datasource=github-releases depName=getsops/sops
 ARG SOPS_VERSION=v3.13.3
+# Tilt, so `tilt up` for talaria's talaria-dev environment runs here as well as
+# on a laptop or a node. The Tiltfile builds with buildctl when there is no
+# docker. The tarball is checksum-verified: bump TILT_SHA256 with the version,
+# from the release's checksums.txt (tilt.<version>.linux.x86_64.tar.gz).
+# renovate: datasource=github-releases depName=tilt-dev/tilt extractVersion=^v(?<version>.+)$
+ARG TILT_VERSION=0.38.0
+ARG TILT_SHA256=678bb3fbe9fe4ce6a62f67fd7c560cdc661b324a72e82cfd57e2e9b20ff03261
 # GitHub CLI — create repos, open PRs, and push from the workspace (Claude
 # scaffolds new app repos here). Auth is a one-time `gh auth login` persisted on
 # the home PVC under ~/.config/gh (see README "Cluster powers"), same shape as
@@ -180,6 +187,13 @@ RUN curl -fsSL -o /usr/local/bin/kubectl \
  && printf '#!/bin/sh\nexec /usr/local/bin/tailscale.real --socket=/tmp/tailscale/tailscaled.sock "$@"\n' \
         > /usr/local/bin/tailscale \
  && chmod 0755 /usr/local/bin/tailscale
+
+RUN curl -fsSL -o /tmp/tilt.tgz \
+        "https://github.com/tilt-dev/tilt/releases/download/v${TILT_VERSION}/tilt.${TILT_VERSION}.linux.x86_64.tar.gz" \
+ && echo "${TILT_SHA256}  /tmp/tilt.tgz" | sha256sum -c - \
+ && tar xzf /tmp/tilt.tgz -C /usr/local/bin tilt \
+ && chmod 0755 /usr/local/bin/tilt \
+ && rm -f /tmp/tilt.tgz
 
 # Muse itself. The checksum is verified rather than trusted: this comes off a
 # lookaside CDN with no signature, and the manifest that publishes the digest is

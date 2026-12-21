@@ -224,8 +224,14 @@ Three capabilities, three mechanisms:
 
 - **Deploy anything with helm/kubectl** — the pod's ServiceAccount is bound to
   **cluster-admin** (`rbac.clusterAdmin`, see the ⚠️ in values.yaml). kubectl
-  and helm pick up the in-cluster SA token automatically; there is no
-  kubeconfig file anywhere.
+  and helm pick up the in-cluster SA token automatically. `init-home` also
+  writes that same identity to `~/.kube/config` as the context
+  `claude-workspace` (CA plus `tokenFile`, so token rotation keeps working),
+  for tools that check a context by name, like talaria's Tiltfile. It only adds
+  the context when missing and never replaces an existing current-context.
+- **Run `tilt up`** — `tilt` is baked in (pinned, checksum-verified) for
+  talaria's `talaria-dev` environment, whose Tiltfile builds with buildctl when
+  there is no docker.
 - **Build + push images to the in-cluster registry** — `buildctl` against the in-cluster rootless
   buildkitd ([`infra/buildkit`](../../infra/buildkit/)); every per-chart
   `build.sh` falls back from docker to buildctl automatically. Push auth comes
