@@ -1,0 +1,94 @@
+# free-games-claimer: a daily CronJob that claims the free games on Epic Games,
+# Amazon Prime Gaming (now Amazon Luna) and GOG into the owner's accounts.
+# A PVC holds the browser profile, and a noVNC page behind Authelia is how you
+# log in, because nothing here stores a store password. See README.md.
+
+image:
+  repository: ghcr.io/vogler/free-games-claimer
+  # `dev`, not `latest`, and not pinned to a digest. `latest` is built from
+  # main, which has not moved since 2025-05 and still points Prime Gaming at
+  # the pre-Luna site (404s since Amazon's rebrand, upstream issue #557). dev
+  # has the Luna move and is where Epic's UI changes are tracked, commits most
+  # weeks. A scraper's breakage is fixed upstream, so a pinned digest would just
+  # keep it broken until someone bumped it by hand.
+  tag: "dev"
+  # Static tag, so the node must re-pull to see a newer dev build. Once a day
+  # is one registry round-trip.
+  pullPolicy: Always
+
+schedule:
+  # Daily, mid-afternoon Pacific. Epic rotates its giveaway on Thursdays at
+  # 08:00 PT, so this catches each one the same day. Luna drops a batch each
+  # month and GOG runs irregular giveaways, both of which last days to weeks,
+  # so daily is plenty.
+  cron: "30 14 * * *"
+  timeZone: America/Los_Angeles
+  # One browser profile on one RWO volume: never two runs at once.
+  concurrencyPolicy: Forbid
+  # A retry minutes later meets the same captcha or the same expired session.
+  # The retry that matters is tomorrow's run.
+  backoffLimit: 0
+  # Three stores, each of which may wait loginTimeoutSeconds for you to log in
+  # (see below), plus the claims themselves.
+  activeDeadlineSeconds: 5400
+  successfulJobsHistoryLimit: 3
+  failedJobsHistoryLimit: 3
+  startingDeadlineSeconds: 3600
+
+# Which claimers run, in order. Each is a script in the image's /fgc.
+# Upstream's default command runs these same three.
+stores:
+  - epic-games
+  - prime-gaming
+  - gog
+
+# How long each store waits for a manual login on the noVNC page when its
+# session has expired, before giving up for the day. Upstream's 180s default
+# assumes you are sitting at the machine. Here you see the job running and
+# open a URL, so allow 20 minutes per store.
+loginTimeoutSeconds: 1200
+
+# Plain env for the claimer. Upstream's README lists the options. Useful ones:
+#   GOG_NEWSLETTER: "1"   leave GOG's newsletter subscription alone
+#   PG_CLAIMDLC: "1"      also claim Prime in-game loot (experimental)
+#   EG_MOBILE: "0"        skip Epic's mobile-only giveaways
+#   DRYRUN: "1"           go through the motions, claim nothing
+# Never put a password, OTP key or NOTIFY URL here. Those belong in a vault
+# item (README "Automatic login").
+extraEnv: {}
+
+# The noVNC page for the in-browser login. Only reachable while a job pod is
+# running, since the claimer's pod is the only thing serving it.
+ingress:
+  enabled: true
+  className: traefik
+  host: freegames.zachd.duckdns.org
+  tls:
+    enabled: true
+
+auth:
+  # Behind Authelia (two_factor, the default policy), and that must stay true.
+  # Whoever reaches this page is driving a browser that is signed in to Epic,
+  # Amazon and GOG.
+  forwardAuth:
+    autheliaService: authelia
+    autheliaNamespace: auth
+    autheliaPort: 9091
+    autheliaPath: /api/authz/forward-auth
+
+service:
+  port: 6080
+
+persistence:
+  # Chromium profile (the store sessions), claimed-games JSON and screenshots.
+  # Not backed up: losing it costs one login per store.
+  size: 2Gi
+  storageClass: truenas-iscsi
+
+resources:
+  requests:
+    cpu: 250m
+    memory: 768Mi
+  limits:
+    cpu: "2"
+    memory: 3Gi

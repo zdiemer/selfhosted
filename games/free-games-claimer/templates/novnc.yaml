@@ -1,0 +1,96 @@
+{{- if .Values.ingress.enabled }}
+{{- $fa := .Values.auth.forwardAuth }}
+{{/*
+noVNC for logging in by hand. The Service selects the job pod, so it has
+endpoints only while a claim run is in progress; between runs the host returns
+a 503 from Traefik, which is expected.
+
+The page drives a browser that is signed in to three stores, so:
+  - the Ingress always carries the Authelia middleware (no toggle), and
+  - the NetworkPolicy admits only Traefik, so nothing else in the cluster can
+    reach the unauthenticated VNC ports directly.
+*/}}
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "fgc.fullname" . }}
+  labels:
+    {{- include "fgc.labels" . | nindent 4 }}
+spec:
+  selector:
+    {{- include "fgc.selectorLabels" . | nindent 4 }}
+  ports:
+    - name: novnc
+      port: {{ .Values.service.port }}
+      targetPort: novnc
+      protocol: TCP
+---
+apiVersion: traefik.io/v1alpha1
+kind: Middleware
+metadata:
+  name: {{ include "fgc.fullname" . }}-forwardauth
+  labels:
+    {{- include "fgc.labels" . | nindent 4 }}
+spec:
+  forwardAuth:
+    maxResponseBodySize: 1048576 # Bound Authelia responses; silence Traefik warning spam.
+    address: http://{{ $fa.autheliaService }}.{{ $fa.autheliaNamespace }}.svc.cluster.local:{{ $fa.autheliaPort }}{{ $fa.autheliaPath }}
+    trustForwardHeader: true
+    authResponseHeaders:
+      - Remote-User
+      - Remote-Groups
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: {{ include "fgc.fullname" . }}
+  labels:
+    {{- include "fgc.labels" . | nindent 4 }}
+  annotations:
+    traefik.ingress.kubernetes.io/router.entrypoints: websecure
+    traefik.ingress.kubernetes.io/router.tls: "true"
+    traefik.ingress.kubernetes.io/router.middlewares: {{ .Release.Namespace }}-{{ include "fgc.fullname" . }}-forwardauth@kubernetescrd
+spec:
+  ingressClassName: {{ .Values.ingress.className }}
+  rules:
+    - host: {{ .Values.ingress.host }}
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: {{ include "fgc.fullname" . }}
+                port:
+                  number: {{ .Values.service.port }}
+  {{- if .Values.ingress.tls.enabled }}
+  tls:
+    - hosts:
+        - {{ .Values.ingress.host }}
+  {{- end }}
+{{- end }}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ include "fgc.fullname" . }}-ingress
+  labels:
+    {{- include "fgc.labels" . | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      {{- include "fgc.selectorLabels" . | nindent 6 }}
+  policyTypes: [Ingress]
+  ingress:
+    {{- if .Values.ingress.enabled }}
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: traefik
+      ports:
+        - port: 6080
+          protocol: TCP
+    {{- end }}

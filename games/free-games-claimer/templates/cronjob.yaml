@@ -1,0 +1,106 @@
+{{/*
+The job pod is the whole app: it starts a VNC display, runs each store's
+claimer in a real (headed) Chromium, and exits.
+
+Manual run, e.g. to log in for the first time:
+  kubectl -n {{ .Release.Namespace }} create job --from=cronjob/{{ include "fgc.fullname" . }} fgc-manual-$(date +%s)
+then open https://{{ .Values.ingress.host }}/?autoconnect=true
+*/}}
+{{- if not .Values.stores }}
+{{- fail "stores is empty: the job would start a VNC display and claim nothing" }}
+{{- end }}
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: {{ include "fgc.fullname" . }}
+  labels:
+    {{- include "fgc.labels" . | nindent 4 }}
+spec:
+  schedule: {{ .Values.schedule.cron | quote }}
+  {{- with .Values.schedule.timeZone }}
+  timeZone: {{ . | quote }}
+  {{- end }}
+  concurrencyPolicy: {{ .Values.schedule.concurrencyPolicy }}
+  startingDeadlineSeconds: {{ .Values.schedule.startingDeadlineSeconds }}
+  successfulJobsHistoryLimit: {{ .Values.schedule.successfulJobsHistoryLimit }}
+  failedJobsHistoryLimit: {{ .Values.schedule.failedJobsHistoryLimit }}
+  jobTemplate:
+    spec:
+      backoffLimit: {{ .Values.schedule.backoffLimit }}
+      activeDeadlineSeconds: {{ .Values.schedule.activeDeadlineSeconds }}
+      template:
+        metadata:
+          labels:
+            {{- include "fgc.selectorLabels" . | nindent 12 }}
+        spec:
+          restartPolicy: Never
+          # No Kubernetes API access needed.
+          automountServiceAccountToken: false
+          securityContext:
+            seccompProfile:
+              type: RuntimeDefault
+          containers:
+            - name: claimer
+              image: "{{ .Values.image.repository }}:{{ .Values.image.tag }}"
+              imagePullPolicy: {{ .Values.image.pullPolicy }}
+              # Runs as root because the image installs its Chromium under
+              # /root/.cache and writes /fgc/data. With every capability
+              # dropped and no privilege escalation, being root here gives no
+              # extra power over files the process does not already own.
+              securityContext:
+                allowPrivilegeEscalation: false
+                capabilities:
+                  drop: ["ALL"]
+              # Upstream's default is `node epic-games; node prime-gaming; node gog`.
+              # `;` rather than `&&` keeps a broken store from skipping the
+              # rest. The job still fails if any store failed, so `kubectl get
+              # jobs` shows it.
+              #
+              # `yes ''` answers upstream's terminal prompts (email, password)
+              # with an empty line. An empty answer means "log in in the
+              # browser" (noVNC), which is the intended path here. Without a
+              # TTY, the prompt otherwise never resolves and the claimer hangs
+              # on it, so a browser login is never noticed and the run sits
+              # until activeDeadlineSeconds.
+              args:
+                - bash
+                - -c
+                - |
+                  rc=0
+                  {{- range .Values.stores }}
+                  echo "==> {{ . }}"
+                  yes '' | node {{ . }} || rc=1
+                  {{- end }}
+                  exit $rc
+              {{- $extra := .Values.extraEnv | default dict }}
+              env:
+                - name: LOGIN_TIMEOUT
+                  value: {{ .Values.loginTimeoutSeconds | quote }}
+                - name: TZ
+                  value: {{ .Values.schedule.timeZone | default "UTC" | quote }}
+                {{- range $k, $v := $extra }}
+                {{- if eq $k "LOGIN_TIMEOUT" }}{{ fail "set loginTimeoutSeconds, not extraEnv.LOGIN_TIMEOUT" }}{{ end }}
+                - name: {{ $k }}
+                  value: {{ $v | quote }}
+                {{- end }}
+              ports:
+                - name: novnc
+                  containerPort: 6080
+                  protocol: TCP
+              volumeMounts:
+                - name: data
+                  mountPath: /fgc/data
+                # Chromium's shared memory. The container default of 64Mi
+                # crashes tabs on heavy store pages.
+                - name: shm
+                  mountPath: /dev/shm
+              resources:
+                {{- toYaml .Values.resources | nindent 16 }}
+          volumes:
+            - name: data
+              persistentVolumeClaim:
+                claimName: {{ include "fgc.fullname" . }}-data
+            - name: shm
+              emptyDir:
+                medium: Memory
+                sizeLimit: 1Gi
