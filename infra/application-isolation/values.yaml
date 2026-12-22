@@ -215,6 +215,27 @@ extraEgress:
       protocol: TCP
     - port: 6443
       protocol: TCP
+- name: smitele-hirez-gate-api
+  namespace: discord
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: smitele-bot
+      app.kubernetes.io/component: hirez-gate
+  egress:
+  - to:
+    - ipBlock:
+        cidr: 10.43.0.1/32
+    - ipBlock:
+        cidr: 192.168.4.21/32
+    - ipBlock:
+        cidr: 192.168.4.25/32
+    - ipBlock:
+        cidr: 192.168.4.26/32
+    ports:
+    - port: 443
+      protocol: TCP
+    - port: 6443
+      protocol: TCP
 databases:
 - namespace: games
   app: romm
