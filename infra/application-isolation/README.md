@@ -14,7 +14,9 @@ reaches only Arr's FlareSolverr component on TCP 8191 for Mercari scraping and
 listing refreshes. Talaria's diagnostic
 workers additionally reach the Kubernetes API on the three declared servers;
 update those endpoint addresses when replacing control-plane nodes. RBAC limits
-those service accounts to Talaria's namespace. Ollama's ingress still selects
+those service accounts to Talaria's namespace. Smitele-bot's `hirez-gate`
+CronJob reaches the same servers to resume Hi-Rez-dependent CronJobs; its Role
+can only patch those named CronJobs in `discord`. Ollama's ingress still selects
 only the configured inference workers.
 
 Tika and Gotenberg retain their stricter no-egress policies. RomM, Bitmagnet,
