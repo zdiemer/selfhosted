@@ -1,0 +1,108 @@
+# free-games-claimer
+
+Claims the free games on **Epic Games**, **Amazon Prime Gaming** (now Amazon
+Luna) and **GOG** into the owner's accounts, once a day. It runs
+[vogler/free-games-claimer](https://github.com/vogler/free-games-claimer)
+as a CronJob in the `games` namespace.
+
+```
+CronJob 14:30 PT ──▶ job pod: TurboVNC display + headed Chromium
+                       node epic-games; node prime-gaming; node gog
+                       │
+                       ├── PVC /fgc/data: browser profile (the sessions),
+                       │   claimed-game JSON, screenshots
+                       └── :6080 noVNC ◀── Traefik ◀── Authelia ◀── you, to log in
+```
+
+## Nothing stores a password
+
+The chart has no secrets. Each store's session is a cookie in the Chromium
+profile on the PVC, and it gets there by logging in **once, by hand**, through
+the noVNC page while a job is running. Upstream refreshes the cookies on each
+run, so a session normally lasts for months.
+
+This is a deliberate choice. The automatic-login alternative (below) puts the
+Amazon password and its TOTP seed in the cluster. Amazon is a payment
+account, so keeping them out is worth one manual login now and then. It also
+helps on Epic, which often answers a scripted login from a container with an
+hCaptcha that the script cannot solve (upstream #183).
+
+## First run: log in
+
+```sh
+./upgrade.sh
+kubectl -n games create job --from=cronjob/free-games-claimer fgc-login-$(date +%s)
+kubectl -n games logs -f job/fgc-login-...
+```
+
+When a store logs `Waiting for you to login in the browser`, open
+<https://freegames.zachd.duckdns.org/?autoconnect=true> (Authelia, two
+factor) and sign in on the page shown. Tick "remember me" or "keep me signed
+in" where the store offers it. Each store waits `loginTimeoutSeconds` (20
+minutes) and then moves on to the next. The stores run one after another:
+Epic, then Prime, then GOG.
+
+Re-login works the same way: a daily run whose log shows that line has an
+expired session, and the next manual job is where you fix it.
+
+Between runs the host has no pod behind it and returns 503. That is
+expected.
+
+## Checking on it
+
+```sh
+kubectl -n games get jobs -l app.kubernetes.io/name=free-games-claimer
+kubectl -n games logs job/<name>
+```
+
+A job **fails** if any store's claimer exited non-zero. One broken store does
+not stop the others, because the stores are separated by `;` and not `&&`.
+Per [notification routing](../../docs/notification-routing.md), failed jobs
+do not send a push.
+
+What was claimed is in `/fgc/data/*.json` on the PVC, and each claim has a
+screenshot under `/fgc/data/screenshots/`.
+
+## Image: `:dev`, re-pulled daily
+
+`latest` is built from upstream `main`, which has not changed since
+2025-05. It still sends Prime Gaming to the pre-Luna URL, which has returned
+404 since the rebrand (upstream #557). `dev` has the Luna fix and follows
+Epic's UI changes. It is **not** digest-pinned: a scraper breaks when a store
+changes its pages, and the fix arrives upstream, so a pinned digest would
+only keep it broken longer.
+
+The trade-off is that unreviewed third-party code runs daily with live
+sessions for three accounts. It has no cluster credentials
+(`automountServiceAccountToken: false`). Its egress is limited to public IPv4
+and DNS by `infra/application-isolation`, and its ingress to Traefik by this
+chart's NetworkPolicy. If that trade-off changes, pin
+`image.tag: dev@sha256:<digest>`.
+
+## Known rough edges (upstream, 2026)
+
+- **Epic captchas**: can appear at login or right before a claim (#183,
+  #483). Solve them on the noVNC page during a run.
+- **Epic UI changes**: e.g. "Place Order" became "Add to library" (#590).
+  These are fixed on `dev` first.
+- **Prime/Luna**: some titles are keys for other stores (GOG, Epic, Legacy
+  Games). They are listed but not redeemed unless `extraEnv.PG_REDEEM: "1"`,
+  which upstream calls experimental.
+- **GOG**: unsubscribes you from its newsletter after a claim unless
+  `extraEnv.GOG_NEWSLETTER: "1"`.
+
+## Automatic login (not enabled)
+
+If manual re-logins become a chore, upstream reads `EG_EMAIL`/`EG_PASSWORD`/
+`EG_OTPKEY`, `PG_EMAIL`/`PG_PASSWORD`/`PG_OTPKEY` and `GOG_EMAIL`/
+`GOG_PASSWORD` from the environment. Wire them through a
+`values.local.tpl.yaml` of `op://` references and a Secret, in the same way
+as `life/laundry`. Do not use `extraEnv`. GOG has no TOTP option, only an
+email code, so GOG never fully automates.
+
+## Notifications (not enabled)
+
+Upstream sends claims, login-required messages and captcha messages through
+[apprise](https://github.com/caronc/apprise) when `NOTIFY` is set. The
+natural target is a quiet ntfy topic of its own. That needs a publish
+credential in the vault, so it is not configured yet.

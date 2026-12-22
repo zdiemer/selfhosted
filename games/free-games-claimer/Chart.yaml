@@ -1,0 +1,13 @@
+apiVersion: v2
+name: free-games-claimer
+description: Daily claimer for free games on Epic Games, Amazon Prime Gaming (Luna) and GOG
+type: application
+version: 0.1.0
+# appVersion tracks image.tag in values.yaml. Upstream publishes no versioned
+# tags on its dev branch, so this is the branch name; see values.yaml.
+appVersion: "dev"
+home: https://github.com/vogler/free-games-claimer
+sources:
+  - https://github.com/vogler/free-games-claimer
+maintainers:
+  - name: zachd
