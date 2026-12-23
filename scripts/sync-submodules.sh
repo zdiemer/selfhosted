@@ -19,8 +19,9 @@
 #   tag      pin the newest v* tag. whatnowgg deploys with docker compose to a
 #            VPS and never appears in this cluster, so there is nothing to ask.
 #   head     pin the branch head and say plainly that it could not be verified.
-#            talaria pins every image to `latest`, so a tag comparison would
-#            compare "latest" with "latest" and prove nothing.
+#            talaria pins image digests in helm/talaria/values-external.yaml
+#            (scripts/docker/build-and-pin.sh), not a chart image.tag, so
+#            the cluster strategy has no tag to compare.
 #   skip     frozen archives we do not touch: web/old-diemer-codes/site (2019)
 #            and the nine school projects under web/fsu/projects (2013-16).
 #            Those nine carry no chart of their own, so the `cluster` strategy
@@ -200,7 +201,7 @@ sync_one() {
       fi
       ;;
     head)
-      desc="branch head; images are pinned to :latest so nothing can be verified"
+      desc="branch head; images are pinned by digest, not chart tag, so this is unverified"
       move=1
       ;;
     tag)

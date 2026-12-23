@@ -101,7 +101,7 @@ ingress:
   tls:
     enabled: true
     # DuckDNS can only write TXT at the account's top-level, so sub-subdomain
-    # certs must ride a wildcard SAN. See romm README §DuckDNS follow-up.
+    # certs must ride a wildcard SAN. See romm README §"Ingress and TLS".
 
 resources:
   # Spring Boot / JVM app. Idle is light; LibreOffice + OCR conversions spike

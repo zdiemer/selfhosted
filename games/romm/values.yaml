@@ -351,7 +351,7 @@ ingress:
   tls:
     enabled: true
     # DuckDNS can only write TXT at the account's top-level, so sub-subdomain
-    # certs must ride a wildcard SAN. See README §DuckDNS follow-up.
+    # certs must ride a wildcard SAN. See README §"Ingress and TLS".
 
 # Authelia forward-auth at the Traefik edge — a second gate IN FRONT of RomM's
 # own login, so an unauthenticated RomM bug (or a future auth-bypass CVE) is not

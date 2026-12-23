@@ -5,10 +5,9 @@ OIDC provider for every other service in the cluster (RomM first, others
 later). File-based user DB + SQLite storage — no LDAP, no Postgres, no
 Redis. Fits a small friend group; can be swapped out later.
 
-Authelia also supports Traefik **forward-auth** (drop a middleware in
-front of any service, even ones that don't speak OIDC), but this chart
-wires OIDC only to start. Add the middleware in a follow-up when you want
-to protect, e.g., Beszel's dashboard.
+Authelia also serves Traefik **forward-auth**: a middleware in front of any
+service, even one that doesn't speak OIDC. See "Traefik forward-auth for
+non-OIDC services" below.
 
 ---
 
@@ -23,7 +22,7 @@ CronJob (which only refreshes the `zachd` record). Traefik already holds
 a wildcard `*.zachd.duckdns.org` cert issued via DNS-01, and this
 chart's `templates/ingress.yaml` rides it via the same
 `router.tls.domains.0.main` + `sans` annotations every other service in
-the cluster uses. See `../../games/romm/README.md` §"Follow-up A" for
+the cluster uses. See `../../games/romm/README.md` §"Ingress and TLS" for
 the full explanation of the pattern.
 
 Authelia's OIDC issuer URL must be HTTPS (every modern OIDC client
@@ -159,7 +158,7 @@ kubectl -n auth logs deploy/authelia | grep -iE "error|fatal" || echo "clean"
    `./auth/authelia/upgrade.sh` to pick it up.
 
 4. **Enable OIDC on RomM's side** — see
-   `../../games/romm/README.md` §"Follow-up B" for the RomM-side values.
+   `../../games/romm/README.md` §"Follow-up: Authelia OIDC" for the RomM-side values.
 
 5. **Test the flow:** sign out of RomM, click the "Authelia" button on
    the login screen. You should redirect to Authelia, authenticate,
@@ -217,14 +216,17 @@ need to re-enroll TOTP on next sign-in since the storage DB is gone.
 
 ---
 
-## Follow-up: Traefik forward-auth for non-OIDC services
+## Traefik forward-auth for non-OIDC services
 
-Authelia can also protect any HTTP service via a Traefik middleware —
-useful for admin UIs that don't speak OIDC (AdGuard Home, Beszel,
-kubectl dashboards, etc.). Sketch: add a
-`Middleware` CRD pointing at Authelia's `/api/verify?rd=...` endpoint,
-then reference it from the target service's Ingress annotations. Not
-wired in this chart yet; raise as a task when you need it.
+Authelia protects any HTTP service through a Traefik middleware, which suits
+UIs that don't speak OIDC. This chart renders one
+(`templates/middleware-forwardauth.yaml`) pointing at Authelia's
+`/api/authz/forward-auth` endpoint. Reference it from an Ingress with
+`traefik.ingress.kubernetes.io/router.middlewares`. Charts that want their own
+copy render a `middleware-forwardauth.yaml` of their own. Among others,
+`games/romm`, `games/cloud-game`, `games/steam-headless`, the `web/fsu` site,
+`media/arr`, `docs/stirling-pdf`, `dev/guacamole` and `dev/claude-workspace`
+are gated this way.
 
 ---
 
