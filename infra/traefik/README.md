@@ -1,14 +1,15 @@
 # traefik
 
-Cluster-wide Traefik configuration: the ACME certresolver, the http→https
-redirect, the rollout strategy, and access logging.
+Cluster-wide Traefik configuration: the default certificate (issued by
+`infra/traefik-certs`), the http→https redirect, the rollout strategy, and
+access logging.
 
 **This chart does not install Traefik.** k3s does, from a bundled `HelmChart`.
 This chart owns exactly one object — a `HelmChartConfig` named `traefik` in
 `kube-system` — which k3s's helm-controller merges into that release.
 
 ```
-                       ┌─ ACME DNS-01 ─▶ Let's Encrypt   (*.zachd.duckdns.org)
+                       ┌─ TLS ◀─ Secret ◀─ infra/traefik-certs (*.zachd.duckdns.org)
 internet ──▶ Traefik ──┤
    :443                └─ access log ──▶ infra/alloy ──▶ Grafana Cloud
                                 │
@@ -20,42 +21,31 @@ cluster, whichever repo owns the workload behind it. That is what makes one
 access log a complete record of external ingress, and it is why changes here
 are cluster-wide rather than local.
 
-## Every change here is an outage
+## Changes here roll, without a gap
 
-helm-controller redeploys Traefik whenever `valuesContent` changes. With
-`updateStrategy: Recreate` and a ReadWriteOnce `acme.json` volume, the old pod
-is fully gone before the new one starts — roughly 10–30s during which **nothing**
-in the cluster is reachable over HTTP.
+helm-controller redeploys Traefik whenever `valuesContent` changes. Traefik
+used to hold a ReadWriteOnce `acme.json`, which forced one replica and a
+`Recreate` rollout, so every change was a cluster-wide outage. Issuance has
+moved to `infra/traefik-certs`, so Traefik is stateless. It runs three
+replicas spread across nodes, rolling with `maxUnavailable: 0` behind a
+PodDisruptionBudget.
 
-Issued certs survive (`acme.json` is on the PVC), so this is downtime, not a
-re-issue, and it does not spend Let's Encrypt rate limit.
+The failure mode now is quieter. If the certificate Secret is missing,
+Traefik keeps serving on its own self-signed default, so every host shows a
+browser warning and nothing crashes. `./upgrade.sh` checks for the Secret
+before it applies anything.
 
 `./upgrade.sh` diffs live against rendered, prints the diff, and asks before
 proceeding. Take the prompt seriously.
 
 ## Relationship to infra/duckdns
 
-Split apart deliberately. `infra/duckdns` owns **DNS** (the updater CronJob) and
-**the token Secret**; this chart owns **Traefik**. They are coupled at exactly
-one point:
-
-- duckdns renders `duckdns-token` into *both* `infra` and `kube-system`, because
-  a `secretKeyRef` cannot cross namespaces. This chart's certresolver reads the
-  `kube-system` copy by name (`acme.tokenSecret.name`).
-
-So renaming that Secret in `infra/duckdns` breaks the certresolver here.
-
-**Rotating the DuckDNS token needs a Traefik restart.** Traefik reads
-`DUCKDNS_TOKEN` into its environment at pod start and never re-reads it. A
-mounted secret would refresh; an env var cannot. Update the token, re-run
-`infra/duckdns/upgrade.sh`, then:
-
-```bash
-kubectl rollout restart deployment traefik -n kube-system
-```
-
-Skip that and everything looks perfectly healthy for ~60 days, until a renewal
-fails against a token Traefik no longer has.
+Traefik no longer reads the DuckDNS token. `infra/duckdns` owns **DNS** (the
+updater CronJob) and **the token Secret**, and renders `duckdns-token` into
+both `infra` and `kube-system`. The `kube-system` copy is read by
+`infra/traefik-certs`, whose renewal CronJob picks up a rotated token on its
+next run, with no Traefik restart. Traefik itself watches the certificate
+Secret and reloads a new certificate without restarting.
 
 ## Three things that were quietly broken
 
@@ -219,13 +209,6 @@ limit; direct service checks do not exercise it.
   `metrics` entrypoint (`:9100`). `infra/alloy` scrapes the pod IP directly, so
   that port never needs to reach the Service, let alone the LoadBalancer.
 
-## Known limitation
-
-Traefik runs as **one replica**, and cannot currently run as more: `acme.json`
-is on a ReadWriteOnce local-path volume, so two pods can never hold it at once.
-It is a single point of failure for all ingress *and* all TLS in the cluster.
-Fixing it needs RWX storage or a different cert store — a real project, not a
-values change.
 # Entrypoint enforcement after chart upgrades
 
 Traefik chart 40 moved middleware and redirect configuration beneath each

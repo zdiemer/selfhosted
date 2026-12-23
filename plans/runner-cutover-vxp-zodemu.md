@@ -5,10 +5,10 @@ so every Actions minute they burn is billed, and both were pointed at self-hoste
 runners on 2026-09-11 — vxp's Linux leg at the ARC scale sets, vxp's Windows leg
 and zodemu's entire release job at the agent in the `dev/win11` guest.
 
-Status: **blocked on two things that need a human at a keyboard** — a
-fine-grained PAT can only be edited in GitHub's web UI, and the win11 guest
-needs an RDP session to run its provisioning script. Everything either of those
-gates is listed below, in order.
+Status: **the vxp half is obsolete.** vxp went public in 2026-12 and was
+dropped from both runner lists (#144), so Steps 1 and 2 no longer apply. What
+remains is Step 3, reprovisioning the win11 guest so zodemu's release job has a
+runner. It is blocked on an RDP session and tracked in issue #176.
 
 ## What already shipped
 
@@ -26,7 +26,10 @@ Nothing about the secret needs touching again.
 for a `runs-on:` label no runner offers is not an error — GitHub holds it for 24
 hours and then cancels it. There is no failure notification to look for.
 
-## Step 1 — add `vxp` to the PAT (blocked on the GitHub web UI)
+## Step 1 — add `vxp` to the PAT (obsolete: vxp is public)
+
+Obsolete since vxp went public (#144). Public repos are refused by both
+installers, and hosted minutes are free for them. Kept for the record only.
 
 One fine-grained PAT serves both ARC and the guest (verified: same token,
 sha256 fingerprint `b8d6787a87f5`, in `op://homelab/infra-actions-runner` and
@@ -52,7 +55,10 @@ curl -s -o /dev/null -w '%{http_code}\n' -X POST \
 
 `201` means step 2 will work. `404` means the list did not save.
 
-## Step 2 — create the `arc-vxp` scale set (needs step 1)
+## Step 2 — create the `arc-vxp` scale set (obsolete: vxp is public)
+
+Obsolete since vxp went public (#144). vxp is off the ARC list, and
+`upgrade.sh`'s prune removed `arc-vxp`. Kept for the record only.
 
 ```sh
 eval "$(bash ~/code/selfhosted/scripts/op-session.sh ensure)"
@@ -71,7 +77,7 @@ A listener that crash-loops is the PAT: it long-polls with that token, and a
 
 Running this before step 1 leaves a broken release behind, so don't.
 
-## Step 3 — reprovision the win11 guest (blocked on RDP)
+## Step 3 — reprovision the win11 guest (blocked on RDP, issue #176)
 
 The guest currently runs **one** runner, registered to `romnas` only. This step
 retires it and registers three.

@@ -83,20 +83,19 @@ Drift is a slow problem; not being able to deploy is a fast one.
 ## What still warns
 
 Thirteen in-repo charts now carry `ingress.zachd/public-unauthenticated: "true"`
-with a per-chart note explaining why. Five remain, all of them Ingresses this
-repo cannot edit — they live in submodules or foreign repos, which is the exact
-drift problem this chart exists for:
+with a per-chart note explaining why. `discord/smitele-bot-web` and
+`games/gamedex` were annotated in their own repos (2026-12-05). Three remain,
+all of them Ingresses this repo cannot edit. They live in submodules or
+foreign repos, which is the exact drift problem this chart exists for:
 
 | Ingress | Owner |
 |---|---|
-| `discord/smitele-bot-web` | `zdiemer/smitele-bot` submodule |
-| `games/gamedex` | `zdiemer/gamedex` submodule |
 | `infra/sms-relay-webhook` | `zdiemer/sms-relay` submodule |
 | `talaria/talaria` | `zdiemer/talaria`, separate repo |
 | `whatnow/whatnowgg` | separate private repo, redeploys hourly |
 
-Each is believed deliberate — the webhook is HMAC-signed, gamedex is public by
-design, talaria and whatnowgg own their own auth — but "believed" is the word
+Each is believed deliberate — the webhook is HMAC-signed, talaria and
+whatnowgg own their own auth — but "believed" is the word
 rule 4 exists to eliminate. Annotating them is a change in those repos.
 
 `upgrade.sh` reports the count on every run, separately from rules 1–3, so the

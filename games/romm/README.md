@@ -16,8 +16,10 @@ existing NAS share (the same one the Steam Deck uses). Friends browse and
 play in a browser via EmulatorJS; saves and states are per-user and live
 on a local PVC inside the cluster.
 
-v1 ships LAN-only with RomM's built-in auth. DuckDNS exposure and Authelia
-OIDC are tracked as separate follow-ups below.
+RomM is served at `romm.zachd.duckdns.org` (Tailscale-only) and at
+`romm.diemer.codes` (Cloudflare tunnel, behind Authelia forward-auth), on top
+of RomM's built-in auth. See "Ingress and TLS" below. Authelia OIDC is a
+follow-up.
 
 ## Architecture
 
@@ -104,9 +106,11 @@ kubectl -n games get pods -w
 
 First boot takes a minute or two while RomM scans the library.
 
-### Accessing it (LAN-only, v1)
+### Accessing it
 
-No Ingress until the DuckDNS follow-up. Use `kubectl port-forward`:
+Through the Ingress: `https://romm.zachd.duckdns.org` on the tailnet, or
+`https://romm.diemer.codes` from anywhere, behind Authelia (see "Ingress and
+TLS"). To reach the pod directly, use `kubectl port-forward`:
 
 ```bash
 kubectl -n games port-forward svc/romm 8080:8080
@@ -174,21 +178,29 @@ kubectl delete pv romm-library
 
 ---
 
-## Follow-up A: Ingress at romm.zachd.duckdns.org
+## Ingress and TLS
 
-Until this is done, RomM is LAN-only via port-forward.
+`ingress.enabled: true` in `values.yaml` publishes two hosts:
 
-### How DNS + TLS already work in this cluster
+- `romm.zachd.duckdns.org` (`ingress.host`) resolves to a Tailscale-only
+  address, so being on the tailnet is its gate. Native clients (the mobile
+  app, save-sync, the REST API) use it.
+- `romm.diemer.codes` (`ingress.cloudflareHosts`) is published through the
+  Cloudflare tunnel (`infra/cloudflared`), which terminates its TLS. It is the
+  only public path, so it alone gets the Authelia forward-auth middleware
+  (`auth.forwardAuth.publicOnly: true`).
+
+### How DNS + TLS work in this cluster
 
 DuckDNS resolves any `*.zachd.duckdns.org` query to the same A record as
 the parent domain, so `romm.zachd.duckdns.org` already resolves today —
-no DuckDNS account changes and no edits to talaria's `duckdns-updater`
+no DuckDNS account changes and no edits to `infra/duckdns`'s updater
 CronJob (which only refreshes the `zachd` record). See
 `../../minecraft/bluemap-ingress/` for the same pattern in action at
 `map.zachd.duckdns.org`.
 
-For TLS, talaria's Traefik holds a wildcard `*.zachd.duckdns.org` cert
-issued via DNS-01 (the only ACME challenge DuckDNS supports — it can
+For TLS, `infra/traefik-certs` keeps a wildcard `*.zachd.duckdns.org` cert,
+which Traefik serves as its default, issued via DNS-01 (the only ACME challenge DuckDNS supports — it can
 only write TXT at the account's top-level subdomain, so per-host
 sub-subdomain certs fail propagation). Every Ingress in this cluster
 requests that same wildcard SAN via the `router.tls.domains.0.main` +
@@ -196,35 +208,9 @@ requests that same wildcard SAN via the `router.tls.domains.0.main` +
 the cached cert without a second ACME round-trip. The chart's
 `templates/ingress.yaml` already does this.
 
-### Steps
-
-1. **Flip RomM's Ingress on.** In `games/romm/values.local.yaml`:
-
-   ```yaml
-   ingress:
-     enabled: true
-     host: romm.zachd.duckdns.org
-   ```
-
-   Re-run `./games/romm/upgrade.sh`. Traefik picks up the new Ingress,
-   matches it against the cached wildcard, and starts serving. If the
-   wildcard hasn't been issued yet, the first request stalls ~30–60s
-   while DNS-01 completes; watch
-   `kubectl -n kube-system logs deploy/traefik | grep -i acme`.
-
-2. **LAN access without exposing to WAN yet.** If your router is
-   already forwarding 443 for talaria, the new subdomain will answer on
-   the public internet the instant the Ingress comes up. If you want to
-   keep it LAN-only while still getting a real cert, either:
-   - Add a Traefik IP-allowlist middleware restricting to your LAN
-     CIDR, referenced from the Ingress annotations, **or**
-   - Keep `ingress.enabled: false` and use split-horizon DNS (hosts
-     file or AdGuard Home rewrite) mapping `romm.zachd.duckdns.org` to
-     the node's LAN IP. No cert needed if you stick to HTTP.
-
 ---
 
-## Follow-up B: Authelia OIDC (shared auth for all services)
+## Follow-up: Authelia OIDC (shared auth for all services)
 
 See `../../auth/authelia/README.md` for standing up Authelia itself.
 Once Authelia is running at `https://auth.zachd.duckdns.org` (real TLS,
