@@ -52,5 +52,9 @@ config:
       headers:
         Content-Type: application/json
         X-API-Key: <sms-relay apiKeys["crowdsec"] — add it in infra/sms-relay/values.local.yaml>
+      # The plugin hands the template a LIST of alerts. Only the first is
+      # reported: a burst that groups several alerts is still one message,
+      # which keeps the channel readable. The count is included so a grouped
+      # burst is visible as one.
       format: |
         {{ $a := index . 0 }}{"to":"<alert number>","body":"CrowdSec: {{$a.Scenario}} — {{$a.Source.IP}}{{if $a.Source.Cn}} ({{$a.Source.Cn}}){{end}} banned{{if gt (len .) 1}}, +{{ sub (len .) 1 }} more{{end}}"}
