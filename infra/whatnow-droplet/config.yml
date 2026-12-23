@@ -1,5 +1,5 @@
 # Production desired state. Change the release here, commit, then apply.
-whatnow_tag: v1.0.161
+whatnow_tag: v1.0.162
 caddy_tag: 2.11.4
 origin_ipv4: 64.227.0.147
 origin_interfaces: [eth0, eth1]
@@ -37,6 +37,12 @@ cloudflare_ipv6:
 art_public_base: ""
 r2_endpoint: ""
 r2_bucket: ""
+
+# The weekly "More like this" build (whatnowgg deploy/SEO.md): the /g/ pages'
+# similar section and the drawer's all-of-Steam row. It runs inside the app
+# container, so its memory is app_memory's; v1.0.162 cut the corpus to about
+# 35 MB at 57,697 pages. "0" turns it off; the table it last built stays.
+similar_enabled: "1"
 
 # Leave RAM and CPU headroom for the kernel, SSH and Docker on the 1 GiB host.
 app_memory: 512m
