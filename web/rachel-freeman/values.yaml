@@ -23,7 +23,7 @@
 
 image:
   repository: registry.zachd.duckdns.org/zdiemer/rachelfreeman
-  tag: "sha-6db115f"
+  tag: "sha-7fec290"
   pullPolicy: IfNotPresent
 
 # The GHCR package is PRIVATE here, unlike the rest of this repo — see the note
