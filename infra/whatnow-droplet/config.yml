@@ -1,5 +1,5 @@
 # Production desired state. Change the release here, commit, then apply.
-whatnow_tag: v1.0.156
+whatnow_tag: v1.0.158
 caddy_tag: 2.11.4
 origin_ipv4: 64.227.0.147
 origin_interfaces: [eth0, eth1]
@@ -28,6 +28,15 @@ cloudflare_ipv6:
   - 2405:8100::/32
   - 2a06:98c0::/29
   - 2c0f:f248::/32
+
+# The R2 art store (whatnowgg deploy/ART.md). Empty is off. r2_endpoint and
+# r2_bucket let the app copy art it serves into the bucket; that also needs
+# R2_ACCESS_KEY_ID/R2_SECRET_ACCESS_KEY in the vault's app.env. Set
+# art_public_base (https://art.whatnow.gg) only once the backfill has filled
+# the bucket's popular end: before that, every miss is an extra round trip.
+art_public_base: ""
+r2_endpoint: ""
+r2_bucket: ""
 
 # Leave RAM and CPU headroom for the kernel, SSH and Docker on the 1 GiB host.
 app_memory: 512m

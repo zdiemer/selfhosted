@@ -17,6 +17,9 @@ services:
     environment:
       BASE_URL: https://whatnow.gg
       DATA_DIR: /data
+      ART_PUBLIC_BASE: "{{ art_public_base }}"
+      R2_ENDPOINT: "{{ r2_endpoint }}"
+      R2_BUCKET: "{{ r2_bucket }}"
     volumes:
       - ./data:/data
     read_only: true
