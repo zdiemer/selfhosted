@@ -1016,7 +1016,15 @@ resources:
   happyDaemon:
     requests:
       cpu: 50m
-      memory: 128Mi
+      # Every Happy session (this is where agents run, phone or desktop) is a
+      # child of this container. On 2026-12-24, with ~7 sessions live, it held
+      # 3.7Gi anonymous plus 2.2Gi page cache and had reached its 8Gi limit in
+      # 3.5h (cache reclaim, no OOM kill), all against a 128Mi request. The
+      # scheduler booked the pod as almost nothing here, which is how
+      # zachd-ubuntu-3 ended up overcommitted beside Talaria's 20Gi Postgres
+      # and hit a node-level OOM that day. 4Gi covers the steady anonymous
+      # footprint; the 8Gi limit is the burst room.
+      memory: 4Gi
     limits:
       # 3Gi was OOM-killed three times on 2026-10-17 under phone sessions;
       # the node (61Gi allocatable) has room for 8Gi.
