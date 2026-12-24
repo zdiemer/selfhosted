@@ -16,7 +16,7 @@ alerts a day, almost all routine.
 | Disk, volume or Postgres SSD filling; weekly backup overdue; secrets backup failed | Messaging gateway, notification-path and metrics-pipeline health; Arr |
 | TLS, Tailscale key and Claude token deadlines; NVMe overheating | CrowdSec bans of known scanner scenarios (the ban is the response) |
 | SMS handset down 15 min (Talaria customer SMS depends on it) | secrets-check, submodules-sync and versions-report failures |
-| Talaria: three or more sources failing at once, or queued work with no worker | Single-source Talaria failures, queue backlogs, every recovery message |
+| Talaria: three or more sources failing at once, or queued work with no worker | Single-source Talaria failures, queue backlogs; recoveries arrive silent (below) |
 
 Grafana's list lives in `infra/grafana-dashboards/notification_policy.py`
 (`PAGE`); a rule not on it is quiet. The host timers' list is `PAGE_UNITS` in
@@ -101,8 +101,9 @@ delivery. The generic probe rule excludes `sms-gateway` to avoid duplicate alert
 ## Grouping and email fallback
 
 Grafana waits 30 seconds for grouping, groups changes for five minutes, repeats
-ongoing incidents every 24 hours, and suppresses recovery-only ntfy notifications.
-The dedicated ntfy-unavailable email receiver retains recovery messages. Related
+ongoing incidents every 24 hours, and sends a recovery for every paging rule at
+a priority that never buzzes (see the relay paragraph below). The dedicated
+ntfy-unavailable email receiver retains recovery messages. Related
 instances group by rule rather than pod. Rules not on the `PAGE` list evaluate
 in Grafana but use the non-notifying `unwired` receiver. Arr alert identities
 use cluster, namespace, and app; changing check names or exporter pods cannot
@@ -120,9 +121,17 @@ scenarios still notify. `infra/crowdsec/values.yaml` owns the list, applied afte
 vault overrides by the post-renderer; enforcement decisions are unchanged.
 
 The relay sends one notification per Grafana group, with order-independent
-idempotency. Grafana webhook contact points disable resolved messages through
-`send_resolved: false` in `notifications.json`; mixed firing/resolved groups can
-still include resolved members. Mixed groups retain the highest member priority. Priority
+idempotency, titled `Firing: <rule>` / `Resolved: <rule>` (`(+N more)` for a
+group) and linking to the rule in Grafana. Grafana webhook contact points send
+resolved messages (`send_resolved: true` in `notifications.json`). From
+2026-11-02 to 2026-12-24 they were off, which left a page like "Node not Ready"
+with no word that the node came back; the relay now sends recoveries at ntfy
+priority 2 (critical) or 1 (warning), which make no sound or vibration, so the
+"never buzz on recovery" rule holds. A `DatasourceNoData` or `DatasourceError`
+is named by its rule and reads `Stopped reporting` at priority 3 instead of
+repeating the rule's summary: on 2026-12-24 node-3's exporter went down with
+it, and the SSD rule's no-data alert reported "less than 20% free space" for a
+disk 41% full. Mixed groups retain the highest member priority. Priority
 is persisted with queued messages and survives retries. Phone notification
 settings can override how priorities are presented.
 
