@@ -391,6 +391,37 @@ above:
   A JS action (`softprops/action-gh-release`) needs only the node the runner
   brings with it, which is how zodemu publishes its release.
 
+## GPU passthrough
+
+`gpu.enabled: true` hands node5's RTX 3050 6 GB to the guest over VFIO. Do the
+host side first ([scripts/k3s/README.md](../../scripts/k3s/README.md#node5-gpu-passthrough)).
+Until node5 advertises `nvidia.com/GA107_GEFORCE_RTX_3050_6GB`, the VM stays
+Pending.
+
+What it costs:
+
+- **Pinned to node5.** It no longer live-migrates. The eviction strategy flips
+  to `LiveMigrateIfPossible`, so a node5 drain shuts Windows down cleanly
+  instead of hanging. This VM is also the `win11` Actions runner, and those
+  jobs now wait whenever node5 is down.
+- **One VM at a time.** Any other VM, Windows or Linux, can only have the card
+  while this one is stopped.
+
+Inside the guest, once it boots with the card:
+
+1. Install the GeForce driver. Device Manager shows the card as a second display
+   adapter, next to the emulated one the VNC console uses.
+2. A dummy HDMI or DP plug on the card gives Windows a monitor to render to.
+   Without one, D3D12 swapchains have no output to present to.
+3. For a real desktop on the GPU, install Sunshine in the guest and connect with
+   Moonlight. RDP works too, but it only uses the GPU if this policy is set:
+   *Computer Configuration → Administrative Templates → Windows Components →
+   Remote Desktop Services → Remote Desktop Session Host → Remote Session
+   Environment → Use hardware graphics adapters for all Remote Desktop Services
+   sessions*.
+
+None of this is in `provision.ps1` yet. It needs the card in hand to test.
+
 ## Backups
 
 VM disks are excluded from k8up (`k8up.io/backup: "false"` on every PVC this

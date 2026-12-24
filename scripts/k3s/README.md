@@ -194,6 +194,45 @@ present and non-temporary, matches the Node InternalIP, and is reachable over
 IPv6 from node0. No secondaryNodeIP warnings appeared in the recent journal;
 no additional network changes or service restart were necessary.
 
+### Node5 GPU passthrough
+
+Node5 is a Minisforum MS-A2. Its only expansion slot is a PCIe 4.0 x16 (x8
+electrical) that takes a **single-slot, low-profile card drawing at most 70 W
+from the slot**. It holds an RTX 3050 6 GB reserved for KubeVirt VMs
+(`dev/win11` with `gpu.enabled`). The host keeps its display on the Radeon iGPU.
+
+Two files, because Ubuntu builds `vfio-pci` as a module (`CONFIG_VFIO_PCI=m`
+on 7.0.0-30), not into the kernel:
+
+- `node-configs/zachd-ubuntu-5/vfio-pci.conf` → `/etc/modprobe.d/vfio-pci.conf`
+- `node-configs/zachd-ubuntu-5/vfio-pci.modules-load.conf` →
+  `/etc/modules-load.d/vfio-pci.conf`
+
+No kernel cmdline change is needed. AMD IOMMU is on by default
+(`CONFIG_AMD_IOMMU=y`, 27 groups before the card went in). Neither nouveau nor
+vfio is in node5's initramfs (checked 2026-12-24), so both load from the root
+filesystem, where the softdep and blacklist apply. Run `update-initramfs -u`
+anyway so the initramfs carries the same modprobe config.
+
+Install day:
+
+1. Install both files and run `update-initramfs -u`. They do nothing until a
+   matching card is present.
+2. Drain node5 (`win11` will not live-migrate to an Intel node, so stop it
+   first), power off, and fit the card plus a dummy display plug. In the BIOS,
+   keep the iGPU as the primary display and enable Above 4G decoding.
+3. After boot, verify from a debug pod:
+   - `lspci -nnk -d 10de:` shows `Kernel driver in use: vfio-pci` for both
+     functions.
+   - Both functions are alone in their IOMMU group:
+     `ls /sys/bus/pci/devices/<addr>/iommu_group/devices`.
+   - `kubectl get node zachd-ubuntu-5 -o jsonpath='{.status.allocatable}'`
+     lists `nvidia.com/GA107_GEFORCE_RTX_3050_6GB` and
+     `nvidia.com/GA107_HDA_AUDIO`. That requires `dev/kubevirt` to be deployed
+     with the matching `permittedHostDevices`.
+
+To undo, remove both files, run `update-initramfs -u` and reboot.
+
 ## Bounded pod DNS upstreams
 
 `k3s-resolv-conf.py` generates `/etc/rancher/k3s/resolv.conf` from

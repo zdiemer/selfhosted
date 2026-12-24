@@ -60,8 +60,15 @@ tracked by renovate.
 
 ## Feature gates
 
-None. This is deliberate and was checked against the v1.9.0 source rather than
-inherited from a tutorial — the gate list churns hard between releases:
+One: `HostDevices`, still Alpha in v1.10.0. It gates `permittedHostDevices`,
+which allows node5's slot GPU to be passed through to a VM. The host side is in
+[scripts/k3s/README.md](../../scripts/k3s/README.md#node5-gpu-passthrough). A
+VM holding a host device cannot live-migrate. `dev/win11` switches its
+eviction strategy when it takes the GPU.
+
+Everything else is deliberately left off. That was checked against the v1.9.0
+source rather than inherited from a tutorial. The gate list churns hard between
+releases:
 
 - **Beta gates are on by default.** `Snapshot`, which backs
   `VirtualMachineSnapshot` and therefore the whole backup story, is Beta.

@@ -87,6 +87,31 @@ vm:
   # reachable from both nodes at once.
   evictionStrategy: LiveMigrate
 
+# Pass node5's slot GPU (RTX 3050 6 GB) through to the guest.
+#
+# OFF until the card is fitted and bound to vfio-pci. With it on and no card,
+# the virt-launcher pod sits Pending: the scheduler cannot find the resource.
+# Host side: scripts/k3s/README.md, "Node5 GPU passthrough". Allow-list:
+# dev/kubevirt permittedHostDevices. Guest side: README, "GPU passthrough".
+gpu:
+  enabled: false
+
+  # Each entry is one PCI function, named by the resourceName from
+  # dev/kubevirt. Take the HDMI audio function too: it shares the GPU's IOMMU
+  # group, and VFIO hands out whole groups.
+  devices:
+    - name: gpu
+      deviceName: nvidia.com/GA107_GEFORCE_RTX_3050_6GB
+    - name: gpu-audio
+      deviceName: nvidia.com/GA107_HDA_AUDIO
+
+  # Replaces vm.evictionStrategy while the GPU is attached. A VM holding a host
+  # device cannot live-migrate. Under plain LiveMigrate a node5 drain would
+  # block forever. LiveMigrateIfPossible shuts the guest down cleanly instead,
+  # within terminationGracePeriodSeconds. The card exists on one node only, so
+  # the VM comes back when node5 does.
+  evictionStrategy: LiveMigrateIfPossible
+
 disks:
   root:
     size: 128Gi
