@@ -3,6 +3,7 @@
   "default": "baseline",
   "restricted": [
     "cdi",
+    "cnpg-system",
     "dns",
     "fsu",
     "keda"
