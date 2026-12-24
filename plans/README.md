@@ -30,6 +30,7 @@ a stale plan, and will be read as a live one.
 | [`legacy-mmo-completion.md`](legacy-mmo-completion.md) | Finish FFXIV 1.0 and SMT IMAGINE client testing and set up both games through the private `romnas` repo. | Testing unfinished — Romnas setup pending |
 | [`ios-device-gateway.md`](ios-device-gateway.md) | Dedicated iOS device for iMessage gateway and low-latency browser gaming, with app/file management and battery monitoring. | Design agreed — hardware selection and same-device feasibility tests first |
 | [`mac-mini-ci.md`](mac-mini-ci.md) | Used 16 GB Apple Silicon Mini for private macOS CI, development VM, Rosetta compatibility tests and tailnet browser access. | Planned — hardware purchase and access/VM validation pending |
+| [`agent-host-daemon.md`](agent-host-daemon.md) | Sandboxed daemon on nodes, the workspace pod, Mac and Windows that lets Claude/Codex sessions run commands and read context, with a read-only tier that needs no approval and named actions that the owner approves out of band. Also covers messaging and resource claims between sessions, and a Chrome/Firefox extension that drives the owner's real browser in an agent window. | Design agreed 2026-12-24 — phase-0 spikes next; no installs or ACL changes |
 | [`distributed-node-storage.md`](distributed-node-storage.md) | Unequal node-disk inventory, parity storage shortlist and migration feasibility gates; preserve NAS. | Inventoried — two-host protection; full redundancy may wait for repair; provider and sizing pending |
 
 ## Other open work
