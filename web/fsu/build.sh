@@ -115,7 +115,7 @@ for c in "${COMPONENTS[@]}"; do
     fi
 
     echo "==> Building ${IMAGE} (Dockerfile.${c})"
-    if command -v docker >/dev/null; then
+    if command -v docker >/dev/null && docker info >/dev/null 2>&1; then
         docker build -f "${HERE}/Dockerfile.${c}" -t "$IMAGE" "$HERE"
         echo "==> Pushing ${IMAGE}"
         docker push "$IMAGE"

@@ -29,7 +29,7 @@ if [[ "$CHART_APPVERSION" != "$TAG" ]]; then
   echo "WARN: Chart.yaml appVersion (${CHART_APPVERSION}) != values.yaml image.tag (${TAG})" >&2
 fi
 
-if command -v docker >/dev/null; then
+if command -v docker >/dev/null && docker info >/dev/null 2>&1; then
   echo "==> Building ${IMAGE} (docker)"
   docker build -t "${IMAGE}" "${HERE}"
   echo "==> Pushing ${IMAGE}"

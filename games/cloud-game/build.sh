@@ -25,7 +25,7 @@ UPSTREAM="https://github.com/giongto35/cloud-game.git"
 REF="$(awk -F'"' '/^  upstreamRef:/{print $2; exit}' "${HERE}/values.yaml")"
 [[ -n "$REF" ]] || { echo "image.upstreamRef missing in values.yaml"; exit 1; }
 
-if command -v docker >/dev/null; then
+if command -v docker >/dev/null && docker info >/dev/null 2>&1; then
   echo "==> Building ${IMAGE} from ${UPSTREAM}#${REF} (docker)"
   docker build --target cloud-game --build-arg "VERSION=${REF}" \
     -t "${IMAGE}" "${UPSTREAM}#${REF}"

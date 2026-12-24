@@ -30,7 +30,7 @@ echo "==> Cloning slopus/happy @ ${HAPPY_REF}"
 git clone --depth 1 --branch "${HAPPY_REF}" \
   https://github.com/slopus/happy.git "${SRC}"
 
-if command -v docker >/dev/null; then
+if command -v docker >/dev/null && docker info >/dev/null 2>&1; then
   echo "==> Building ${IMAGE} (docker)"
   docker build -f "${SRC}/Dockerfile.server" -t "${IMAGE}" "${SRC}"
 

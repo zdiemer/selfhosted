@@ -28,7 +28,7 @@ git -C "$CTX" fetch -q --depth 1 "$UPSTREAM" "$REF"
 git -C "$CTX" checkout -q FETCH_HEAD
 cp "${HERE}/Dockerfile" "$CTX/Dockerfile"
 
-if command -v docker >/dev/null; then
+if command -v docker >/dev/null && docker info >/dev/null 2>&1; then
   echo "==> Building ${IMAGE} (docker)"
   docker build -t "${IMAGE}" "$CTX"
   echo "==> Pushing ${IMAGE}"
