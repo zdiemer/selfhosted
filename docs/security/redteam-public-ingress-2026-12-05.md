@@ -30,7 +30,7 @@ candidate (Jellyfin) is **now verified and largely contained** (J1 — Medium). 
 | J1 | **Jellyfin 12.2 — CVE-2026-119549 (SVG gzip-data-URI SSRF, no fix published)** | **Medium** | **ACCEPTED / MONITOR (2026-12-06).** No self-service registration, no signup plugin, `/Users/Public` empty → no anonymous path; trigger needs an admin-created account. No upstream patch. Network-SSRF leg egress-contained; residual *authed* local-file-read + mem-DoS. Action: don't share accounts loosely, bump the pin when a patch ships |
 | G1 | gamedex `/api/img`,`/api/manual` SSRF (redirect-follow + DNS-rebind) | Low–Med | **FIXED & DEPLOYED (2026-12-06).** Pin the validated IP + re-vet every redirect hop (`allow_redirects=False`). gamedex#30 → v1.89.6 (rev 644), verified live, pinned selfhosted#118 |
 | ST1 | Stirling `/api/v1/convert/url/pdf` SSRF (CVE-2026-71270, no fix published) | Low | **FIXED & DEPLOYED (2026-12-06).** Endpoint removed via `ENDPOINTS_TOREMOVE=url-to-pdf`. selfhosted#119 (rev 11), verified (`/convert/url/pdf` → 403). Still Authelia-gated + egress-contained underneath |
-| G2 | gamedex `/api/enrichment` unauth queue abuse | Low | **OPEN** — minor, not yet addressed |
+| G2 | gamedex `/api/enrichment` unauth queue abuse | Low | **FIXED & DEPLOYED (2026-12-24).** Reads stay public; only a signed-in session can queue/reprioritise the crawl; ≤500 keys of ≤300 chars per call (422 otherwise). gamedex#136 (closes gamedex#123) → v1.92.19 (rev 668), verified live (anon read 200, 501 keys 422), pinned with this release |
 | G3 | smite (smitele-bot-web) live & fully unauth | Low | **FIXED & DEPLOYED (2026-12-06).** `ingress.zachd/public-unauthenticated: "true"` added. smitele-bot#27 (rev 117), verified live, pinned selfhosted#120. "web.enabled drift" was by-design (enablement lives in the op-backed `values.local`) — no change needed |
 
 **Cleared on version/config:** Jellyseerr `seerr v3.5.2` (past CVE-2026-27707), RomM `5.4.1` (CVEs
@@ -70,7 +70,8 @@ accepts only Cloudflare ranges.
    `ingress.zachd/public-unauthenticated` marker too (deliberately public-read, no forward-auth in
    front). Added it (gamedex#31), deployed as helm revision 645, marker verified live on the Ingress
    object with `games.diemer.codes` still 200; pinned selfhosted#123. Image unchanged (v1.89.6).
-6. **Still open:** G2 (minor `/api/enrichment` queue abuse). **And the external black-box pass**
+6. **Still open:** the external black-box pass
+   (G2 was fixed 2026-12-24: gamedex#136, v1.92.19, rev 668). The black-box pass
    (`recon-external.sh` from an off-tailnet VPS) is still pending — it turns the remaining code/config
    hypotheses into confirmed findings, incl. the forward-auth bypass test (**C3**) and the
    direct-origin checks.
@@ -296,7 +297,7 @@ _(append as the engagement runs: ID · target · severity · repro · evidence �
 | ID | Target | Severity | Finding | Status |
 |---|---|---|---|---|
 | G1 | `games.diemer.codes` `/api/img`, `/api/manual` | **Low–Medium** (contained) | **Unauth SSRF** — redirect-follow + DNS-rebinding past `assetcache.ok_url()`, fetched bytes reflected to caller. **Live egress NetworkPolicy confines it to public IPv4 + RomM/ntfy/own-pods; metadata, tailnet, LAN and the cluster pod/service CIDRs are all blocked** → no internal pivot. Residual = unauth open image/PDF proxy (origin laundering). See [Appendix 2](#appendix-2--gamedex-unauthenticated-surface). | **contained — confirmed vs live policy 2026-12-05**; still fix redirect/rebind for defense-in-depth |
-| G2 | `games.diemer.codes` `/api/enrichment` | Low | Unauth `POST` queues enrichment crawl for arbitrary keys (rate-limited) — minor abuse/amplification surface. | open |
+| G2 | `games.diemer.codes` `/api/enrichment` | Low | Unauth `POST` queues enrichment crawl for arbitrary keys (rate-limited) — minor abuse/amplification surface. | fixed (v1.92.19) |
 | G3 | `smite.diemer.codes` (smitele-bot-web) | **Low / by-design** | Live & fully unauth, but the app (`src/web/serve.py`, aiohttp) is **read-only**: it serves JSON snapshot files (status/players/stats, written by a separate CronJob off a read-only mount) + the SPA bundle + rendered og/icon PNGs. **No writes, no outbound fetch/SSRF, no DB, path traversal guarded** (`normpath` + `commonpath`), the `{name}` param is an in-memory string match only. Nits: `/healthz` and `/api/meta` disclose internal filesystem paths (cosmetic). | **resolved 2026-12-05 — benign read-only; rule-4 edge gap is real but the data is intended-public** |
 | ST1 | `pdf.diemer.codes` Stirling `/api/v1/convert/url/pdf` | **Low** (auth-gated + contained) | CVE-2026-71270 SSRF — no published fix, endpoint enabled in the `-fat` image. But Stirling has no app login (Authelia forward-auth is the only gate) and the live `stirling-pdf-application-egress` confines the pod to public IPv4 (metadata/tailnet/LAN/cluster all blocked). Residual = an *authenticated* open website-to-PDF proxy. | **contained — confirmed vs live policy 2026-12-05**; drop the endpoint (`ENDPOINTS_TO_REMOVE`) + confirm upstream fix |
 | J1 | `jellyfin.diemer.codes` CVE-2026-119549 (SVG gzip-data-URI SSRF) | **Medium** | Affects ≤12.4 incl. 12.2, **no published fix** (bypasses the 12.0 SVG-SSRF patch). Plant via `POST /UserImage` (needs a Jellyfin account); render/trigger is unauth (`GET /UserImage`). **Network-SSRF leg contained** to public IPv4 by `jellyfin-application-egress` (metadata/tailnet/LAN/cluster blocked); the **local-file-read** (pod /config secrets + /media) and **memory-exhaustion** legs are NOT egress-gated. | **verified vs live egress 2026-12-05**; confirm no open registration; no upstream patch yet |
@@ -431,6 +432,8 @@ This doubles as a **validation of `application-isolation`**: a genuine app-layer
 ### G2 — `POST /api/enrichment` unauth (Low)
 
 Queues enrichment work for caller-supplied keys and returns light metadata. Unauthenticated, but bounded by gamedex's shared `RateLimiter` and limited to known keys — a minor abuse/amplification surface (unauth can nudge the external-API crawl), not a direct compromise.
+
+**Fixed 2026-12-24 (gamedex#136, v1.92.19, helm rev 668).** The read stays public (the public app renders from it), but `enricher.request()` — the front-of-queue move and the retry of parked keys — now runs only for a signed-in session. A call is capped at 500 keys of ≤300 characters (422 otherwise). Signed out, unresolved games wait for the background backfill. The client chunks larger sets and polls pending keys on one backed-off timer. Verified live: anonymous read 200, 501 keys 422; covered in CI by `tools/tests/enrichment_access.py`.
 
 ### Non-findings worth recording
 
