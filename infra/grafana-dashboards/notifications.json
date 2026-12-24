@@ -5,7 +5,7 @@
   "group_wait": "30s",
   "group_interval": "5m",
   "repeat_interval": "24h",
-  "send_resolved": false,
+  "send_resolved": true,
   "critical_receiver": "critical-outages",
   "email_user_role": "Admin"
 }

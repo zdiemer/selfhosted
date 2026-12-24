@@ -238,7 +238,7 @@ Actionable application and infrastructure alerts use `ntfy-primary`, including c
 telemetry and ingestion-rejection alerts. Only `sh-ntfy-unreachable` routes to
 `notification-path-email`, after a direct unhealthy ntfy check persists for five
 minutes. Missing telemetry and query errors do not trigger email. Email recovery
-notifications remain enabled; ntfy recovery-only pushes are disabled. The former parallel critical email integration is
+notifications remain enabled; ntfy recoveries arrive silent (priority 2 or 1). The former parallel critical email integration is
 removed. See [notification-routing.md](../../docs/notification-routing.md).
 
 The CronJob overdue rule accounts for subsequent successful catch-up runs.
@@ -254,8 +254,9 @@ failures retain firing notifications. Arr queries use
 identifiers or exporter pods cannot reset an incident or report false recovery.
 Check identifiers remain available in source metrics.
 
-As of 2026-11-02, webhook contact points suppress recovery-only messages and
-ongoing incidents repeat every 24 hours. Delivery checks aggregate by cluster,
+As of 2026-11-02, ongoing incidents repeat every 24 hours. Webhook contact
+points suppressed recovery-only messages until 2026-12-24; they now send them,
+and the relay delivers them silently (see notification-routing.md). Delivery checks aggregate by cluster,
 preserving all failure signals without creating separate incidents when the
 failure type changes. The local handset monitor debounces outages for 15 minutes,
 reminds daily, and silently rearms after 15 minutes of sampled health.
