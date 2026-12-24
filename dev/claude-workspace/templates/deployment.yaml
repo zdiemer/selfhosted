@@ -57,6 +57,34 @@ spec:
         seccompProfile:
           type: RuntimeDefault
       initContainers:
+        # Give the shared /tmp emptyDir the sticky bit a real /tmp has. The
+        # kubelet creates it root:node 2777 (fsGroup adds the setgid bit), so
+        # any user can rename or replace another's files in it. Claude Code
+        # >= 2.1.309 checks the directory its cross-session inbox socket lives
+        # in (/tmp/cc-socks-<uid>) and quietly skips the socket when a parent
+        # is writable by others without the sticky bit. Every session then
+        # registers in ~/.claude/sessions with no messagingSocketPath, and
+        # ListAgents/SendMessage show "No reachable agents". That is what
+        # happened here from 2.1.309 on; 2.1.303 and earlier had sockets.
+        #
+        # The dir is root-owned, so the pod's uid 1000 cannot chmod it. Root
+        # plus CAP_FOWNER alone, for one chmod. The namespace enforces
+        # baseline, which allows this; restricted only warns and audits.
+        - name: init-tmp
+          image: "{{ .Values.image.repository }}:{{ .Values.image.tag }}"
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          securityContext:
+            runAsUser: 0
+            runAsNonRoot: false
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+              add: ["FOWNER"]
+          command: ["sh", "-c", "chmod +t /tmp && stat -c 'tmp mode %A' /tmp"]
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
         # Bootstrap the home PVC on first boot: the standard dirs claude,
         # happy, and ssh expect, with the right perms. Idempotent.
         - name: init-home
