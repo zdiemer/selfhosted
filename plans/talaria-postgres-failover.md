@@ -130,30 +130,79 @@ failover drill below; don't assume them.
 - **Roles:** the physical clone carries every role and password across. Moving
   them into CNPG's `managed.roles` is optional follow-up work.
 
-### Storage: the open decision
+### Storage: labelled static local PVs (proposed 2026-12-24, awaiting sign-off)
 
-CNPG creates its own PVCs (`talaria-db-1`, `-2`, and so on). After a rebuild
-the number goes up, so static PVs bound to fixed claim names break on the first
-rebuild. Options:
+CNPG creates its own PVCs (`talaria-db-1`, `-2`, and so on), and a rebuilt
+instance gets a new number, so a PV bound to one fixed claim name breaks on the
+first rebuild. The choice was between three options:
 
-1. **A local-path StorageClass with a per-node path.** It would map ubuntu-3 to
-   the dedicated SSD (`/var/lib/talaria-postgres-ssd/cnpg`) and ubuntu-5 to
-   `/var/lib/talaria-db`. First check that the k3s-bundled local-path
-   provisioner supports per-class node paths. Older versions only take one
-   global `nodePathMap`.
-2. **Labelled static local PVs** plus `storage.pvcTemplate.selector`. A new PVC
-   binds to any free PV carrying the label, so each node needs a spare PV
-   created before a rebuild.
-3. **A small dedicated provisioner**, such as the sig-storage
-   local-static-provisioner, over a mounted directory on each node.
+1. **local-path with a per-node path.**
+2. **Labelled static local PVs** selected by `storage.pvcTemplate.selector`.
+3. **sig-storage local-static-provisioner.**
 
-Whatever is chosen has to keep the
-[`infra/postgres-storage`](../infra/postgres-storage/README.md) rule: a missing
-SSD must make the instance fail. It must never quietly write to the root
-filesystem underneath. The `nofail` mount and the `.talaria-volume-id` marker
-exist for exactly this. CNPG's init will not check that marker, so the
-directory path itself has to be the guard, for example a subdirectory that
-exists only on the mounted SSD.
+**Proposal: option 2.**
+
+The deciding question is what happens when the directory behind a volume is
+missing, which is how an unmounted SSD looks. It was tested on
+zachd-ubuntu-laptop-2 on 2026-12-24, in a throwaway namespace and without CNPG:
+
+| Case | Result |
+|---|---|
+| Static `local` PV whose path does not exist | Pod stays in `ContainerCreating`: `path ... does not exist`. Nothing is created. The label selector bound the claim as intended. |
+| local-path volume whose directory was deleted after creation | Also refused, with the same error. local-path v0.0.37 creates `local` PVs, not `hostPath`. |
+| local-path creating a **new** volume | Its setup script runs `mkdir -m 0777 -p "$VOL_DIR"`, then `chmod 700` on the parent. With the SSD unmounted, that would build the new instance on the root disk underneath the mountpoint, without complaint. |
+
+So an existing volume of either kind fails safely. The difference is when a
+volume is created, which for CNPG means every new standby and every rebuild.
+Option 1 also edits `local-path-config`, which k3s rewrites from
+`/var/lib/rancher/k3s/server/manifests/local-storage.yaml`, so in practice it
+would mean running a second provisioner. Option 3 needs every volume to be its
+own mount point and a privileged DaemonSet. Its cleaner also wipes released
+volumes automatically, which is the wrong default next to rollback copies.
+For two nodes and four directories, hand-made PVs are less machinery and the
+safest choice.
+
+Shape:
+- **StorageClass `talaria-db-local`:** `kubernetes.io/no-provisioner`,
+  `WaitForFirstConsumer`, `Retain`, no expansion.
+- **Two PVs per node, an active one and a spare,** labelled
+  `talaria.zachd.dev/db-pool: talaria-db` and pinned by node affinity. Each
+  advertises 900Gi, and the Cluster requests less than that
+  (`storage.size: 400Gi`, which local volumes do not enforce).
+
+  | Node | Paths |
+  |---|---|
+  | ubuntu-3 | `/var/lib/talaria-postgres-ssd/cnpg-a`, `/var/lib/talaria-postgres-ssd/cnpg-b` |
+  | ubuntu-5 | `/var/lib/talaria-db/a`, `/var/lib/talaria-db/b` (root NVMe) |
+- **The directories are made by hand, never by a provisioner.** On ubuntu-3 that
+  happens only after checking the mounted filesystem UUID, the same rule as the
+  existing `postgres/` directory. The root mountpoint underneath has no
+  `cnpg-*` directories, so a missing SSD makes the instance fail to mount.
+  CNPG never sees an empty directory.
+- **`storage.pvcTemplate`:** `storageClassName: talaria-db-local`, the label
+  selector, `ReadWriteOnce`. With `WaitForFirstConsumer`, the scheduler only
+  places an instance on a node that still has an Available PV.
+- **Rebuild runbook:**
+  1. When CNPG deletes an instance's PVC, its PV goes `Released` and keeps the
+     data.
+  2. The new instance binds that node's spare.
+  3. To return the old PV to the pool, delete the data in its directory and
+     clear `spec.claimRef`.
+
+  The data is never deleted automatically.
+- **Still to test, with the operator:** a throwaway Cluster confirms that CNPG
+  passes `pvcTemplate.selector` through. It also confirms that a destroyed
+  instance comes back on the spare.
+
+Headroom on ubuntu-5 is the weak side of this.
+- 157 GB is free on its shared root disk. The current standby takes 381 GB of
+  that, and container images take 261 GB. The kubelet only removes unused
+  images once the disk passes 85%, so much of that 261 GB can be reclaimed.
+- The 135 GB legacy snapshot partition drops on 2027-01-15.
+- The MS-A2 has only one NVMe installed. A second SSD dedicated to the
+  database would make both sides match (`/var/lib/talaria-db` on its own
+  filesystem, with the same UUID check) and is worth buying before the
+  database outgrows the shared disk.
 
 ## Risks
 
@@ -193,7 +242,8 @@ The order avoids running two full instances on ubuntu-3 at once. It would not
 have the memory: 31 GiB, and the current primary already requests 20.
 
 0. **Prerequisites.** All of these must be in place before anything changes:
-   - the OOM sysctl fix is deployed on ubuntu-3 and ubuntu-5;
+   - the OOM sysctl fix is deployed on ubuntu-3 and ubuntu-5 (done 2026-12-24,
+     k3s-cluster #6, rolled out to all nodes);
    - the storage option is chosen and tested with a throwaway Cluster;
    - the operator (≥ 1.31) is installed as a selfhosted chart, e.g.
      `infra/cloudnative-pg`;
