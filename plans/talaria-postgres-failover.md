@@ -208,6 +208,14 @@ Shape:
 - **`storage.pvcTemplate`:** `storageClassName: talaria-db-local`, the label
   selector, `ReadWriteOnce`. With `WaitForFirstConsumer`, the scheduler only
   places an instance on a node that still has an Available PV.
+- **Keep k8up off the data directories.** Set
+  `inheritedMetadata.annotations: {k8up.io/backup: "false"}` on the Cluster
+  so every PVC CNPG creates carries the annotation, rebuilds included.
+  Without it, the weekly file backup tries to copy a live data directory. On
+  2026-12-21 that happened to the recreated `data-talaria-postgres-replica-0`
+  (made 2026-12-14 without the annotation): the backup failed and Talaria's
+  "Weekly backup is overdue" page fired. Database backups stay the logical
+  k8up dump.
 - **Rebuild runbook:**
   1. When CNPG deletes an instance's PVC, its PV goes `Released` and keeps the
      data.
