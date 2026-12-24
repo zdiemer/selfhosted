@@ -33,10 +33,16 @@ separate maintenance operations.
 
 Artwork maintenance runs every five minutes under a nonblocking lock. It caps
 the entire `data/art` tree at 8 GiB and evicts oldest files until the filesystem
-also has 3 GiB available. All artwork can be fetched again; databases and other
+also has 3 GiB available. Eviction goes 256 MiB below the cap. A full scan
+stats every art file (about 166,000) and read ~650 MB of filesystem metadata,
+more than the droplet's whole page cache, so a run scans only when it must:
+it records the art total and the filesystem's used bytes after each scan, and
+skips while that total plus all filesystem growth since stays under the cap,
+the disk reserve holds, and the record (`/var/lib/whatnow-art-evict.json`) is
+under a day old. All artwork can be fetched again; databases and other
 files outside `data/art` are untouched. The old screenshot-only 6 GiB daily
 limit missed growth in headers, covers and achievement images, causing the
-2026-10-25 disk-full outage. Run `/opt/whatnowgg/art-evict.sh` for immediate cleanup.
+2026-10-25 disk-full outage. Run `/opt/whatnowgg/art-evict.sh --full` for an immediate full scan and cleanup.
 
 Alloy probes `https://whatnow.gg/healthz` through Cloudflare and Caddy using a
 strict HTTP 200 check (`instance="whatnow"`). The Grafana public-hostname rule
