@@ -204,7 +204,9 @@ image:
   # Requires a full image build (includes the pinned Happy recovery hook).
   # v43: resolve Happy transcript metadata from server and await Codex resume.
   # v50: blender-run on PATH (dev/blender).
-  tag: "v50"
+  # v51: ~/.local/bin on PATH; uv, ruff, shellcheck, bc, file, column, sqlite3,
+  #      dig; python3 requests/numpy/pillow/jinja2/venv.
+  tag: "v51"
   # Static tag, so always re-pull on pod (re)start to pick up rebuilds.
   pullPolicy: Always
 

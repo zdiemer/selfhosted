@@ -108,6 +108,16 @@ only 6 hours. It never deletes anything with uncommitted or untracked changes,
 unpushed commits in a standalone clone, or commits that no branch contains. A
 file you don't want swept must not be git-ignored build output in an idle tree.
 
+## Python: `uv` for repo dependencies, system Python for one-off scripts
+
+The workspace's `python3` ships `requests`, `numpy`, `pillow`, `jinja2` and
+`yaml`, enough for a throwaway script. A repo's own dependencies (`fastapi`,
+`sqlalchemy`, `playwright`, …) are not in the image and must not be installed
+globally: use `uv sync` / `uv run …` inside the repo. There is no `pip` on
+`PATH` by design. For a one-off package, `uv run --with <pkg> script.py`.
+`uv`, `ruff` and `shellcheck` are in the image, and `~/.local/bin` is on
+`PATH` for anything you `uv tool install`.
+
 ## Blender: `blender-run`, not a local `blender`
 
 The workspace pod has no Blender and 4 cores. `blender-run` (on `$PATH`) runs

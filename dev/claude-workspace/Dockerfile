@@ -24,6 +24,12 @@ RUN apt-get update \
  && cargo build --locked --release --manifest-path /src/Cargo.toml
 
 # Happy 1.2.5 includes happy-terminal, which requires Node >=24.
+# uv and ruff, copied as static binaries from Astral's own images. uv stays on
+# the 0.13 line agents already use from ~/.local/bin; 0.14 changes the cache
+# layout, so let Renovate propose that bump on its own.
+FROM ghcr.io/astral-sh/uv:0.13.12 AS uv
+FROM ghcr.io/astral-sh/ruff:0.17.8 AS ruff
+
 FROM node:24-bookworm-slim
 
 # ttyd isn't packaged in bookworm; ship the static release binary. Pinned so
@@ -147,10 +153,18 @@ ARG MUSE_ACP_VERSION
 # git/openssh for repo work, tmux for session persistence, ripgrep/jq/less/
 # procps/curl as the dev baseline claude expects, python3 for scripting, tini
 # as PID 1 so SIGTERM cleanly reaps claude subprocesses.
+#
+# The second and third lines are what agents reached for and did not find,
+# counted from session transcripts (2026-10 to 2026-12): requests 74 times,
+# numpy 22, bc 54, shellcheck 12 (CI runs it), file/column 11, sqlite3/dig 6.
+# Only general-purpose script libraries belong here. A repo's own dependencies
+# go in that repo's uv environment (`uv run` / `uv sync`), never in this image.
 RUN apt-get update \
  && apt-get install -y --no-install-recommends \
         git openssh-client tmux curl ca-certificates \
         ripgrep jq less procps python3 python3-yaml tini unzip \
+        python3-venv python3-requests python3-numpy python3-pil python3-jinja2 \
+        bc file bsdextrautils sqlite3 bind9-dnsutils shellcheck \
  && rm -rf /var/lib/apt/lists/* \
  && curl -fsSL -o /usr/local/bin/ttyd \
         "https://github.com/tsl0922/ttyd/releases/download/${TTYD_VERSION}/ttyd.x86_64" \
@@ -234,6 +248,8 @@ RUN python3 /opt/workspace-recovery/patch-happy.py /usr/local/lib/node_modules/h
 # The secrets CLI, generated into the context by build.sh. On PATH as `secrets`
 # so the pod can read and edit vault items with no checkout and no script path.
 COPY --chmod=0755 secrets-cli /usr/local/bin/secrets
+COPY --from=uv /uv /uvx /usr/local/bin/
+COPY --from=ruff /ruff /usr/local/bin/ruff
 # blender-run: headless Blender Jobs on the big nodes (dev/blender). Talks to
 # the cluster with kubectl only; its defaults live in the blender-run-config
 # ConfigMap, so a Blender upgrade does not need a new workspace image.
@@ -257,7 +273,12 @@ RUN cd /opt/journal-viewer \
 # UTF-8 so the claude TUI's box-drawing renders in tmux/ttyd.
 # BUILDKIT_HOST points buildctl at the in-cluster buildkitd (infra/buildkit) so
 # the per-chart build.sh scripts work from inside the pod with no flags.
+# ~/.local/bin comes first: it is where `uv tool install`, `pipx` and agents'
+# hand-installed CLIs land (gh, cmake, ninja live there today). Before this
+# it was on no PATH at all, which is why "uv: command not found" was the
+# commonest error in agent transcripts (64 times) though uv was installed.
 ENV HOME=/home/node \
+    PATH=/home/node/.local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \
     LANG=C.UTF-8 \
     BUILDKIT_HOST=tcp://buildkitd.buildkit.svc.cluster.local:1234
 
