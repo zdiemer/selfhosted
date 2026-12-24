@@ -1,0 +1,673 @@
+#!/usr/bin/env python3
+"""blender-run — run headless Blender on the cluster's big nodes.
+
+    blender-run [options] INPUT... [-- BLENDER_ARGS...]
+    blender-run [options] script.py              (shortcut: --python script.py)
+    blender-run logs ID [-f] | status ID | fetch ID [--out DIR] | ls | rm ID
+    blender-run selftest
+
+Every INPUT (file or directory) is uploaded into the job's working directory
+under its own basename, so refer to it that way in BLENDER_ARGS. Blender runs
+as `blender -b -t <cpu> --python-exit-code 3 BLENDER_ARGS`, in /job. Every
+file the job creates or modifies comes back to --out when it ends, at its path
+relative to /job, with blender.log beside it. /job/out exists for convenience.
+
+Examples:
+
+    blender-run scene.blend -- scene.blend -o //out/f_#### -F PNG -f 1
+    blender-run --cpu 24 shot/ -- shot/main.blend -o //out/ -a
+    blender-run build.py            # a script that builds and renders a scene
+    blender-run --detach big.blend -- big.blend -a ; blender-run fetch <id>
+
+Job pods have no network and no credentials. See dev/blender/README.md in the
+selfhosted repo for what runs where and why.
+"""
+
+import argparse
+import io
+import json
+import os
+import re
+import secrets as rnd
+import shutil
+import subprocess
+import sys
+import tarfile
+import tempfile
+import time
+
+NS = os.environ.get("BLENDER_NAMESPACE", "blender")
+ID_RE = re.compile(r"^[0-9]{8}-[0-9]{6}-[0-9a-f]{4}$")
+SUBCOMMANDS = {"run", "logs", "status", "fetch", "ls", "rm", "selftest"}
+EXIT_INFRA = 125
+EXIT_TIMEOUT = 124
+
+
+class Fail(Exception):
+    pass
+
+
+def note(msg):
+    print(f"blender-run: {msg}", file=sys.stderr, flush=True)
+
+
+# ------------------------------------------------------------------ kubectl
+
+def kubectl(*args, input=None, check=True):
+    p = subprocess.run(["kubectl", "-n", NS, *args], input=input,
+                       capture_output=True)
+    if check and p.returncode != 0:
+        raise Fail(f"kubectl {' '.join(args[:3])}: "
+                   f"{p.stderr.decode(errors='replace').strip()}")
+    return p
+
+
+def kjson(*args):
+    return json.loads(kubectl(*args, "-o", "json").stdout)
+
+
+def load_config():
+    p = kubectl("get", "configmap", "blender-run-config",
+                "-o", "jsonpath={.data.config\\.json}", check=False)
+    if p.returncode != 0 or not p.stdout.strip():
+        raise Fail(f"no blender-run-config in namespace {NS}: is the chart "
+                   "deployed? (selfhosted/dev/blender/upgrade.sh)")
+    return json.loads(p.stdout)
+
+
+def files_exec(cfg, *cmd, input=None, stdout=None):
+    """Run a command in the transfer pod. Paths are built from validated ids."""
+    argv = ["kubectl", "-n", NS, "exec", "-i", f"deploy/{cfg['filesDeployment']}",
+            "--", *cmd]
+    if stdout is not None:
+        return subprocess.Popen(argv, stdout=stdout, stderr=subprocess.PIPE)
+    p = subprocess.run(argv, input=input, capture_output=True)
+    if p.returncode != 0:
+        raise Fail(f"{' '.join(cmd[:2])} in files pod: "
+                   f"{p.stderr.decode(errors='replace').strip()}")
+    return p
+
+
+# ------------------------------------------------------------------ helpers
+
+def new_id():
+    return time.strftime("%Y%m%d-%H%M%S") + "-" + rnd.token_hex(2)
+
+
+def check_id(job_id):
+    if not ID_RE.match(job_id or ""):
+        raise Fail(f"not a job id: {job_id!r} (see `blender-run ls`)")
+    return job_id
+
+
+def parse_duration(s):
+    m = re.fullmatch(r"(\d+)([smhd]?)", str(s).strip())
+    if not m:
+        raise Fail(f"bad duration {s!r} (use e.g. 90s, 30m, 2h)")
+    return int(m.group(1)) * {"": 1, "s": 1, "m": 60, "h": 3600, "d": 86400}[m.group(2)]
+
+
+def default_out(job_id):
+    base = os.environ.get("WORKSPACE_SCRATCH")
+    return os.path.join(base, "blender", job_id) if base else os.path.join("blender-out", job_id)
+
+
+def job_name(job_id):
+    return f"blender-{job_id}"
+
+
+# ------------------------------------------------------------------ transfer
+
+def upload(cfg, job_id, inputs, meta):
+    names = set()
+    for path in inputs:
+        if not os.path.exists(path):
+            raise Fail(f"input not found: {path}")
+        name = os.path.basename(os.path.normpath(path))
+        if name in names or name in ("out", "blender.log", ".exit", ".meta.json", ".uploaded"):
+            raise Fail(f"input name {name!r} is taken (inputs land in /job by basename)")
+        names.add(name)
+
+    argv = ["kubectl", "-n", NS, "exec", "-i", f"deploy/{cfg['filesDeployment']}",
+            "--", "sh", "-c",
+            # .uploaded is touched AFTER extraction, by the NFS server's clock,
+            # and fetch() returns exactly the files newer than it. Inputs keep
+            # their original mtimes, so they are not sent back.
+            f"mkdir -p /work/{job_id} && tar -C /work/{job_id} -xf - "
+            f"&& touch /work/{job_id}/.uploaded"]
+    proc = subprocess.Popen(argv, stdin=subprocess.PIPE, stderr=subprocess.PIPE)
+    total = 0
+    try:
+        with tarfile.open(fileobj=proc.stdin, mode="w|") as tar:
+            for path in inputs:
+                name = os.path.basename(os.path.normpath(path))
+                tar.add(path, arcname=name)
+                total += du(path)
+            blob = json.dumps(meta, indent=2).encode()
+            ti = tarfile.TarInfo(".meta.json")
+            ti.size, ti.mtime, ti.mode = len(blob), int(time.time()), 0o644
+            tar.addfile(ti, io.BytesIO(blob))
+        proc.stdin.close()
+    except BrokenPipeError:
+        pass
+    err = proc.stderr.read().decode(errors="replace")
+    if proc.wait() != 0:
+        raise Fail(f"upload failed: {err.strip()}")
+    return total
+
+
+def du(path):
+    if os.path.isfile(path):
+        return os.path.getsize(path)
+    return sum(os.path.getsize(os.path.join(r, f))
+               for r, _, fs in os.walk(path) for f in fs
+               if os.path.isfile(os.path.join(r, f)))
+
+
+def safe_extract(stream, dest):
+    """Extract only regular files and directories, only under dest.
+
+    The archive comes from a pod an agent-written script ran in, so it is
+    untrusted: no absolute paths, no `..`, no links, no devices."""
+    dest = os.path.realpath(dest)
+    n = 0
+    with tarfile.open(fileobj=stream, mode="r|") as tar:
+        for m in tar:
+            target = os.path.realpath(os.path.join(dest, m.name))
+            if os.path.isabs(m.name) or not (target == dest or target.startswith(dest + os.sep)):
+                note(f"skipping unsafe path in results: {m.name!r}")
+                continue
+            if m.isdir():
+                os.makedirs(target, exist_ok=True)
+            elif m.isfile():
+                os.makedirs(os.path.dirname(target), exist_ok=True)
+                src = tar.extractfile(m)
+                with open(target, "wb") as out:
+                    shutil.copyfileobj(src, out)
+                os.chmod(target, 0o644)
+                n += 1
+            else:
+                note(f"skipping non-regular file in results: {m.name!r}")
+    return n
+
+
+def fetch(cfg, job_id, out_dir):
+    os.makedirs(out_dir, exist_ok=True)
+    # Everything the job created or modified, wherever it wrote it: `//out/`
+    # is relative to the .blend, so a scene inside a project folder writes to
+    # <folder>/out/, not /job/out/. Paths stay relative to /job.
+    proc = files_exec(cfg, "sh", "-c",
+                      f"cd /work/{job_id} || exit 1; "
+                      "find . -type f -newer .uploaded ! -name .exit ! -name .uploaded "
+                      "! -name .meta.json -print0 | tar --null -T - -cf -",
+                      stdout=subprocess.PIPE)
+    n = safe_extract(proc.stdout, out_dir)
+    err = proc.stderr.read().decode(errors="replace").strip()
+    if proc.wait() != 0:
+        raise Fail(f"fetch {job_id}: {err or 'job directory is gone (janitor?)'}")
+    return n
+
+
+# ------------------------------------------------------------------ the Job
+
+def build_job(cfg, job_id, blender_args, o):
+    j = cfg["jobs"]
+    cpu = int(o.cpu or j["cpu"])
+    env = [
+        {"name": "BLENDER_JOB_THREADS", "value": str(cpu)},
+        {"name": "NODE_NAME", "valueFrom": {"fieldRef": {"fieldPath": "spec.nodeName"}}},
+    ]
+    if not o.no_xvfb:
+        env.append({"name": "BLENDER_JOB_DISPLAY", "value": "xvfb"})
+
+    args = ["-b", "-t", str(cpu), "--python-exit-code", "3", *blender_args]
+    resources = {
+        "requests": {"cpu": str(cpu), "memory": o.mem or j["memory"]},
+        "limits": {"memory": o.mem or j["memory"]},
+    }
+    pod_extra = {}
+    if o.gpu:
+        g = j["gpu"]
+        resources["requests"][g["resource"]] = "1"
+        resources["limits"][g["resource"]] = "1"
+        pod_extra["runtimeClassName"] = g["runtimeClassName"]
+        env.append({"name": "NVIDIA_DRIVER_CAPABILITIES", "value": "all"})
+        # Cycles reads --cycles-device from the script args after `--`.
+        if "--" in args:
+            i = args.index("--")
+            args[i + 1:i + 1] = ["--cycles-device", g["cyclesDevice"]]
+        else:
+            args += ["--", "--cycles-device", g["cyclesDevice"]]
+
+    if o.node:
+        required = {"key": "kubernetes.io/hostname", "operator": "In", "values": [o.node]}
+    else:
+        required = {"key": "kubernetes.io/hostname", "operator": "NotIn",
+                    "values": j["avoidNodes"]}
+    preferred = [
+        {"weight": max(1, 100 - 30 * i),
+         "preference": {"matchExpressions": [
+             {"key": "kubernetes.io/hostname", "operator": "In", "values": [n]}]}}
+        for i, n in enumerate(j.get("preferNodes", []))
+    ]
+
+    labels = {"app.kubernetes.io/name": "blender",
+              "app.kubernetes.io/component": "job",
+              "blender.zachd/id": job_id}
+    return {
+        "apiVersion": "batch/v1",
+        "kind": "Job",
+        "metadata": {"name": job_name(job_id), "labels": labels,
+                     "annotations": {"blender.zachd/args": json.dumps(args)}},
+        "spec": {
+            "backoffLimit": 0,
+            "activeDeadlineSeconds": parse_duration(o.timeout or j["timeout"]),
+            "ttlSecondsAfterFinished": int(j["ttlAfterFinished"]),
+            "template": {
+                "metadata": {"labels": labels},
+                "spec": {
+                    "restartPolicy": "Never",
+                    "automountServiceAccountToken": False,
+                    "enableServiceLinks": False,
+                    "terminationGracePeriodSeconds": 10,
+                    "securityContext": {
+                        "runAsNonRoot": True, "runAsUser": 1000, "runAsGroup": 1000,
+                        "seccompProfile": {"type": "RuntimeDefault"}},
+                    "affinity": {"nodeAffinity": {
+                        "requiredDuringSchedulingIgnoredDuringExecution": {
+                            "nodeSelectorTerms": [{"matchExpressions": [required]}]},
+                        "preferredDuringSchedulingIgnoredDuringExecution": preferred}},
+                    **pod_extra,
+                    "containers": [{
+                        "name": "blender",
+                        "image": o.image or cfg["image"],
+                        "imagePullPolicy": cfg["imagePullPolicy"],
+                        "args": args,
+                        "env": env,
+                        "resources": resources,
+                        "securityContext": {
+                            "allowPrivilegeEscalation": False,
+                            "readOnlyRootFilesystem": True,
+                            "capabilities": {"drop": ["ALL"]}},
+                        "volumeMounts": [
+                            {"name": "work", "mountPath": "/job", "subPath": job_id},
+                            {"name": "tmp", "mountPath": "/tmp"}],
+                    }],
+                    "volumes": [
+                        {"name": "work", "persistentVolumeClaim": {"claimName": cfg["workClaim"]}},
+                        {"name": "tmp", "emptyDir": {"sizeLimit": j["tmpSize"]}}],
+                },
+            },
+        },
+    }
+
+
+def quantity(q):
+    """Kubernetes quantity -> float (cores, or bytes)."""
+    m = re.fullmatch(r"([0-9.]+)([a-zA-Z]*)", str(q).strip())
+    if not m:
+        raise Fail(f"bad quantity {q!r}")
+    units = {"": 1, "m": 1e-3, "k": 1e3, "K": 1e3, "M": 1e6, "G": 1e9, "T": 1e12,
+             "Ki": 2**10, "Mi": 2**20, "Gi": 2**30, "Ti": 2**40}
+    if m.group(2) not in units:
+        raise Fail(f"bad quantity {q!r}")
+    return float(m.group(1)) * units[m.group(2)]
+
+
+def check_quota(job):
+    """Refuse a job that could never fit the namespace quota, before uploading.
+
+    Over quota, the Job is created fine but every pod creation is rejected, and
+    nothing would ever run. A job that fits the hard limit but not what other
+    jobs are using now just waits; wait_for_start() says so."""
+    req = job["spec"]["template"]["spec"]["containers"][0]["resources"]["requests"]
+    for rq in kjson("get", "resourcequota")["items"]:
+        hard = rq["spec"].get("hard", {})
+        for key, val in req.items():
+            limit = hard.get(f"requests.{key}") or (hard.get(key) if key in ("cpu", "memory") else None)
+            if limit is not None and quantity(val) > quantity(limit):
+                raise Fail(f"{key}={val} exceeds the namespace quota ({limit}); "
+                           "ask for less, or raise quota in dev/blender/values.yaml")
+
+
+def check_fits(cfg, job, node=None):
+    """Refuse a job no eligible node could ever schedule (it would sit Pending)."""
+    req = job["spec"]["template"]["spec"]["containers"][0]["resources"]["requests"]
+    nodes = json.loads(subprocess.run(["kubectl", "get", "nodes", "-o", "json"],
+                                      capture_output=True, check=True).stdout)["items"]
+    avoid = set(cfg["jobs"]["avoidNodes"])
+    eligible = [n for n in nodes if (n["metadata"]["name"] == node if node
+                                     else n["metadata"]["name"] not in avoid)]
+    if not eligible:
+        raise Fail(f"no eligible node{' named ' + node if node else ''}")
+    for key in ("cpu", "memory"):
+        best = max(eligible, key=lambda n: quantity(n["status"]["allocatable"].get(key, "0")))
+        cap = best["status"]["allocatable"].get(key, "0")
+        if quantity(req[key]) > quantity(cap):
+            raise Fail(f"{key}={req[key]} is more than any eligible node has "
+                       f"(largest: {best['metadata']['name']}, {cap} allocatable)")
+
+
+def gpu_available(cfg):
+    res = cfg["jobs"]["gpu"]["resource"]
+    nodes = json.loads(subprocess.run(["kubectl", "get", "nodes", "-o", "json"],
+                                      capture_output=True, check=True).stdout)
+    return [n["metadata"]["name"] for n in nodes["items"]
+            if int(n["status"].get("allocatable", {}).get(res, "0") or 0) > 0]
+
+
+def job_pod(job_id):
+    pods = kjson("get", "pods", "-l", f"job-name={job_name(job_id)}")["items"]
+    return pods[0] if pods else None
+
+
+def job_state(job_id):
+    """('running'|'complete'|'failed'|'gone', reason)"""
+    p = kubectl("get", "job", job_name(job_id), "-o", "json", check=False)
+    if p.returncode != 0:
+        return "gone", ""
+    for c in json.loads(p.stdout)["status"].get("conditions", []):
+        if c["type"] == "Complete" and c["status"] == "True":
+            return "complete", ""
+        if c["type"] == "Failed" and c["status"] == "True":
+            return "failed", c.get("reason", "")
+    return "running", ""
+
+
+def wait_for_start(job_id):
+    """Block until the pod leaves Pending; surface why it is stuck."""
+    said = None
+    while True:
+        pod = job_pod(job_id)
+        if pod:
+            phase = pod["status"].get("phase")
+            if phase != "Pending":
+                return pod
+            why = ""
+            for c in pod["status"].get("conditions", []):
+                if c["type"] == "PodScheduled" and c["status"] == "False":
+                    why = c.get("message", "")
+            for cs in pod["status"].get("containerStatuses", []):
+                w = cs.get("state", {}).get("waiting", {})
+                if w.get("reason") not in (None, "ContainerCreating"):
+                    why = f"{w['reason']}: {w.get('message', '')}"
+            if why and why != said:
+                note(f"pending — {why}")
+                said = why
+        else:
+            # No pod yet. Usually a second of controller latency; otherwise the
+            # Job controller is being refused (quota taken by other jobs).
+            ev = kjson("get", "events", "--field-selector",
+                       f"involvedObject.name={job_name(job_id)},reason=FailedCreate")["items"]
+            if ev:
+                msg = ev[-1].get("message", "")
+                why = re.sub(r'pods "[^"]+"', "pod", msg)
+                if why != said:
+                    note(f"waiting — {why}")
+                    said = why
+        state, reason = job_state(job_id)
+        if state in ("failed", "gone"):
+            return None
+        time.sleep(2)
+
+
+def exit_code(cfg, job_id):
+    pod = job_pod(job_id)
+    if pod:
+        for cs in pod["status"].get("containerStatuses", []):
+            t = cs.get("state", {}).get("terminated")
+            if t:
+                return int(t["exitCode"])
+    p = files_exec(cfg, "cat", f"/work/{job_id}/.exit")
+    return int(p.stdout.strip() or EXIT_INFRA)
+
+
+def follow(cfg, job_id):
+    pod = wait_for_start(job_id)
+    if pod:
+        subprocess.run(["kubectl", "-n", NS, "logs", "-f", pod["metadata"]["name"]])
+    while True:
+        state, reason = job_state(job_id)
+        if state != "running":
+            break
+        time.sleep(2)
+    if state == "failed" and reason == "DeadlineExceeded":
+        note("timed out (activeDeadlineSeconds); partial out/ is still fetched")
+        return EXIT_TIMEOUT
+    if state == "gone":
+        raise Fail(f"job {job_name(job_id)} disappeared")
+    try:
+        return exit_code(cfg, job_id)
+    except Fail:
+        return EXIT_INFRA
+
+
+# ------------------------------------------------------------------ commands
+
+def cmd_run(o, blender_args, cfg=None):
+    cfg = cfg or load_config()
+    if not o.inputs and not blender_args:
+        raise Fail("nothing to run: give INPUTs and/or `-- BLENDER_ARGS` (see --help)")
+    if not blender_args:
+        if len(o.inputs) == 1 and o.inputs[0].endswith(".py"):
+            blender_args = ["--factory-startup", "--python",
+                            os.path.basename(o.inputs[0])]
+        else:
+            raise Fail("say what Blender should do after `--`, e.g. "
+                       "`-- scene.blend -o //out/f_#### -f 1`")
+    if o.gpu:
+        have = gpu_available(cfg)
+        if not have:
+            raise Fail("--gpu: no node advertises "
+                       f"{cfg['jobs']['gpu']['resource']} yet. "
+                       "See dev/blender/README.md \"GPU\" for the plan.")
+
+    job_id = new_id()
+    job = build_job(cfg, job_id, blender_args, o)
+    check_quota(job)
+    check_fits(cfg, job, o.node)
+    meta = {"id": job_id, "created": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
+            "inputs": [os.path.basename(os.path.normpath(p)) for p in o.inputs],
+            "blenderArgs": blender_args, "gpu": bool(o.gpu)}
+    size = upload(cfg, job_id, o.inputs, meta)
+    note(f"{job_id}: uploaded {len(o.inputs)} input(s), {size / 1e6:.1f} MB")
+    kubectl("create", "-f", "-",
+            input=json.dumps(job).encode())
+    note(f"{job_id}: job {job_name(job_id)} created")
+    if o.detach:
+        print(job_id)
+        return 0
+    try:
+        code = follow(cfg, job_id)
+    except KeyboardInterrupt:
+        note(f"detached; {job_id} keeps running. `blender-run logs {job_id} -f`, "
+             f"then `blender-run fetch {job_id}`")
+        return 130
+    out = o.out or default_out(job_id)
+    n = fetch(cfg, job_id, out)
+    note(f"{job_id}: exit {code}, {n} file(s) in {out}")
+    print(out)
+    return code
+
+
+def cmd_logs(o):
+    cfg = load_config()
+    job_id = check_id(o.id)
+    pod = job_pod(job_id)
+    if pod and pod["status"].get("phase") != "Pending":
+        argv = ["kubectl", "-n", NS, "logs", pod["metadata"]["name"]]
+        if o.follow:
+            argv.append("-f")
+        return subprocess.run(argv).returncode
+    sys.stdout.buffer.write(files_exec(cfg, "cat", f"/work/{job_id}/blender.log").stdout)
+    return 0
+
+
+def cmd_status(o):
+    job_id = check_id(o.id)
+    state, reason = job_state(job_id)
+    pod = job_pod(job_id)
+    node = pod["spec"].get("nodeName", "-") if pod else "-"
+    print(json.dumps({"id": job_id, "state": state, "reason": reason, "node": node}))
+    return 0
+
+
+def cmd_fetch(o):
+    cfg = load_config()
+    job_id = check_id(o.id)
+    out = o.out or default_out(job_id)
+    n = fetch(cfg, job_id, out)
+    note(f"{n} file(s) in {out}")
+    print(out)
+    return 0
+
+
+def cmd_ls(o):
+    cfg = load_config()
+    dirs = files_exec(cfg, "sh", "-c",
+                      "cd /work && for d in */; do d=${d%/}; "
+                      "printf '%s\\t%s\\n' \"$d\" \"$(du -sh \"$d\" | cut -f1)\"; done"
+                      ).stdout.decode().split("\n")
+    jobs = {j["metadata"]["labels"].get("blender.zachd/id"): j
+            for j in kjson("get", "jobs", "-l", "app.kubernetes.io/component=job")["items"]}
+    print(f"{'ID':<22} {'STATE':<10} {'SIZE':>6}")
+    for line in sorted(filter(None, dirs)):
+        d, size = line.split("\t")
+        if not ID_RE.match(d):
+            continue
+        state = job_state(d)[0] if d in jobs else "-"
+        print(f"{d:<22} {state:<10} {size:>6}")
+    return 0
+
+
+def cmd_rm(o):
+    cfg = load_config()
+    job_id = check_id(o.id)
+    kubectl("delete", "job", job_name(job_id), "--ignore-not-found",
+            "--cascade=foreground", "--wait=false")
+    files_exec(cfg, "rm", "-rf", "--", f"/work/{job_id}")
+    note(f"removed {job_id}")
+    return 0
+
+
+SELFTEST_PY = r'''
+import bpy, json, os, socket
+results = {}
+def probe(host, port):
+    try:
+        socket.create_connection((host, port), timeout=3).close()
+        return "OPEN"
+    except OSError as e:
+        return f"blocked ({type(e).__name__})"
+results["net_internet"] = probe("1.1.1.1", 443)
+results["net_apiserver"] = probe(os.environ.get("KUBERNETES_SERVICE_HOST", "10.43.0.1"), 443)
+
+scene = bpy.context.scene
+scene.render.resolution_x = scene.render.resolution_y = 96
+scene.render.image_settings.file_format = "PNG"
+engines = {e.identifier for e in bpy.types.RenderSettings.bl_rna.properties["engine"].enum_items}
+eevee = "BLENDER_EEVEE" if "BLENDER_EEVEE" in engines else "BLENDER_EEVEE_NEXT"
+for engine, name in (("CYCLES", "cycles"), (eevee, "eevee")):
+    scene.render.engine = engine
+    if engine == "CYCLES":
+        scene.cycles.samples = 4
+        scene.cycles.device = "GPU" if os.environ.get("NVIDIA_DRIVER_CAPABILITIES") else "CPU"
+    scene.render.filepath = f"/job/out/selftest-{name}.png"
+    try:
+        bpy.ops.render.render(write_still=True)
+        results[name] = "ok" if os.path.getsize(scene.render.filepath) > 0 else "empty"
+    except Exception as e:
+        results[name] = f"error: {e}"
+results["version"] = bpy.app.version_string
+try:
+    prefs = bpy.context.preferences.addons["cycles"].preferences
+    prefs.get_devices()
+    results["cycles_devices"] = sorted({f"{d.type}: {d.name}" for d in prefs.devices})
+except Exception as e:
+    results["cycles_devices"] = f"error: {e}"
+with open("/job/out/selftest.json", "w") as f:
+    json.dump(results, f, indent=2)
+print("SELFTEST", json.dumps(results))
+'''
+
+
+def cmd_selftest(o):
+    cfg = load_config()
+    with tempfile.TemporaryDirectory() as tmp:
+        script = os.path.join(tmp, "selftest.py")
+        with open(script, "w") as f:
+            f.write(SELFTEST_PY)
+        out = o.out or os.path.join(tmp, "out")
+        ro = argparse.Namespace(inputs=[script], cpu=2, mem="3Gi", gpu=o.gpu,
+                                node=o.node, timeout="10m", image=o.image,
+                                no_xvfb=False, detach=False, out=out)
+        code = cmd_run(ro, [], cfg)
+        try:
+            with open(os.path.join(out, "out", "selftest.json")) as f:
+                r = json.load(f)
+        except OSError:
+            raise Fail(f"selftest produced no result (exit {code}); see {out}/blender.log")
+    print(json.dumps(r, indent=2))
+    bad = [k for k in ("cycles", "eevee") if r.get(k) != "ok"]
+    bad += [k for k in ("net_internet", "net_apiserver") if r.get(k) == "OPEN"]
+    if code != 0 or bad:
+        raise Fail(f"selftest FAILED: exit {code}, problems: {', '.join(bad) or '-'}")
+    note(f"selftest passed: Blender {r.get('version')}, Cycles + EEVEE render, no network")
+    return 0
+
+
+# ------------------------------------------------------------------ main
+
+def parser():
+    ap = argparse.ArgumentParser(
+        prog="blender-run", description=__doc__.split("\n\n")[0],
+        epilog="\n\n".join(__doc__.split("\n\n")[1:]),
+        formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("inputs", nargs="*", metavar="INPUT")
+    ap.add_argument("--cpu", type=int, help="cores to request; Blender gets -t this (default 8)")
+    ap.add_argument("--mem", help="memory request and limit (default 8Gi)")
+    ap.add_argument("--gpu", action="store_true", help="one NVIDIA GPU, Cycles on OptiX")
+    ap.add_argument("--node", help="pin to this node")
+    ap.add_argument("--timeout", help="wall-clock limit, e.g. 30m, 6h (default 2h)")
+    ap.add_argument("--out", help="where results land (default $WORKSPACE_SCRATCH/blender/<id>)")
+    ap.add_argument("--detach", action="store_true", help="print the id and return at once")
+    ap.add_argument("--no-xvfb", action="store_true",
+                    help="skip the virtual display (only Cycles works without one)")
+    ap.add_argument("--image", help="override the Blender image")
+    return ap
+
+
+def main(argv):
+    blender_args = []
+    if "--" in argv:
+        i = argv.index("--")
+        argv, blender_args = argv[:i], argv[i + 1:]
+
+    sub = argv[0] if argv and argv[0] in SUBCOMMANDS else "run"
+    if argv and argv[0] in SUBCOMMANDS:
+        argv = argv[1:]
+
+    if sub in ("logs", "status", "fetch", "rm"):
+        ap = argparse.ArgumentParser(prog=f"blender-run {sub}")
+        ap.add_argument("id")
+        if sub == "logs":
+            ap.add_argument("-f", "--follow", action="store_true")
+        if sub == "fetch":
+            ap.add_argument("--out")
+        o = ap.parse_args(argv)
+        return {"logs": cmd_logs, "status": cmd_status,
+                "fetch": cmd_fetch, "rm": cmd_rm}[sub](o)
+    if sub == "ls":
+        return cmd_ls(None)
+    o = parser().parse_args(argv)
+    if sub == "selftest":
+        return cmd_selftest(o)
+    return cmd_run(o, blender_args)
+
+
+if __name__ == "__main__":
+    try:
+        sys.exit(main(sys.argv[1:]))
+    except Fail as e:
+        note(str(e))
+        sys.exit(EXIT_INFRA)

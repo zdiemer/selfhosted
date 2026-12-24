@@ -1,0 +1,78 @@
+# Headless Blender for agents. See README.md for the why; this file is the what.
+#
+# The chart itself runs almost nothing: a shared volume, a tiny pod that holds
+# it open for uploads and downloads, a janitor, and the policy around them.
+# The real work is Jobs created by `blender-run` (./blender-run, on PATH in the
+# claude-workspace image). blender-run reads its defaults from the
+# blender-run-config ConfigMap rendered from `jobs:` below, so changing a
+# default here or bumping the image needs no new CLI.
+
+image:
+  repository: registry.zachd.duckdns.org/zdiemer/blender
+  # <blender version>-<image revision>. Mirrored by Chart.yaml appVersion.
+  # Tags are immutable (build.sh refuses to overwrite): pullPolicy is
+  # IfNotPresent, so a reused tag would leave nodes on different images.
+  tag: "5.2.6-1"
+  pullPolicy: IfNotPresent
+
+# Job inputs and outputs, one directory per job id. NFS rather than iSCSI
+# because the files pod and every Job pod mount it at once, on different nodes.
+work:
+  storageClass: truenas-nfs
+  size: 100Gi
+  # The janitor deletes job directories untouched for this long. Fetched
+  # results live on in the caller's --out directory.
+  retentionDays: 7
+  janitorSchedule: "17 4 * * *"
+
+# The pod `blender-run` execs into to move files with tar. It never renders.
+files:
+  resources:
+    requests: { cpu: 10m, memory: 64Mi }
+    # Generous for a pod that only runs tar: a fast upload of a large scene
+    # dirties NFS pages faster than they write back, and those count against
+    # the limit (dev/vmlab's fetch jobs OOM'd at 256Mi this way).
+    limits: { memory: 1Gi }
+
+# Defaults for Jobs created by blender-run, exported as blender-run-config.
+jobs:
+  cpu: 8
+  memory: 8Gi
+  timeout: 2h
+  # Kept after completion so `blender-run status` still works for a while.
+  # The log itself outlives this: it is written to the job directory.
+  ttlAfterFinished: 86400
+  tmpSize: 20Gi
+  # Scheduling. The two big nodes first (ubuntu-5: 32 cores/60 GB, ubuntu-4:
+  # 20/30). The laptops and node0 never: only laptop-2 carries the
+  # device-type=laptop label, so they are excluded by name.
+  preferNodes: ["zachd-ubuntu-5", "zachd-ubuntu-4"]
+  avoidNodes:
+    - zachd-ubuntu
+    - zachd-ubuntu-laptop
+    - zachd-ubuntu-laptop-2
+    - zachd-ubuntu-laptop-6
+  # --gpu. Nothing in the cluster advertises nvidia.com/gpu yet; blender-run
+  # checks for it and refuses with a pointer to README "GPU" rather than
+  # leaving a Job Pending forever. runtimeClassName `nvidia` already exists
+  # (k3s ships it); it does nothing until the node has the NVIDIA container
+  # toolkit installed.
+  gpu:
+    resource: nvidia.com/gpu
+    runtimeClassName: nvidia
+    cyclesDevice: OPTIX
+
+# Ceiling on what agents can take from the cluster at once. Requests, not
+# limits: Jobs carry no CPU limit (Blender is told its thread count instead).
+quota:
+  enabled: true
+  requestsCpu: "40"
+  requestsMemory: 80Gi
+  pods: "12"
+  gpus: "1"
+
+# Job pods have no network: Blender does not need one, and an agent-written
+# script running inside it should not have one. Ingress is closed too; the
+# exec/logs path goes through the kubelet, which NetworkPolicy does not see.
+networkPolicy:
+  enabled: true

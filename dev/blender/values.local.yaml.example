@@ -1,0 +1,18 @@
+# blender needs NO secrets.
+#
+# Job pods hold no credentials and have no network; the registry is pulled with
+# the cluster's node-level credential like every other in-cluster image. So
+# there is no op:// item and no values.local.tpl.yaml — upgrade.sh calls
+# sv_load only for the shape every chart here shares.
+#
+# Things you might legitimately override locally:
+#
+# jobs:
+#   cpu: 16                     # a bigger default per job
+#   preferNodes: ["zachd-ubuntu-5"]
+#
+# quota:
+#   requestsCpu: "24"           # leave room while the cluster is busy
+#
+# NOTE: helm REPLACES lists rather than merging them, so overriding avoidNodes
+# here replaces the whole list.

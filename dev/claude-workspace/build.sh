@@ -27,7 +27,10 @@ ROOT="$(cd "${HERE}/../.." && pwd)"
 CLI="${HERE}/secrets-cli"
 echo "==> Bundling the secrets CLI into the build context"
 OUT="$CLI" "${ROOT}/scripts/build-secrets-cli.sh" >/dev/null
-trap 'rm -f "$CLI"' EXIT INT TERM
+# blender-run likewise: its source is dev/blender, outside this context.
+BLENDER_CLI="${HERE}/blender-run-cli"
+cp "${ROOT}/dev/blender/blender-run" "$BLENDER_CLI"
+trap 'rm -f "$CLI" "$BLENDER_CLI"' EXIT INT TERM
 
 if command -v docker >/dev/null && docker info >/dev/null 2>&1; then
   echo "==> Building ${IMAGE} (docker)"

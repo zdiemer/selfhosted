@@ -1,0 +1,7 @@
+apiVersion: v2
+name: blender
+description: Headless Blender jobs for agents — `blender-run` uploads a scene, renders it on a big node, fetches the result.
+type: application
+version: 0.1.0
+# Mirrors values.yaml image.tag; scripts/check-appversion-drift.sh enforces it.
+appVersion: "5.2.6-1"
