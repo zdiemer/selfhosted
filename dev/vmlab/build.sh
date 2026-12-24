@@ -29,7 +29,7 @@ if [[ "${VMLAB_ALLOW_TAG_OVERWRITE:-0}" != "1" ]]; then
   fi
 fi
 
-if command -v docker >/dev/null; then
+if command -v docker >/dev/null && docker info >/dev/null 2>&1; then
   echo "==> Building + pushing ${IMAGE} (docker)"
   docker build -t "${IMAGE}" "${HERE}"
   docker push "${IMAGE}"

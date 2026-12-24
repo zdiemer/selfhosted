@@ -51,7 +51,7 @@ if command -v buildctl >/dev/null; then
     --local context="${SRC}" \
     --local dockerfile="${SRC}" \
     --output "type=image,\"name=${IMAGE}\",push=true"
-elif command -v docker >/dev/null; then
+elif command -v docker >/dev/null && docker info >/dev/null 2>&1; then
   echo "==> Building ${IMAGE} (docker)"
   docker build -t "${IMAGE}" "${SRC}"
   echo "==> Pushing ${IMAGE}"
