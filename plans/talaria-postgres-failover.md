@@ -35,7 +35,12 @@ Database facts:
 - `auction_watcher` is **376 GB**. It was 123 GiB at the 2026-10-23 restore
   drill, so it grows by roughly 3–4 GiB a day.
 - Largest tables: `auction_items` 150 GB and `auction_snapshots_legacy` 135 GB.
-  Statistics show 0 live rows in the legacy table.
+  The legacy table is not dead. It is the first partition of `auction_snapshots`
+  (`MINVALUE` to 2026-12-16, about 397M rows from 2026-11-10 onward), and price
+  history reads its last 30 days. Talaria's partition manager drops it under
+  the 30-day retention on 2027-01-15. (The 0 live rows came from
+  `pg_stat_user_tables` on the standby, which does not track the primary's
+  activity.)
 
 Who connects, and how:
 - Through the `talaria-postgres` Service: `DATABASE_URL*` in
@@ -153,10 +158,11 @@ exists only on the mounted SSD.
 ## Risks
 
 - **Disk headroom on ubuntu-5.** The database (376 GB, growing 3–4 GiB a day)
-  will fill ubuntu-5's root NVMe in a couple of months. Decide before the
-  migration whether `auction_snapshots_legacy` (135 GB, statistics show 0 live
-  rows) can be dropped. That is the owner's call, because it is data. Either
-  way, add disk-free alerting for both database nodes.
+  will fill ubuntu-5's root NVMe in a couple of months. The 135 GB
+  `auction_snapshots_legacy` partition ages out on 2027-01-15, and weekly
+  snapshot partitions run about 3–4 GB, so the steady state is far smaller.
+  Run the base backup after that drop rather than copying data due for
+  deletion. Either way, add disk-free alerting for both database nodes.
 - **OOM on ubuntu-3.** The outage started with a node-level OOM, made worse by
   `vm.oom_kill_allocating_task=1` from `k3s-cluster`'s `join-cluster.sh` and
   `apply-updates.sh`. With that setting the kernel kills whichever process
