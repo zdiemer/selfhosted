@@ -94,17 +94,41 @@ failover drill below; don't assume them.
 - **Version floor.** Fixes we need: 1.29.1 (failover did not trigger when the
   primary's node became unreachable) and 1.30.1 (an unreachable old primary is
   demoted immediately). **Install 1.31.x or later.**
-- **Bootstrap.** `bootstrap.pg_basebackup` from an `externalClusters` entry
-  needs the same major version, architecture and tablespaces, and a role with
-  `REPLICATION`. A replica cluster (`spec.replica.enabled: true`) keeps
-  streaming from the external source until it is promoted, which is what makes
-  a short cutover possible.
+- **Bootstrap and data copy.** A physical clone (`bootstrap.pg_basebackup`, or
+  a replica cluster) is **ruled out**; see [the collation
+  problem](#collation-no-physical-clone). Instead:
+  - `bootstrap.initdb` with an explicit locale, plus `initdb.import`
+    (`schemaOnly: true`, roles included) for the schema;
+  - logical replication from the old primary for the data, using CNPG's
+    `Subscription` resource.
+
+  Installed 1.31.0 has all of these (checked 2026-12-24).
+
+### Collation: no physical clone
+
+Found 2026-12-24.
+- **The mismatch.** The current server is `postgres:15-alpine`, which uses
+  musl libc. `auction_watcher` uses the libc provider with
+  `datcollate = en_US.utf8`. musl has no real collation, so that sorts text in
+  plain byte order. CNPG's images are Debian (glibc), where `en_US.UTF-8`
+  sorts by language rules.
+- **Why it rules out a physical copy.** A copy carries the B-tree indexes over
+  as they are, and glibc would then read them under a different order: wrong
+  results and silent index corruption.
+- **Measured.** 86 indexes (about 106 GB) are on collatable columns. Every
+  table has a primary key, so logical replication is possible.
+
+The new cluster is therefore initialised with `localeCollate: C.UTF-8` and
+`localeCType: C.UTF-8`. Under glibc that is code-point order, the same as
+UTF-8 byte order, so `ORDER BY` results stay as they are today. The test
+Cluster accepted it and sorted `A B Z a b e é`.
 
 ## Target shape
 
 - One `Cluster` named `talaria-db` in namespace `talaria`, running
-  `ghcr.io/cloudnative-pg/postgresql:15.x`. Same major version: the clone
-  requires it. A later major upgrade is a separate change.
+  `ghcr.io/cloudnative-pg/postgresql:15.19` (tag checked), locale `C.UTF-8`.
+  Logical replication would allow a newer major version, but staying on 15
+  keeps this change to one variable. Upgrade separately.
 - **Two instances**, one on ubuntu-3 and one on ubuntu-5. Use node affinity for
   those two hosts plus required pod anti-affinity. CNPG places instances by
   scheduling; it does not pin an instance number to a node.
@@ -127,8 +151,10 @@ failover drill below; don't assume them.
 
   CNPG controls replication, `listen` and `hba`. Talaria's own hba ConfigMap
   goes away.
-- **Roles:** the physical clone carries every role and password across. Moving
-  them into CNPG's `managed.roles` is optional follow-up work.
+- **Roles:** imported with the schema (`initdb.import.roles`). Check that the
+  password hashes arrived. Any that did not are set from the vault, never
+  invented. Moving roles into CNPG's `managed.roles` is optional follow-up
+  work.
 
 ### Storage: labelled static local PVs (approved 2026-12-24)
 
@@ -190,9 +216,22 @@ Shape:
      clear `spec.claimRef`.
 
   The data is never deleted automatically.
-- **Still to test, with the operator:** a throwaway Cluster confirms that CNPG
-  passes `pvcTemplate.selector` through. It also confirms that a destroyed
-  instance comes back on the spare.
+- **Tested with the operator 2026-12-24.** The test was a throwaway two-instance
+  Cluster on the two CI laptops, with one active and one spare PV on each:
+  - **Binding.** `pvcTemplate.selector` reached CNPG's PVCs, and each instance
+    bound a pool PV on its own node.
+  - **Ownership.** The directories were root-owned `0755`, and the kubelet set
+    them to group 26 (`2775`) itself, so no `chown` is needed.
+  - **Rebuild.** Destroying instance 2 (deleting its PVC, then its pod) brought
+    it back as `test-db-2` on that node's spare. The old PV went `Released`
+    with its data.
+  - **Returning a PV to the pool.** Emptying the old PV's directory and clearing
+    `claimRef` made it `Available` again.
+  - **Failover.** Deleting the primary pod gave a promotion, with `-rw`
+    following it, in about 5 s, with no data loss. The old primary rejoined as
+    a standby by itself.
+  - **Not covered.** Losing a whole node was not tested; that stays in the
+    acceptance drills.
 
 Headroom on ubuntu-5 is the weak side of this.
 - 157 GB is free on its shared root disk. The current standby takes 381 GB of
@@ -252,26 +291,48 @@ have the memory: 31 GiB, and the current primary already requests 20.
    - Set `postgresReplica.enabled: false` and drop its slot on the primary.
    - That frees about 376 GB and 16 Gi of requests on ubuntu-5.
    - Talaria falls back to the primary for reads in the meantime.
-2. **Seed the new cluster as a replica cluster.**
-   - Create `talaria-db` with one instance on ubuntu-5 and
-     `replica.enabled: true`, cloning from `talaria-postgres` over a
-     `REPLICATION` role. The hba file and NetworkPolicy must allow it.
-   - At about 125 MB/s on 1 GbE, the copy takes at least an hour.
-   - Then watch it stay current for a day.
+2. **Seed the new cluster over logical replication.**
+   - **On the old primary:**
+     - Set `wal_level=logical`. This is the one restart of the old primary
+       (seconds to a minute; checkpoint first).
+     - Run `CREATE PUBLICATION talaria_migrate FOR ALL TABLES WITH
+       (publish_via_partition_root = true)`.
+     - The hba file and NetworkPolicy must let the new cluster connect with a
+       `REPLICATION` role.
+   - **Create the new cluster.** Create `talaria-db` with one instance on
+     ubuntu-5, `initdb` at `C.UTF-8`, and `initdb.import` (`schemaOnly`,
+     roles) from `talaria-postgres`.
+   - **Start the data copy.** Create a CNPG `Subscription` to that
+     publication. The first copy of about 240 GB of live data, after the
+     Jan 15 partition drop, plus fresh index builds takes hours. It is online
+     the whole time.
+   - **What does not replicate:**
+     - DDL. Freeze Talaria migrations until cutover.
+     - Partition drops. The partition manager's weekly `DROP`s on the old
+       primary don't reach the new one; drop them there by hand.
+     - Partition creation. The schema copy brings four weeks of future
+       partitions, so cut over within that window or create more on both
+       sides.
+     - Sequences, which PostgreSQL 15 does not replicate.
+   - Then watch it stay current for a day, and compare row counts per table.
 3. **Cutover.** Expect minutes of downtime:
    1. Scale every Talaria writer to zero.
-   2. Confirm the new cluster has replayed up to the primary's
-      `pg_current_wal_lsn()`.
-   3. Promote it (`replica.enabled: false`).
-   4. Point Talaria at `talaria-db-rw` / `talaria-db-ro`: secrets, Logstash,
+   2. Confirm the subscription has caught up: its `latest_end_lsn` matches the
+      old primary's `pg_current_wal_lsn()`.
+   3. Copy every sequence across with `setval`, using values read from the old
+      primary.
+   4. Delete the `Subscription`. The new cluster is now independent.
+   5. Point Talaria at `talaria-db-rw` / `talaria-db-ro`: secrets, Logstash,
       k8up `PGHOST`, the dev refresh source.
-   5. Scale the writers back up.
+   6. Scale the writers back up.
 
    The primary is now on ubuntu-5.
 4. **Stop the old primary.** Scale `talaria-postgres` to 0 and keep its data
    directory as the stale rollback copy, as with the Kioxia copy today.
 5. **Add the second instance.** Set `instances: 2`. CNPG clones the new standby
    onto ubuntu-3's SSD, where 556 GB is free beside the 381 GB rollback copy.
+   This clone is physical, but from a CNPG primary on the same image and
+   locale, so the collation problem does not apply.
 6. **Choose where the primary normally lives.**
    - ubuntu-5 is the stronger machine (32 cores, 60 GiB).
    - ubuntu-3 has the dedicated SSD and less memory pressure.
@@ -287,7 +348,9 @@ have the memory: 31 GiB, and the current primary already requests 20.
      `infra/postgres-storage/README.md`, then delete this file.
 
 **Rollback:**
-- **Before step 3:** delete `talaria-db`. Nothing has changed.
+- **Before step 3:** delete `talaria-db` and drop the `talaria_migrate`
+  publication (and its slot) on the old primary. The old primary never stopped
+  serving; `wal_level=logical` can stay.
 - **Between steps 3 and 4:** the old primary is intact but missing every write
   since the cutover. Rolling back means losing those writes, and doing it
   before the first write gives you the old database unchanged.
@@ -315,6 +378,12 @@ README:
 - [ ] Full reboot of each database node.
 - [ ] Weekly k8up dump succeeds against `talaria-db-rw`, and an isolated
       restore passes.
+- [ ] Before cutover, text ordering and matching agree between the old and
+      new servers. Check:
+      - a sample of `ORDER BY` on text columns;
+      - `ILIKE` and `pg_trgm` similarity queries on titles with non-ASCII
+        characters;
+      - `lower()` and `upper()` on the same data.
 
 ## Monitoring
 
@@ -340,3 +409,6 @@ README:
   [1.31](https://cloudnative-pg.io/docs/1.31/release_notes/v1.31/)
 - [CNPG bootstrap (1.28)](https://cloudnative-pg.io/docs/1.28/bootstrap/) and
   [replica clusters](https://cloudnative-pg.io/docs/1.29/replica_cluster/)
+  (ruled out by collation)
+- [CNPG logical replication](https://cloudnative-pg.io/docs/1.31/logical_replication/)
+  and [database import](https://cloudnative-pg.io/docs/1.31/database_import/)
