@@ -130,7 +130,7 @@ failover drill below; don't assume them.
 - **Roles:** the physical clone carries every role and password across. Moving
   them into CNPG's `managed.roles` is optional follow-up work.
 
-### Storage: labelled static local PVs (proposed 2026-12-24, awaiting sign-off)
+### Storage: labelled static local PVs (approved 2026-12-24)
 
 CNPG creates its own PVCs (`talaria-db-1`, `-2`, and so on), and a rebuilt
 instance gets a new number, so a PV bound to one fixed claim name breaks on the
@@ -140,7 +140,7 @@ first rebuild. The choice was between three options:
 2. **Labelled static local PVs** selected by `storage.pvcTemplate.selector`.
 3. **sig-storage local-static-provisioner.**
 
-**Proposal: option 2.**
+**Decision: option 2** (approved by the owner 2026-12-24).
 
 The deciding question is what happens when the directory behind a volume is
 missing, which is how an unmounted SSD looks. It was tested on
@@ -245,8 +245,8 @@ have the memory: 31 GiB, and the current primary already requests 20.
    - the OOM sysctl fix is deployed on ubuntu-3 and ubuntu-5 (done 2026-12-24,
      k3s-cluster #6, rolled out to all nodes);
    - the storage option is chosen and tested with a throwaway Cluster;
-   - the operator (≥ 1.31) is installed as a selfhosted chart, e.g.
-     `infra/cloudnative-pg`;
+   - the operator (≥ 1.31) is installed as a selfhosted chart:
+     [`infra/cloudnative-pg`](../infra/cloudnative-pg/README.md), 1.31.0;
    - a fresh validated k8up dump exists.
 1. **Retire the hand-built standby.**
    - Set `postgresReplica.enabled: false` and drop its slot on the primary.

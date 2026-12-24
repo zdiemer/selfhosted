@@ -1,0 +1,9 @@
+# Upstream defaults apart from these. The chart already runs the operator
+# non-root with a read-only root filesystem and RuntimeDefault seccomp, so
+# cnpg-system enforces Pod Security "restricted" (infra/pod-security).
+resources:
+  requests:
+    cpu: 50m
+    memory: 128Mi
+  limits:
+    memory: 512Mi
