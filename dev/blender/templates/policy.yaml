@@ -1,0 +1,63 @@
+# What blender-run reads at run time. The CLI carries no defaults of its own
+# beyond a fallback, so bumping the image or a default is a chart upgrade only.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: blender-run-config
+  labels:
+    {{- include "blender.labels" . | nindent 4 }}
+data:
+  config.json: |
+    {{- dict
+        "image" (include "blender.image" .)
+        "imagePullPolicy" .Values.image.pullPolicy
+        "workClaim" (printf "%s-work" (include "blender.fullname" .))
+        "filesDeployment" (printf "%s-files" (include "blender.fullname" .))
+        "retentionDays" .Values.work.retentionDays
+        "jobs" .Values.jobs
+      | toPrettyJson | nindent 4 }}
+{{- if .Values.quota.enabled }}
+---
+apiVersion: v1
+kind: ResourceQuota
+metadata:
+  name: {{ include "blender.fullname" . }}
+  labels:
+    {{- include "blender.labels" . | nindent 4 }}
+spec:
+  hard:
+    requests.cpu: {{ .Values.quota.requestsCpu | quote }}
+    requests.memory: {{ .Values.quota.requestsMemory | quote }}
+    pods: {{ .Values.quota.pods | quote }}
+    requests.{{ .Values.jobs.gpu.resource }}: {{ .Values.quota.gpus | quote }}
+{{- end }}
+{{- if .Values.networkPolicy.enabled }}
+---
+# Every pod in the namespace: no ingress, and egress only to an address that
+# is never answered (TEST-NET-1). Not `egress: []`: an empty list serialises
+# away, and whether kube-router then reads "Egress in policyTypes, no rules" as
+# deny-all has been doubted here before. One unreachable /32 leaves no room for
+# interpretation: it is the only allowed destination, so all else is denied.
+#
+# kube-router programs a new pod ~1-2 s after it starts (measured in
+# dev/vmlab), so the first moments of a pod's life are open. Blender takes
+# longer than that to reach a job's Python, and `blender-run selftest` probes
+# the internet and the API server from inside a job to check the steady state.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ include "blender.fullname" . }}-isolate
+  labels:
+    {{- include "blender.labels" . | nindent 4 }}
+spec:
+  podSelector: {}
+  policyTypes: [Ingress, Egress]
+  ingress: []
+  egress:
+    - to:
+        - ipBlock:
+            cidr: 192.0.2.1/32
+      ports:
+        - protocol: TCP
+          port: 9
+{{- end }}

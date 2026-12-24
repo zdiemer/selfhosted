@@ -108,6 +108,22 @@ only 6 hours. It never deletes anything with uncommitted or untracked changes,
 unpushed commits in a standalone clone, or commits that no branch contains. A
 file you don't want swept must not be git-ignored build output in an idle tree.
 
+## Blender: `blender-run`, not a local `blender`
+
+The workspace pod has no Blender and 4 cores. `blender-run` (on `$PATH`) runs
+headless Blender as a Job on the cluster's big nodes and fetches `out/` back to
+`$WORKSPACE_SCRATCH/blender/<id>`:
+
+```bash
+blender-run scene.blend -- scene.blend -o //out/f_#### -f 1
+blender-run build.py            # a bpy script; --cpu/--mem/--timeout/--detach
+```
+
+Inputs land in the job's working directory by basename. Job pods have no
+network, so download assets first and pass them in. `--gpu` refuses until the
+ubuntu-5 RTX 3050 is set up for containers. Details are in
+`selfhosted/dev/blender/README.md`.
+
 ## Deploying
 
 **Default: merge, then deploy.** Once your PR's CI is green, squash-merge it

@@ -1,0 +1,30 @@
+#!/usr/bin/env bash
+# Entrypoint of every blender-run Job pod. Arguments are Blender's own.
+#
+#   /job            this job's directory on the shared volume (its inputs)
+#   /job/out        where renders should go; `blender-run` fetches this back
+#   /job/blender.log  full stdout+stderr, kept after the Job object is gone
+#   /job/.exit      Blender's exit status, read back by `blender-run`
+#
+# BLENDER_JOB_DISPLAY=xvfb starts a virtual X server first, for EEVEE and
+# Workbench (they need a GL context; on a GPU-less node that is Mesa llvmpipe).
+set -uo pipefail
+
+cd /job || { echo "blender-job: /job is not mounted" >&2; exit 2; }
+mkdir -p out /tmp/blender
+
+if [[ "${BLENDER_JOB_DISPLAY:-}" == "xvfb" ]]; then
+  Xvfb :99 -screen 0 1920x1080x24 -nolisten tcp >/tmp/xvfb.log 2>&1 &
+  export DISPLAY=:99
+  for _ in $(seq 50); do [[ -S /tmp/.X11-unix/X99 ]] && break; sleep 0.1; done
+  [[ -S /tmp/.X11-unix/X99 ]] || { echo "blender-job: Xvfb did not start" >&2; cat /tmp/xvfb.log >&2; }
+fi
+
+echo "blender-job: $(blender --version 2>/dev/null | head -1) on ${NODE_NAME:-?}, ${BLENDER_JOB_THREADS:-all} threads"
+echo "blender-job: blender $*"
+
+blender "$@" 2>&1 | tee blender.log
+status=${PIPESTATUS[0]}
+
+echo "$status" > .exit
+exit "$status"

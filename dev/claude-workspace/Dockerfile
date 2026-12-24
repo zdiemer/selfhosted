@@ -234,6 +234,10 @@ RUN python3 /opt/workspace-recovery/patch-happy.py /usr/local/lib/node_modules/h
 # The secrets CLI, generated into the context by build.sh. On PATH as `secrets`
 # so the pod can read and edit vault items with no checkout and no script path.
 COPY --chmod=0755 secrets-cli /usr/local/bin/secrets
+# blender-run: headless Blender Jobs on the big nodes (dev/blender). Talks to
+# the cluster with kubectl only; its defaults live in the blender-run-config
+# ConfigMap, so a Blender upgrade does not need a new workspace image.
+COPY --chmod=0755 blender-run-cli /usr/local/bin/blender-run
 
 COPY --chown=1000:1000 gateway /opt/messaging-gateway
 RUN cd /opt/messaging-gateway \
