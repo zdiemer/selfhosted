@@ -7,6 +7,7 @@ import {
   resumableSize,
   runClaude,
   runningChats,
+  steer,
   stop,
   waitingOn,
 } from "../claude.ts";
@@ -31,6 +32,7 @@ export const claudeBackend: AgentBackend = {
   waitingOn,
   hasLiveWakeup,
   handOff,
+  steer,
   runningChats,
   latestSessionId,
   resumableSize,

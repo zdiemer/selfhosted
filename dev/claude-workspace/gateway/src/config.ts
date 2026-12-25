@@ -473,6 +473,9 @@ export const config = {
       "Bash(git status:*) Bash(git log:*) Bash(git diff:*) Bash(ls:*) Bash(rg:*)",
   maxConcurrentClaude: envInt("GW_MAX_CONCURRENT", 2),
   queueDepth: envInt("GW_QUEUE_DEPTH", 5),
+  // A message sent during a claude turn goes into that turn (claude.ts steer)
+  // instead of the queue.
+  steerMidTurn: (process.env.GW_STEER_MID_TURN ?? "true") === "true",
   // Recurring gateway-fired runs (schedules.ts). JSON in the env because a
   // list of structured entries has no comma-separated encoding worth having.
   schedules: parseSchedules(process.env.GW_SCHEDULES),

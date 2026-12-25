@@ -297,6 +297,92 @@ const quietTurn = new Set<string>();
  * caught by this — their turn is guarded by awaitingReply, not by this map. */
 const scheduledRuns = new Map<string, string>();
 
+/**
+ * Mid-turn steering (config.steerMidTurn). A message that arrives while a run
+ * is busy is written into the turn in progress instead of waiting in the
+ * queue. Keyed by chat, then by the id steer() returned. An entry is
+ * `answered` once a turn has taken it in. Its ✅ goes out with that turn's
+ * reply.
+ */
+const steered = new Map<string, Map<string, { item: Queued; answered: boolean }>>();
+/** The chat's live run is on the chat's own thread: not a pinned schedule run,
+ * not a quiet maintenance turn. Only such a run can be steered, because only
+ * its reply goes to the person in this chat's thread. */
+const ownThreadRuns = new Set<string>();
+
+/** Write `item` into the chat's busy run, if that is possible and safe.
+ * False sends the message down the ordinary queue. */
+function trySteer(chatKey: string, item: Queued): boolean {
+  if (!config.steerMidTurn || isGroupChat(chatKey)) return false;
+  // Something already waiting goes first. Steering past it would reorder
+  // the conversation.
+  if (queues.get(chatKey)?.length) return false;
+  if (!isRunning(chatKey) || isWaiting(chatKey) || startingRuns.has(chatKey)) return false;
+  if (!ownThreadRuns.has(chatKey) || quietTurn.has(chatKey) || scheduledRuns.has(chatKey)) return false;
+  // The backend the chat points at must be the one that is running: a
+  // `!agent` switch mid-run applies to the next message, not this turn.
+  const agent = backendFor(chatKey);
+  if (!agent.steer || !agent.isRunning(chatKey)) return false;
+  const id = agent.steer(chatKey, item.body || NO_CAPTION, attachmentPreamble(item.files ?? []));
+  if (!id) return false;
+  const forChat = steered.get(chatKey) ?? new Map();
+  forChat.set(id, { item, answered: false });
+  steered.set(chatKey, forChat);
+  // The turn now owes this person a reply, even if it began as a wake-up.
+  awaitingReply.set(chatKey, true);
+  // Recovery after a restart re-asks the run what it still owes; this message
+  // is part of that.
+  const recoveryId = activeRecoveries.get(chatKey);
+  const record = getChat(chatKey).recovery;
+  if (recoveryId && record?.id === recoveryId)
+    patchRecovery(chatKey, recoveryId, {
+      prompt: `${record.prompt}\n\nSent while you were working:\n${item.body || NO_CAPTION}`,
+      pendingUserReply: true,
+    });
+  react(chatKey, item.ref, config.reactions.working);
+  return true;
+}
+
+/** Turn `answered` ids into marks on their entries, so the reply that
+ * delivers them can tick them off. */
+function markSteered(chatKey: string, answered: string[] | undefined): void {
+  const forChat = steered.get(chatKey);
+  if (!forChat) return;
+  for (const id of answered ?? []) {
+    const entry = forChat.get(id);
+    if (entry) entry.answered = true;
+  }
+}
+
+/** The ✅ (or ⚠) for every steered message the delivered reply answers. */
+function reactSteered(chatKey: string, isError: boolean): void {
+  const forChat = steered.get(chatKey);
+  if (!forChat) return;
+  for (const [id, entry] of forChat) {
+    if (!entry.answered) continue;
+    react(chatKey, entry.item.ref, isError ? config.reactions.error : config.reactions.done);
+    forChat.delete(id);
+  }
+}
+
+/** The run is over. A steered message it took in but never answered failed
+ * with it. One it never took in (its input closed first) goes back to the
+ * head of the queue. A run the user stopped takes those down with it. */
+function settleSteered(chatKey: string, queue: Queued[], stopped: boolean): void {
+  const forChat = steered.get(chatKey);
+  steered.delete(chatKey);
+  if (!forChat) return;
+  const requeue: Queued[] = [];
+  for (const { item, answered } of forChat.values()) {
+    if (answered || stopped) react(chatKey, item.ref, config.reactions.error);
+    else requeue.push(item);
+  }
+  if (requeue.length) {
+    console.log(`steer ${chatKey}: ${requeue.length} message(s) not taken in; queued instead`);
+    queue.unshift(...requeue);
+  }
+}
+
 export function activeStatus(chatKey: string): Status | undefined {
   return statuses.get(chatKey);
 }
@@ -476,6 +562,8 @@ export function handleInbound(
     return;
   }
 
+  if (trySteer(chatKey, { body, ref: meta.ref, files: meta.files })) return;
+
   const queue = queues.get(chatKey) ?? [];
   if (queue.length >= config.queueDepth) {
     react(chatKey, meta.ref, config.reactions.error);
@@ -560,6 +648,8 @@ async function drain(chatKey: string): Promise<void> {
         scheduledRuns.delete(chatKey);
       }
       if (item.quiet) quietTurn.add(chatKey);
+      if (!item.run && !item.schedName && !item.quiet) ownThreadRuns.add(chatKey);
+      else ownThreadRuns.delete(chatKey);
       deliveryRefs.set(chatKey, item.ref);
       awaitingReply.set(chatKey, !item.wakeup && !item.quiet);
       react(chatKey, item.ref, config.reactions.working);
@@ -619,6 +709,8 @@ async function drain(chatKey: string): Promise<void> {
   awaitingReply.set(chatKey, !wakeup && !item.quiet);
   if (item.schedName) scheduledRuns.set(chatKey, item.schedName);
   else scheduledRuns.delete(chatKey);
+  if (!runOverrides && !item.schedName && !item.quiet) ownThreadRuns.add(chatKey);
+  else ownThreadRuns.delete(chatKey);
   const group = isGroupChat(chatKey);
   // What this run resumes, if anything. A "Prompt is too long" coming back on
   // a resume means THAT thread can no longer be rebuilt — not that this
@@ -628,6 +720,7 @@ async function drain(chatKey: string): Promise<void> {
     ? undefined
     : threadOf(getChat(chatKey), agent.id).sessionId;
   let retryFresh = false;
+  let stopped = false;
   // No status message in a group: the room did not ask to watch the bot's tool
   // calls, and a group run is restricted to WebFetch/WebSearch anyway, so there
   // is very little to watch. None for maintenance either — a ticker would
@@ -681,6 +774,7 @@ async function drain(chatKey: string): Promise<void> {
       },
       onTurn: async (result, turn, pending) => {
         if (isShuttingDown()) return;
+        markSteered(chatKey, result.answered);
         // A resumed thread answering "Prompt is too long" is dead: by the
         // time this text comes back the CLI's own rescue (auto-compact,
         // retry) has already failed, and nothing said to the thread can ever
@@ -797,6 +891,7 @@ async function drain(chatKey: string): Promise<void> {
     }, runOverrides);
     startingRuns.delete(chatKey);
     const final = await runningPromise;
+    stopped = Boolean(final.aborted);
     // A run that died mid-turn never reached onTurn, so nothing above has
     // collapsed its status. Left alone, the ticker keeps editing and rolling
     // "working…" messages for a process that is gone — which is what made a
@@ -836,6 +931,8 @@ async function drain(chatKey: string): Promise<void> {
     // A quiet flag whose turn never ran (child died first) must not survive
     // to swallow some later, real reply.
     quietTurn.delete(chatKey);
+    ownThreadRuns.delete(chatKey);
+    if (!isShuttingDown()) settleSteered(chatKey, queue, stopped);
     if (queue.length) void drain(chatKey);
   }
 }
@@ -927,6 +1024,7 @@ async function deliver(
     // that will set its own.
     deliveryRefs.set(chatKey, undefined);
   }
+  reactSteered(chatKey, result.isError);
   // A group reply is just an answer in a conversation — the cwd/session/auto
   // banner is workspace bookkeeping and means nothing to the other people in
   // the room, so it stays on the 1:1 surface.

@@ -12,6 +12,58 @@ const say = (ev: object) => process.stdout.write(JSON.stringify(ev) + "\n");
 const resume = process.argv.indexOf("--resume");
 const session = resume >= 0 ? process.argv[resume + 1] : "fake-session";
 
+// FAKE_CLAUDE_TURN_MS=<ms>: each turn takes that long, with a "tool call"
+// every 20ms. Lines that arrive mid-turn are taken in at the next tool call
+// and echoed then, the way the real CLI folds a steering message into the turn
+// in progress. FAKE_CLAUDE_FOLD=0 holds them for a turn of their own after the
+// result instead, like a message that missed the turn's last tool call. The
+// result text lists every message the turn answered.
+const turnMs = Number(process.env.FAKE_CLAUDE_TURN_MS ?? 0);
+if (turnMs > 0) {
+  const waiting: { uuid?: string; message: { content: string } }[] = [];
+  let busy = false;
+  let ended = false;
+  const startTurn = () => {
+    const first = waiting.shift();
+    if (!first) {
+      if (ended) process.exit(0);
+      return;
+    }
+    busy = true;
+    say({ ...first, isReplay: true });
+    say({ type: "system", subtype: "init", session_id: session });
+    const took = [first.message.content];
+    const started = Date.now();
+    const tick = setInterval(() => {
+      if (process.env.FAKE_CLAUDE_FOLD !== "0")
+        while (waiting.length) {
+          const next = waiting.shift()!;
+          say({ ...next, isReplay: true });
+          took.push(next.message.content);
+        }
+      say({ type: "assistant", message: { content: [{ type: "tool_use", id: `t${Date.now()}`, name: "Bash", input: {} }] } });
+      if (Date.now() - started < turnMs) return;
+      clearInterval(tick);
+      say({ type: "result", result: `answered: ${took.join(" | ")}`, session_id: session, is_error: false });
+      busy = false;
+      startTurn();
+    }, 20);
+  };
+  let buf = "";
+  process.stdin.on("data", (d) => {
+    buf += d;
+    let nl: number;
+    while ((nl = buf.indexOf("\n")) >= 0) {
+      waiting.push(JSON.parse(buf.slice(0, nl)));
+      buf = buf.slice(nl + 1);
+    }
+    if (!busy) startTurn();
+  });
+  process.stdin.on("end", () => {
+    ended = true;
+    if (!busy && !waiting.length) process.exit(0);
+  });
+} else {
 let buf = "";
 process.stdin.on("data", (d) => {
   buf += d;
@@ -45,3 +97,4 @@ process.stdin.on("end", () => {
   if (process.env.FAKE_CLAUDE_LINGER === "1") setInterval(() => {}, 1000);
   else process.exit(0);
 });
+}

@@ -598,6 +598,16 @@ While a run is going, three things say so, in increasing order of detail:
   while it waits behind another run in the same chat, then ✅ or ❌.
   `messaging.reactions.*` turns this off or changes the emoji — it is the one
   part of this that shows up in a group whether the room asked or not.
+- A message sent **while Claude is working** steers the turn in progress
+  (`messaging.steerMidTurn`, since v54). It gets 👀 straight away rather than 🕒,
+  and Claude reads it at its next tool call, the way typing into `/term`
+  mid-turn does. One reply answers both messages, and both get the ✅. If it
+  arrives after the turn's last tool call, it gets a reply of its own right
+  after. Group chats, scheduled and maintenance turns, Codex and Gemini, and a
+  message with others already queued ahead of it still wait in the queue. So
+  does any message once `background.waitSeconds` is 0. A steered message the
+  run never took in goes back to the head of the queue. `!stop` marks it ❌
+  along with the turn.
 - Reactions go the other way too: **answer a permission prompt by reacting to
   it** — 👍 allow, 👎 deny, 💯 allow all. Typing 1/2/3 is ambiguous once two
   prompts are open; a reaction names the message it answers. It needs the same
