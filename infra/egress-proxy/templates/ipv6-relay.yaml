@@ -1,0 +1,119 @@
+{{- if .Values.ipv6Relay.enabled }}
+{{/*
+The `ipv6` lane's parent: a CONNECT relay on one node's host network, because
+pods here are IPv4-only and the house's native IPv6 is only on the nodes.
+
+It listens on that node's cni0 address (the first address of its pod CIDR).
+Squid's pods reach it over flannel with their own pod IPs, and nothing on the
+LAN routes to it. It accepts only the cluster pod CIDR, only the peer login,
+only CONNECT to `allowedPorts`, and it dials AAAA records only, so a target
+without IPv6 fails instead of leaving from the house's IPv4 address.
+*/}}
+{{- $relay := .Values.ipv6Relay }}
+{{- $login := index .Values.peerLogins $relay.peer | default dict }}
+{{- if not (and $login.username $login.password) }}
+{{- fail (printf "ipv6Relay is enabled but peerLogins.%s has no username/password in the vault" $relay.peer) }}
+{{- end }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "egress-proxy.fullname" . }}-ipv6-relay
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "egress-proxy.labels" . | nindent 4 }}
+data:
+  relay.py: |
+{{ .Files.Get "files/ipv6-relay.py" | indent 4 }}
+---
+apiVersion: v1
+kind: Secret
+metadata:
+  name: {{ include "egress-proxy.fullname" . }}-ipv6-relay
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "egress-proxy.labels" . | nindent 4 }}
+type: Opaque
+stringData:
+  RELAY_USER: {{ $login.username | quote }}
+  RELAY_PASSWORD: {{ $login.password | quote }}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "egress-proxy.fullname" . }}-ipv6-relay
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "egress-proxy.labels" . | nindent 4 }}
+    app.kubernetes.io/component: ipv6-relay
+spec:
+  replicas: 1
+  # Host network on one node: a second pod could not bind the same address.
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: egress-proxy-ipv6-relay
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: egress-proxy-ipv6-relay
+      annotations:
+        checksum/script: {{ .Files.Get "files/ipv6-relay.py" | sha256sum }}
+        checksum/login: {{ printf "%s:%s" $login.username $login.password | sha256sum }}
+    spec:
+      hostNetwork: true
+      # The node's own resolver: only public names are looked up.
+      dnsPolicy: Default
+      nodeSelector:
+        kubernetes.io/hostname: {{ $relay.node }}
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65534
+        runAsGroup: 65534
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: relay
+          image: {{ $relay.image }}
+          imagePullPolicy: IfNotPresent
+          command: ["python3", "-I", "/relay/relay.py"]
+          env:
+            - name: LISTEN_HOST
+              value: {{ $relay.listen | quote }}
+            - name: LISTEN_PORT
+              value: {{ $relay.port | quote }}
+            - name: ALLOWED_SOURCES
+              value: {{ join "," $relay.allowedSources | quote }}
+            - name: ALLOWED_PORTS
+              value: {{ join "," $relay.allowedPorts | quote }}
+            - name: PYTHONUNBUFFERED
+              value: "1"
+          envFrom:
+            - secretRef:
+                name: {{ include "egress-proxy.fullname" . }}-ipv6-relay
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          readinessProbe:
+            tcpSocket:
+              host: {{ $relay.listen | quote }}
+              port: {{ $relay.port }}
+            periodSeconds: 30
+          resources:
+            requests:
+              cpu: 10m
+              memory: 32Mi
+            limits:
+              memory: 128Mi
+          volumeMounts:
+            - name: script
+              mountPath: /relay
+              readOnly: true
+      volumes:
+        - name: script
+          configMap:
+            name: {{ include "egress-proxy.fullname" . }}-ipv6-relay
+{{- end }}
