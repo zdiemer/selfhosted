@@ -1,0 +1,117 @@
+{{/*
+Deletes every database whose devdb.zachd/expires annotation (epoch seconds) is
+in the past. `dev-db up` sets it from --ttl; `dev-db extend` moves it.
+
+A database with no readable expiry is left alone and logged: the CLI always
+sets one, so a missing value means someone made it by hand, and guessing an
+age for it would delete something on purpose that was never ours.
+*/}}
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: devdb-janitor
+  labels:
+    {{- include "devdb.labels" . | nindent 4 }}
+automountServiceAccountToken: false
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: devdb-janitor
+  labels:
+    {{- include "devdb.labels" . | nindent 4 }}
+rules:
+  - apiGroups: ["apps"]
+    resources: ["deployments"]
+    verbs: ["get", "list", "delete", "deletecollection"]
+  - apiGroups: [""]
+    resources: ["services", "secrets"]
+    verbs: ["get", "list", "delete", "deletecollection"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: devdb-janitor
+  labels:
+    {{- include "devdb.labels" . | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: devdb-janitor
+subjects:
+  - kind: ServiceAccount
+    name: devdb-janitor
+    namespace: {{ .Release.Namespace }}
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: devdb-janitor
+  labels:
+    {{- include "devdb.labels" . | nindent 4 }}
+spec:
+  schedule: {{ .Values.janitor.schedule | quote }}
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 1
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      backoffLimit: 1
+      ttlSecondsAfterFinished: 3600
+      template:
+        metadata:
+          labels:
+            {{- include "devdb.labels" . | nindent 12 }}
+            app.kubernetes.io/component: janitor
+        spec:
+          serviceAccountName: devdb-janitor
+          automountServiceAccountToken: true
+          restartPolicy: Never
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 65534
+            runAsGroup: 65534
+            seccompProfile:
+              type: RuntimeDefault
+          containers:
+            - name: janitor
+              image: {{ .Values.janitor.image }}
+              env:
+                - name: HOME
+                  value: /tmp
+              command: ["/bin/sh", "-c"]
+              args:
+                - |
+                  set -eu
+                  now=$(date +%s)
+                  kubectl get deploy -l app.kubernetes.io/managed-by=dev-db \
+                    -o jsonpath='{range .items[*]}{.metadata.labels.devdb\.zachd/name}{" "}{.metadata.annotations.devdb\.zachd/expires}{"\n"}{end}' \
+                  | while read -r name exp; do
+                      [ -n "$name" ] || continue
+                      case "$exp" in
+                        ''|*[!0-9]*) echo "keep $name: no expiry annotation"; continue ;;
+                      esac
+                      if [ "$exp" -le "$now" ]; then
+                        echo "expired $name ($(( (now - exp) / 60 )) min ago): deleting"
+                        kubectl delete deploy,svc,secret -l "devdb.zachd/name=$name" --wait=false
+                      else
+                        echo "keep $name: $(( (exp - now) / 60 )) min left"
+                      fi
+                    done
+              resources:
+                requests:
+                  cpu: 10m
+                  memory: 32Mi
+                limits:
+                  memory: 128Mi
+              securityContext:
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities:
+                  drop: [ALL]
+              volumeMounts:
+                - name: tmp
+                  mountPath: /tmp
+          volumes:
+            - name: tmp
+              emptyDir: {}

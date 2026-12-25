@@ -1,0 +1,63 @@
+# dev/preview — temporary deploys of a branch, behind Authelia. See README.md.
+#
+# Like dev/devdb, this chart templates only the frame: quota, network policy,
+# the forward-auth middleware, the janitor, and the ConfigMap `preview` reads.
+# Each preview is a Deployment + Service + Ingress (+ an env Secret) that the
+# CLI creates and labels preview.zachd/name=<name>.
+
+# Read by `preview` at run time (ConfigMap preview-config).
+config:
+  # One DNS label under the wildcard: the *.zachd.duckdns.org certificate
+  # covers a single level, so pv-x.zachd works and x.pv.zachd would not.
+  hostTemplate: "pv-{name}.zachd.duckdns.org"
+  # Builds push here, one repository per preview, so `preview rm` can delete a
+  # preview's tags without touching any real image (infra/registry README
+  # "Pruning": a digest delete untags every tag sharing it, within a repo).
+  registry: registry.zachd.duckdns.org
+  repositoryPrefix: zdiemer/preview
+  middleware: preview-preview-forwardauth@kubernetescrd
+  devdbNamespace: devdb
+  defaults:
+    ttl: 24h
+    maxTtl: 7d
+    cpu: 100m
+    memory: 256Mi
+    memoryLimit: 1Gi
+    port: 80
+  avoidNodes:
+    - zachd-ubuntu-laptop
+    - zachd-ubuntu-laptop-2
+    - zachd-ubuntu-laptop-6
+  priorityClassName: batch-worker
+
+auth:
+  autheliaService: authelia
+  autheliaNamespace: auth
+  autheliaPort: 9091
+  autheliaPath: /api/authz/forward-auth
+
+# Previews may call the internet (an app under test often has to) and the dev
+# databases, and nothing else on the LAN, the tailnet or in the cluster.
+egressExcept:
+  - 10.0.0.0/8
+  - 172.16.0.0/12
+  - 192.168.0.0/16
+  - 169.254.0.0/16
+  - 100.64.0.0/10
+
+quota:
+  requestsCpu: "8"
+  requestsMemory: 16Gi
+  limitsMemory: 32Gi
+  pods: "20"
+
+janitor:
+  schedule: "*/15 * * * *"
+  # renovate: datasource=docker depName=alpine/kubectl
+  image: alpine/kubectl:1.36.2
+
+# For upgrade.sh's self-test: a public image that serves a page as non-root.
+selftest:
+  # renovate: datasource=docker depName=nginx/nginx-unprivileged
+  image: nginx/nginx-unprivileged:1.31.9-alpine
+  port: 8080

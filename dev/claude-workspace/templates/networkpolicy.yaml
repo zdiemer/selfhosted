@@ -18,6 +18,8 @@ Egress:
   - buildkitd in the buildkit namespace — remote image builds (infra/buildkit).
   - happy-server in the happy namespace — cluster-local fallback for the
     happy CLI's relay connection (the default path is the public URL).
+  - dev-db databases (devdb namespace, engine ports) and previews (preview
+    namespace, any port): agents test against both directly.
   - All UDP — tailscale WireGuard. Peers advertise NAT-dependent random
     ports, so pinning 3478/41641 would break direct paths to the LAN nodes;
     without this rule everything still works via DERP relay over the
@@ -125,6 +127,29 @@ spec:
       ports:
         - port: 3005
           protocol: TCP
+
+    # dev-db databases (dev/devdb): agents connect to them directly from
+    # tests and migrations. Their own policy admits only this namespace and
+    # previews, on the engine ports.
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: devdb
+      ports:
+        - port: 5432
+          protocol: TCP
+        - port: 3306
+          protocol: TCP
+        - port: 6379
+          protocol: TCP
+
+    # Previews (dev/preview), at http://pv-<name>.preview.svc: how agents test
+    # a preview without an Authelia login. Any port, because the Service maps
+    # 80 to whatever the app listens on and the policy sees the pod port.
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: preview
 
     # Traefik. infra/coredns-config answers *.zachd.duckdns.org with the
     # Traefik Service now (duckdns runs in tailnet mode, and a pod cannot reach

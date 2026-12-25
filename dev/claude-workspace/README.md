@@ -246,11 +246,48 @@ Three capabilities, three mechanisms:
   networking, unprivileged) joins the pod to the tailnet so
   `tailscale ssh root@<node>` works. The `tailscale` CLI in the image is a
   wrapper pointing at the shared socket in `/tmp/tailscale/`.
+- **Look at pages with `shot`** (since v52). See below.
+- **Throwaway databases and branch previews**: `dev-db` and `preview` (since
+  v52), documented in [`dev/devdb`](../devdb/) and [`dev/preview`](../preview/).
+  The NetworkPolicy allows TCP to the `devdb` namespace on the engine ports and
+  to the `preview` namespace on any port, so agents reach both directly.
 
 ⚠️ Together these make Authelia forward-auth the ONLY thing between the
 internet and cluster-admin + root-on-every-node. Never disable
 `auth.forwardAuth` or expose the Service any other way while
 `rbac.clusterAdmin` / `tailscale.enabled` are on.
+
+### shot
+
+`shot` is real headless Chromium: Playwright's headless shell, pinned in
+[`shot/package.json`](shot/package.json), with SwiftShader for WebGL. It
+replaces the scratch-volume Chromium and `LD_LIBRARY_PATH` workaround agents
+used to rebuild by hand.
+
+```bash
+shot site/index.html                 # a file or a directory is served over http on 127.0.0.1
+shot https://example.com --both      # 1280x800 and an iPhone-sized 390x844 @3x
+shot dist/ --full --dark --a11y      # whole page, dark scheme, axe-core violations
+shot http://localhost:4321/ --click '#menu' --wait-for '.open' --selector nav
+shot page.html --diff before.png     # + a diff image and the % of pixels changed
+shot diff a.png b.png                # just the diff; exit 1 if any pixel differs
+```
+
+stdout carries only the PNG paths, one per line. stderr carries the page
+title, HTTP status, load time, console errors and warnings, uncaught
+exceptions, failed requests, any HTTP status of 400 or more, and horizontal
+overflow. `--strict` exits 1 if any of those appeared. `--text` prints the
+visible text. Output defaults to `$WORKSPACE_SCRATCH/shots/`, not the session
+scratchpad, which a restart wipes.
+
+WebGL renders in software, at about 0.4 fps for a heavy three.js scene. Give
+such pages `--timeout 240` and a longer `--wait`.
+
+The browser lives read-only in `/opt/ms-playwright`. `PLAYWRIGHT_BROWSERS_PATH`
+is set only inside the `shot` wrapper, so a repo's own Playwright, pinned to a
+different version, still installs its browser into `~/.cache/ms-playwright`.
+That now works without extra libraries, because the image build ran
+`playwright install --with-deps`.
 
 ### One-time setup (from `/term`)
 

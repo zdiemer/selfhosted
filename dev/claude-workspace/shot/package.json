@@ -1,0 +1,15 @@
+{
+  "name": "shot",
+  "private": true,
+  "description": "Headless Chromium screenshots for agents in the workspace pod. See README.md.",
+  "type": "module",
+  "bin": {
+    "shot": "shot.mjs"
+  },
+  "dependencies": {
+    "axe-core": "4.14.1",
+    "pixelmatch": "8.0.0",
+    "playwright": "1.66.0",
+    "pngjs": "7.0.0"
+  }
+}

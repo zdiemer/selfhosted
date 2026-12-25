@@ -30,7 +30,12 @@ OUT="$CLI" "${ROOT}/scripts/build-secrets-cli.sh" >/dev/null
 # blender-run likewise: its source is dev/blender, outside this context.
 BLENDER_CLI="${HERE}/blender-run-cli"
 cp "${ROOT}/dev/blender/blender-run" "$BLENDER_CLI"
-trap 'rm -f "$CLI" "$BLENDER_CLI"' EXIT INT TERM
+# dev-db and preview likewise (dev/devdb, dev/preview).
+DEVDB_CLI="${HERE}/dev-db-cli"
+PREVIEW_CLI="${HERE}/preview-cli"
+cp "${ROOT}/dev/devdb/dev-db" "$DEVDB_CLI"
+cp "${ROOT}/dev/preview/preview" "$PREVIEW_CLI"
+trap 'rm -f "$CLI" "$BLENDER_CLI" "$DEVDB_CLI" "$PREVIEW_CLI"' EXIT INT TERM
 
 if command -v docker >/dev/null && docker info >/dev/null 2>&1; then
   echo "==> Building ${IMAGE} (docker)"

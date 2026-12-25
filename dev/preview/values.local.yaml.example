@@ -1,0 +1,2 @@
+# dev/preview has no secrets. A preview's own env (`preview up --env`, `--db`)
+# goes into that preview's Secret, which is deleted with it.
