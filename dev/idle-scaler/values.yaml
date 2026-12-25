@@ -1,0 +1,34 @@
+# Every 15 minutes. Each run is a few kubectl calls and one metrics scrape per
+# Traefik pod, so the interval only bounds how late past idleHours a scale-down
+# lands.
+schedule: "*/15 * * * *"
+
+# Report what would be scaled without scaling or writing state.
+dryRun: false
+
+images:
+  # Same image infra/traefik-certs and infra/duckdns use: kubectl plus a
+  # busybox shell with wget and date -D, which the script relies on.
+  # renovate: datasource=docker depName=alpine/kubectl
+  kubectl: alpine/kubectl:1.36.2
+
+# Activity source. Traefik's Prometheus counters live on each pod's `metrics`
+# entrypoint (k3s passes --metrics.prometheus=true on :9100); the pod IPs come
+# from the Service's EndpointSlices, which needs far less RBAC than pods/proxy.
+traefik:
+  namespace: kube-system
+  service: traefik
+  metricsPort: 9100
+
+# One entry per environment. A target is idle when, for idleHours:
+#   - the summed traefik_service_requests_total for services whose name starts
+#     with traefikServicePrefix has not changed on any Traefik pod, and
+#   - no pod in the namespace has started (a Tilt deploy counts as activity).
+# Then every Deployment and StatefulSet with replicas > 0 is annotated with its
+# replica count and scaled to 0. PVCs are untouched. `tilt up` or ./wake.sh
+# brings it back.
+targets:
+  - namespace: talaria-dev
+    # Traefik names Ingress backends <namespace>-<service>-<port>@kubernetes.
+    traefikServicePrefix: talaria-dev-
+    idleHours: 12

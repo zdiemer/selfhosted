@@ -1,0 +1,75 @@
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: {{ .Release.Name }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "idle-scaler.labels" . | nindent 4 }}
+spec:
+  schedule: {{ .Values.schedule | quote }}
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 1
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      activeDeadlineSeconds: 300
+      backoffLimit: 0
+      template:
+        metadata:
+          labels:
+            {{- include "idle-scaler.labels" . | nindent 12 }}
+          annotations:
+            checksum/script: {{ include (print $.Template.BasePath "/configmap.yaml") . | sha256sum }}
+        spec:
+          restartPolicy: Never
+          serviceAccountName: {{ .Release.Name }}
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 65534
+            runAsGroup: 65534
+            seccompProfile:
+              type: RuntimeDefault
+          containers:
+            - name: idle-scaler
+              image: {{ .Values.images.kubectl }}
+              command: [/bin/sh, /etc/idle-scaler/idle-scaler.sh]
+              env:
+                - name: SELF_NAMESPACE
+                  value: {{ .Release.Namespace }}
+                - name: STATE_CONFIGMAP
+                  value: {{ .Release.Name }}-state
+                - name: DRY_RUN
+                  value: {{ ternary "1" "0" .Values.dryRun | quote }}
+                - name: TRAEFIK_NAMESPACE
+                  value: {{ .Values.traefik.namespace }}
+                - name: TRAEFIK_SERVICE
+                  value: {{ .Values.traefik.service }}
+                - name: TRAEFIK_METRICS_PORT
+                  value: {{ .Values.traefik.metricsPort | quote }}
+                # kubectl writes its discovery cache under $HOME.
+                - name: HOME
+                  value: /tmp
+              securityContext:
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities:
+                  drop: [ALL]
+              resources:
+                requests:
+                  cpu: 10m
+                  memory: 32Mi
+                limits:
+                  memory: 128Mi
+              volumeMounts:
+                - name: script
+                  mountPath: /etc/idle-scaler
+                  readOnly: true
+                - name: tmp
+                  mountPath: /tmp
+          volumes:
+            - name: script
+              configMap:
+                name: {{ .Release.Name }}-script
+            - name: tmp
+              emptyDir:
+                sizeLimit: 64Mi

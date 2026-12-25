@@ -1,0 +1,6 @@
+apiVersion: v2
+name: idle-scaler
+description: Scales on-demand dev environments to zero after a period with no HTTP traffic and no new pods
+type: application
+version: 0.1.0
+appVersion: "0.1.0"

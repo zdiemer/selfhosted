@@ -80,6 +80,10 @@ spec:
               value: {{ .Values.ollama.numParallel | quote }}
             - name: OLLAMA_CONTEXT_LENGTH
               value: {{ .Values.ollama.contextLength | quote }}
+            # Ollama passes its environment through to llama-server, which
+            # reads its flags from LLAMA_ARG_* variables.
+            - name: LLAMA_ARG_CACHE_RAM
+              value: {{ .Values.ollama.promptCacheMiB | quote }}
           # Endpoint removal races SIGTERM, so Traefik can still route here
           # while the app is shutting down.
           lifecycle:
