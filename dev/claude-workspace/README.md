@@ -1234,6 +1234,17 @@ instance is scoped to.
     `maxAgeHours`). Existing encryption material stays in Happy's `sessions.json`.
     First upgrade can recover sessions listed by the old graceful-shutdown marker;
     an unclean restart before the hook was installed has no reliable live inventory.
+  - **Mid-turn steering** (since v54): upstream Happy holds a phone message
+    sent while Claude is working until the turn ends. The image patches the
+    pinned 1.2.5 (`happy-steer/patch-happy-steer.py`) so the message goes in
+    at once and Claude reads it at its next tool call, as typing in `/term`
+    does. A message that changes permission mode or model, and a slash command
+    (`/compact`, `/clear`), still wait for the turn to end. The session log
+    shows each one as `[claudeRemote] steer: pushing mid-turn message`. To
+    trial a change to it, run a patched copy of the package from scratch,
+    started with the `happy-daemon` container's environment: a shell inside a
+    Happy chat carries `HAPPY_RECONNECT_*`, and a `happy` launched from it
+    attaches to that chat instead of opening a new one.
   - Recovery requires a **full workspace image rebuild**, not the gateway-only
     health image. The build patches a narrowly scoped callback in pinned Happy
     1.2.5 and fails if the expected version or hook changes. A supervisor runs in
