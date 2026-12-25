@@ -210,6 +210,34 @@ lanes:
     tls: false
     peers: []
 
+  # The house's native IPv6, through the relay below (pods are IPv4-only). A
+  # different address from `direct` for the sites that serve AAAA records
+  # (of talaria's sources, only Vinted, through Cloudflare); anything without
+  # one gets a 502 instead of falling back to the house's IPv4 address.
+  # Plain hop: it never leaves the cluster network.
+  ipv6:
+    kind: parent
+    enabled: true
+    port: 3141
+    tls: false
+    peers:
+      - name: ipv6
+        host: 10.42.6.1
+        port: 3129
+
+# The ipv6 lane's parent. `listen` is the cni0 address of `node` (the first
+# address of its pod CIDR): squid's pods reach it over flannel with their own
+# pod IPs, and the LAN has no route to it. Its login is peerLogins.<peer>.
+ipv6Relay:
+  enabled: true
+  peer: ipv6
+  node: zachd-ubuntu-4
+  listen: 10.42.6.1
+  port: 3129
+  allowedSources: [10.42.0.0/16]
+  allowedPorts: [443]
+  image: python:3.13.1-alpine3.21
+
 # ---------------------------------------------------------------------------
 # CLIENTS — who may use the proxy, and through which lane
 # ---------------------------------------------------------------------------
@@ -255,6 +283,12 @@ clients:
     namespace: discord
     lane: direct
     allowedHosts: []
+  # talaria's HTTP scrapers spread a source over every lane listed here, paced
+  # per lane (src/scraper/http/egress.py, `egress.sources` in its chart).
+  - name: talaria
+    namespace: talaria
+    lanes: [direct, ipv6]
+    allowedHosts: []
 
   # THE `vps` LANE NOW HAS NO CLIENTS. web/apartment-watch was its only one and
   # was deprecated 2026-08-13 (the flat search it fed ended). The lane is left
@@ -288,6 +322,7 @@ networkPolicy:
   # Transport to the reviewed parent, never arbitrary tailnet destinations.
   privateParents:
     - {cidr: 100.121.204.109/32, port: 3129}
+    - {cidr: 10.42.6.1/32, port: 3129}
   enabled: true
   # Egress from the proxy itself. This is the one pod in the cluster that is
   # supposed to talk to arbitrary external hosts, so it stays wide — the

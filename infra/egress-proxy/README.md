@@ -38,6 +38,13 @@ is a one-word change here and needs no change in the service's own chart.
 - **`direct`** — the house. Not a no-op: authenticated, attributed and logged.
 - **`vps`** — a single sticky exit. See [`vps/`](vps/) for the box itself.
 - **`residential`** — round-robin over N peers, for per-IP rate limits.
+- **`ipv6`** — the house's native IPv6, through a CONNECT relay on one node's
+  host network (`templates/ipv6-relay.yaml`, `files/ipv6-relay.py`), because
+  pods are IPv4-only. It dials AAAA records only, so a site without IPv6 gets a
+  502 rather than the house's IPv4 address. It listens on that node's cni0
+  address, which squid's pods reach over flannel and the LAN cannot route to.
+  Only sites that publish AAAA records can use it (of talaria's sources, only
+  Vinted), and a site that rate-limits per /64 counts it as one address.
 
 **One VPS is one address — a second address, not a rotating one.** That is the
 requirement rather than a limitation for the service this was built for:
@@ -204,6 +211,13 @@ Two things to check rather than assume once applied:
 | `infra/alloy` | DaemonSet telemetry from every node; volume without benefit. |
 
 ## Talaria (a different repo)
+
+**Current:** the `talaria` client has `lanes: [direct, ipv6]`. Talaria's
+`src/scraper/http/egress.py` reads the client Secret's `urls` and spreads each
+source listed in its chart's `egress.sources` over those lanes, paced per lane.
+Its pods carry `egress.zachd/proxied: "true"` when that list is non-empty.
+
+The original notes:
 
 Talaria's chart lives at `/home/zachd/Code/talaria/helm/talaria`. Its `RotatingProxyManager` already reads a comma-separated `PROXY_LIST` with optional `?country=XX` and handles round-robin, geo preference and failure backoff — so a **one-element list pointing at this proxy is a valid config with zero code change**. Add it to `templates/_scraper-worker.tpl`'s env block.
 
