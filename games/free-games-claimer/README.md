@@ -79,6 +79,24 @@ and DNS by `infra/application-isolation`, and its ingress to Traefik by this
 chart's NetworkPolicy. If that trade-off changes, pin
 `image.tag: dev@sha256:<digest>`.
 
+## Local patches
+
+Two upstream bugs had no upstream fix, so the job edits the image's files
+before the claimers start (`patches` in values.yaml):
+
+- **`patchrightNth`**: Prime failed right after login and GOG failed on every
+  run with `Can't query n-th element` (upstream #569, #580). The image bundles
+  patchright 1.52.5, which throws from `.first()` whenever nothing matches
+  yet, where Playwright would wait or return false. Later patchright versions
+  return no elements instead; the patch backports that one line.
+- **`epicLoginRedirect`**: after an Epic login over noVNC, Epic now lands on
+  `/free-games?lang=en-US`, but the script waited for exactly
+  `/en-US/free-games`, so it never noticed and sat out the login timeout.
+
+Each patch first looks for the exact line it replaces. The log shows
+`==> patch: … (applied)` or `(target line gone, not needed)`; once every run
+says the latter, upstream has changed that code and the patch can go.
+
 ## Known rough edges (upstream, 2026)
 
 - **Epic captchas**: can appear at login or right before a claim (#183,

@@ -62,10 +62,33 @@ spec:
               # TTY, the prompt otherwise never resolves and the claimer hangs
               # on it, so a browser login is never noticed and the run sits
               # until activeDeadlineSeconds.
+              #
+              # The patches block edits the image's own files before any
+              # claimer starts (values.yaml `patches`). Each one fires only
+              # while the exact upstream line it targets is still there, so an
+              # upstream fix turns it into a logged no-op.
               args:
                 - bash
                 - -c
                 - |
+                  {{- if .Values.patches.patchrightNth }}
+                  f=/fgc/node_modules/patchright-core/lib/server/frames.js
+                  if grep -q 'throw new Error("Can.t query n-th element");' "$f"; then
+                    sed -i 's/throw new Error("Can.t query n-th element");/return [];/' "$f"
+                    echo "==> patch: patchright nth (applied)"
+                  else
+                    echo "==> patch: patchright nth (target line gone, not needed)"
+                  fi
+                  {{- end }}
+                  {{- if .Values.patches.epicLoginRedirect }}
+                  f=/fgc/epic-games.js
+                  if grep -q 'await page.waitForURL(URL_CLAIM);' "$f"; then
+                    sed -i "s|await page.waitForURL(URL_CLAIM);|await page.waitForURL(u => u.hostname == 'store.epicgames.com' \&\& u.pathname.endsWith('/free-games'));|" "$f"
+                    echo "==> patch: epic login redirect (applied)"
+                  else
+                    echo "==> patch: epic login redirect (target line gone, not needed)"
+                  fi
+                  {{- end }}
                   rc=0
                   {{- range .Values.stores }}
                   echo "==> {{ . }}"
