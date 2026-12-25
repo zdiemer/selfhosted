@@ -42,6 +42,25 @@ stores:
   - prime-gaming
   - gog
 
+# Edits to the image's files at container start, for upstream bugs that have
+# no upstream fix yet. Each patch is guarded by the exact line it replaces, so
+# once upstream changes that line the patch logs "not needed" and does
+# nothing. Delete a patch here when every run logs that.
+patches:
+  # patchright 1.52.5 (bundled by the image) throws "Can't query n-th element"
+  # from `.first()`/`.nth()` whenever nothing matches yet, instead of waiting
+  # or returning false like Playwright. That is upstream #569 (Prime fails
+  # right after login, reading the user name) and #580 (GOG fails on its
+  # first isVisible). patchright fixed it later by returning no elements,
+  # which is the line this backports.
+  patchrightNth: true
+  # epic-games.js waits after login for the exact URL
+  # https://store.epicgames.com/en-US/free-games. Epic now redirects to
+  # /free-games?lang=en-US, so a browser login is never noticed and the store
+  # sits out its whole loginTimeoutSeconds. This accepts any free-games path
+  # on the store host.
+  epicLoginRedirect: true
+
 # How long each store waits for a manual login on the noVNC page when its
 # session has expired, before giving up for the day. Upstream's 180s default
 # assumes you are sitting at the machine. Here you see the job running and
