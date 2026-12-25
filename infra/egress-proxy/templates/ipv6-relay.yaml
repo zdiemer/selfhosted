@@ -73,6 +73,48 @@ spec:
         runAsGroup: 65534
         seccompProfile:
           type: RuntimeDefault
+      {{- $listeners := list }}
+      {{- $extra := false }}
+      {{- range $relay.listeners }}
+      {{- $listeners = append $listeners (printf "%v=%s" .port (.suffix | default "")) }}
+      {{- if .suffix }}{{ $extra = true }}{{ end }}
+      {{- end }}
+      {{- $env := dict "listeners" (join "," $listeners) }}
+      {{- if $extra }}
+      initContainers:
+        # Adds each listener's own source address to the interface, deprecated
+        # (bindable, never chosen for the node's other traffic). Root with
+        # NET_ADMIN only, for one netlink call; idempotent (replace).
+        - name: addresses
+          image: {{ $relay.image }}
+          imagePullPolicy: IfNotPresent
+          command: ["python3", "-I", "/relay/relay.py", "add-addresses"]
+          env:
+            - name: LISTEN_HOST
+              value: {{ $relay.listen | quote }}
+            - name: LISTENERS
+              value: {{ $env.listeners | quote }}
+            - name: INTERFACE
+              value: {{ $relay.interface | quote }}
+            - name: ALLOWED_SOURCES
+              value: "127.0.0.1/32"
+            - name: RELAY_USER
+              value: unused
+            - name: RELAY_PASSWORD
+              value: unused
+          securityContext:
+            runAsNonRoot: false
+            runAsUser: 0
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+              add: ["NET_ADMIN"]
+          volumeMounts:
+            - name: script
+              mountPath: /relay
+              readOnly: true
+      {{- end }}
       containers:
         - name: relay
           image: {{ $relay.image }}
@@ -81,8 +123,10 @@ spec:
           env:
             - name: LISTEN_HOST
               value: {{ $relay.listen | quote }}
-            - name: LISTEN_PORT
-              value: {{ $relay.port | quote }}
+            - name: LISTENERS
+              value: {{ $env.listeners | quote }}
+            - name: INTERFACE
+              value: {{ $relay.interface | quote }}
             - name: ALLOWED_SOURCES
               value: {{ join "," $relay.allowedSources | quote }}
             - name: ALLOWED_PORTS
@@ -100,7 +144,7 @@ spec:
           readinessProbe:
             tcpSocket:
               host: {{ $relay.listen | quote }}
-              port: {{ $relay.port }}
+              port: {{ (first $relay.listeners).port }}
             periodSeconds: 30
           resources:
             requests:

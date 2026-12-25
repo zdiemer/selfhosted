@@ -225,15 +225,35 @@ lanes:
         host: 10.42.6.1
         port: 3129
 
-# The ipv6 lane's parent. `listen` is the cni0 address of `node` (the first
+  # A second address in the same /64 (the relay's `::a1` listener). Whether a
+  # site counts it separately depends on whether it limits per address or per
+  # /64; Vinted is the experiment.
+  ipv6b:
+    kind: parent
+    enabled: true
+    port: 3142
+    tls: false
+    peers:
+      - name: ipv6b
+        loginFrom: ipv6
+        host: 10.42.6.1
+        port: 3130
+
+# The ipv6 lanes' parent. `listen` is the cni0 address of `node` (the first
 # address of its pod CIDR): squid's pods reach it over flannel with their own
 # pod IPs, and the LAN has no route to it. Its login is peerLogins.<peer>.
+# Each listener dials from its own source: no suffix is the node's own address;
+# a suffix is that interface id in the node's global /64 on `interface`, added
+# by the init container as a deprecated (bind-only) address.
 ipv6Relay:
   enabled: true
   peer: ipv6
   node: zachd-ubuntu-4
+  interface: enp88s0
   listen: 10.42.6.1
-  port: 3129
+  listeners:
+    - {port: 3129, suffix: ""}
+    - {port: 3130, suffix: "::a1"}
   allowedSources: [10.42.0.0/16]
   allowedPorts: [443]
   image: python:3.13.1-alpine3.21
@@ -287,7 +307,7 @@ clients:
   # per lane (src/scraper/http/egress.py, `egress.sources` in its chart).
   - name: talaria
     namespace: talaria
-    lanes: [direct, ipv6]
+    lanes: [direct, ipv6, ipv6b, vps]
     allowedHosts: []
 
   # THE `vps` LANE NOW HAS NO CLIENTS. web/apartment-watch was its only one and
@@ -323,6 +343,7 @@ networkPolicy:
   privateParents:
     - {cidr: 100.121.204.109/32, port: 3129}
     - {cidr: 10.42.6.1/32, port: 3129}
+    - {cidr: 10.42.6.1/32, port: 3130}
   enabled: true
   # Egress from the proxy itself. This is the one pod in the cluster that is
   # supposed to talk to arbitrary external hosts, so it stays wide — the
