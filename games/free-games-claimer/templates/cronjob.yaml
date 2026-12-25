@@ -89,6 +89,29 @@ spec:
                     echo "==> patch: epic login redirect (target line gone, not needed)"
                   fi
                   {{- end }}
+                  {{- if .Values.patches.gogMenuV3 }}
+                  f=/fgc/gog.js
+                  if grep -qF 'a:has-text("Sign in")' "$f"; then
+                    sed -i \
+                      -e "s|a:has-text(\"Sign in\")|button.menu-v3__top-bar-anonymous-only:has-text(\"Sign in\")|" \
+                      -e "s|'#menuUsername').first().textContent()|'.menu-v3__user-header-title').first().textContent()|" \
+                      -e "s|#menuUsername|button.menu-v3__button--avatar|g" \
+                      "$f"
+                    echo "==> patch: gog menu v3 (applied)"
+                  else
+                    echo "==> patch: gog menu v3 (target line gone, not needed)"
+                  fi
+                  {{- end }}
+                  {{- if .Values.patches.gogLoginRace }}
+                  f=/fgc/gog.js
+                  if grep -qF '  while (await signIn.isVisible() && !await username.isVisible()) {' "$f" \
+                     && ! grep -qF 'i < 60 && !await signIn.isVisible()' "$f"; then
+                    sed -i 's|^  while (await signIn.isVisible() \&\& !await username.isVisible()) {|  for (let i = 0; i < 60 \&\& !await signIn.isVisible() \&\& !await username.isVisible(); i++) await page.waitForTimeout(500);\n&|' "$f"
+                    echo "==> patch: gog login race (applied)"
+                  else
+                    echo "==> patch: gog login race (target line gone, not needed)"
+                  fi
+                  {{- end }}
                   rc=0
                   {{- range .Values.stores }}
                   echo "==> {{ . }}"
