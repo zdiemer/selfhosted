@@ -336,7 +336,8 @@ have the memory: 31 GiB, and the current primary already requests 20.
 
    The primary is now on ubuntu-5.
 4. **Stop the old primary.** Scale `talaria-postgres` to 0 and keep its data
-   directory as the stale rollback copy, as with the Kioxia copy today.
+   directory as the stale rollback copy, as was done with the Kioxia copy
+   after the October SSD move (that copy was retired on 2026-12-25).
 5. **Add the second instance.** Set `instances: 2`. CNPG clones the new standby
    onto ubuntu-3's SSD, where 556 GB is free beside the 381 GB rollback copy.
    This clone is physical, but from a CNPG primary on the same image and
