@@ -210,15 +210,40 @@ lanes:
     tls: false
     peers: []
 
-  # One Webshare static residential (ISP) address, a lane of its own so the
-  # client's per-lane pacing and 403/429 rests apply to that one IP. Host,
-  # port, enabled and login are in the vault (`lanes.res1`, `peerLogins.res1`),
-  # like `vps`. Plain hop: the provider takes HTTP CONNECT with Basic auth.
-  # Vinted refuses Webshare's datacenter addresses but serves this one.
+  # Webshare static residential (ISP) addresses, a lane each so the client's
+  # per-lane pacing and 403/429 rests apply to one IP. Host, port and enabled
+  # are in the vault (`lanes.resN`), like `vps`; res2-5 share res1's login
+  # (`loginFrom: res1`, `peerLogins.res1`). The plan allows 250 GB a month
+  # across all five. Plain hop: the provider takes HTTP CONNECT with Basic auth.
+  # Vinted refuses Webshare's datacenter addresses but serves all five.
   res1:
     kind: parent
     enabled: false
     port: 3143
+    tls: false
+    peers: []
+  res2:
+    kind: parent
+    enabled: false
+    port: 3144
+    tls: false
+    peers: []
+  res3:
+    kind: parent
+    enabled: false
+    port: 3145
+    tls: false
+    peers: []
+  res4:
+    kind: parent
+    enabled: false
+    port: 3146
+    tls: false
+    peers: []
+  res5:
+    kind: parent
+    enabled: false
+    port: 3147
     tls: false
     peers: []
 
@@ -319,7 +344,7 @@ clients:
   # per lane (src/scraper/http/egress.py, `egress.sources` in its chart).
   - name: talaria
     namespace: talaria
-    lanes: [direct, ipv6, ipv6b, vps, res1]
+    lanes: [direct, ipv6, ipv6b, vps, res1, res2, res3, res4, res5]
     allowedHosts: []
 
   # THE `vps` LANE NOW HAS NO CLIENTS. web/apartment-watch was its only one and
