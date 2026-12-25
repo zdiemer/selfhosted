@@ -57,10 +57,31 @@ while read -r ns prefix hours; do
       -p "{\"data\":{\"${key}_fp\":\"$fp\",\"${key}_last\":\"$last\"}}" >/dev/null
   fi
 
+  # Workloads a KEDA ScaledObject manages are paused through KEDA
+  # (paused-replicas: 0) rather than scaled directly, which KEDA would undo.
+  scaled_objects=$(kubectl -n "$ns" get scaledobjects.keda.sh \
+    -o jsonpath='{range .items[*]}{.metadata.name}{" "}{.spec.scaleTargetRef.name}{" "}{.metadata.annotations.idle-scaler\.zachd\.dev/paused}{"\n"}{end}' 2>/dev/null || true)
+  keda_targets=$(printf '%s\n' "$scaled_objects" | awk 'NF { print $2 }')
+
   running=$(kubectl -n "$ns" get deployments,statefulsets \
     -o jsonpath='{range .items[*]}{.kind}{" "}{.metadata.name}{" "}{.spec.replicas}{"\n"}{end}' \
-    | awk '$3 > 0')
+    | awk -v keda="$(printf '%s' "$keda_targets" | tr '\n' ' ')" \
+      'BEGIN { n = split(keda, k, " "); for (i = 1; i <= n; i++) skip[k[i]] = 1 }
+       $3 > 0 && !($2 in skip)')
   idle=$(( (now - last) / 60 ))
+
+  # Something brought the rest back (tilt up, wake.sh, a manual scale) while
+  # KEDA objects are still paused by us: lift the pause.
+  if [ -n "$running" ]; then
+    printf '%s\n' "$scaled_objects" | awk '$3 == "true" { print $1 }' | while read -r so; do
+      [ -n "$so" ] || continue
+      if [ "$DRY_RUN" = 1 ]; then echo "  would resume scaledobject/$so"; continue; fi
+      kubectl -n "$ns" annotate "scaledobject.keda.sh/$so" \
+        autoscaling.keda.sh/paused-replicas- idle-scaler.zachd.dev/paused- >/dev/null
+      echo "$ns: resumed scaledobject/$so"
+    done
+  fi
+
   if [ -z "$running" ]; then
     echo "$ns: already scaled to zero (idle ${idle}m)"
     continue
@@ -71,6 +92,12 @@ while read -r ns prefix hours; do
   fi
 
   echo "$ns: idle ${idle}m (>= ${hours}h); scaling to zero"
+  printf '%s\n' "$scaled_objects" | awk 'NF && $3 != "true" { print $1 " " $2 }' | while read -r so target; do
+    if [ "$DRY_RUN" = 1 ]; then echo "  would pause scaledobject/$so ($target) at 0"; continue; fi
+    kubectl -n "$ns" annotate "scaledobject.keda.sh/$so" --overwrite \
+      autoscaling.keda.sh/paused-replicas=0 idle-scaler.zachd.dev/paused=true >/dev/null
+    echo "  paused scaledobject/$so ($target) at 0"
+  done
   printf '%s\n' "$running" | while read -r kind name replicas; do
     ref="$(printf '%s' "$kind" | tr '[:upper:]' '[:lower:]')/$name"
     if [ "$DRY_RUN" = 1 ]; then

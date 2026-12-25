@@ -20,13 +20,18 @@ A CronJob runs every 15 minutes. For each target it records:
 
 When neither has changed for `idleHours` (12 for talaria-dev), every Deployment
 and StatefulSet with replicas above zero is annotated
-`idle-scaler.zachd.dev/replicas=<n>` and scaled to 0. PVCs stay; Postgres and
+`idle-scaler.zachd.dev/replicas=<n>` and scaled to 0. Workloads owned by a KEDA
+ScaledObject (talaria-dev's five Celery workers) are not scaled directly, since
+KEDA would undo it: their ScaledObject gets `autoscaling.keda.sh/paused-replicas: "0"`
+plus an `idle-scaler.zachd.dev/paused` marker instead. PVCs stay; Postgres and
 Elasticsearch come back with their data. Nothing else in the namespace changes.
 State lives in the `idle-scaler-state` ConfigMap.
 
 ## Waking it
 
-- `tilt up` from the talaria checkout. Applying the manifests resets replicas.
+- `tilt up` from the talaria checkout. Applying the manifests resets replicas;
+  the next run (within 15 minutes) sees the workloads back and lifts the KEDA
+  pauses it placed, so the workers follow.
 - `dev/idle-scaler/wake.sh talaria-dev` restores the recorded counts without
   Tilt.
 

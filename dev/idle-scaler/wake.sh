@@ -14,4 +14,11 @@ while read -r kind name replicas saved; do
   ref="${kind,,}/$name"
   kubectl -n "$NS" scale "$ref" --replicas="$saved"
 done
+# KEDA-managed workers were paused through their ScaledObjects.
+kubectl -n "$NS" get scaledobjects.keda.sh \
+  -o jsonpath='{range .items[*]}{.metadata.name} {.metadata.annotations.idle-scaler\.zachd\.dev/paused}{"\n"}{end}' 2>/dev/null |
+while read -r so paused; do
+  [[ "${paused:-}" == true ]] || continue
+  kubectl -n "$NS" annotate "scaledobject.keda.sh/$so" autoscaling.keda.sh/paused-replicas- idle-scaler.zachd.dev/paused-
+done
 kubectl -n "$NS" get pods
