@@ -86,6 +86,24 @@ Sonarr/Radarr `/api/v3/health`. Validate searches through the downstream app too
 a responding indexer homepage does not establish that its search API works.
 Run `harden-downloads.py` afterward to verify executable rejection remains set.
 
+### ACG.RIP back to direct (2026-12-25)
+
+ACG.RIP was the reason for the `pia` proxy tag: it refused the house address
+and answered through the tunnel. By December that had reversed. Through the
+PIA proxy the connection failed outright, while a direct request returned 200,
+so ACG.RIP sat in Prowlarr's failure backoff for days and kept Prowlarr's and
+Sonarr's IndexerLongTermStatusCheck warning up. Removing the `pia` tag (and
+saving, which clears the backoff) fixed it: Prowlarr's test and Sonarr's
+test-all pass, and both health lists cleared. No enabled indexer uses the tag
+now. If ACG.RIP fails again, compare the two routes before choosing:
+
+```sh
+kubectl -n media exec deploy/arr-prowlarr -c prowlarr -- sh -c \
+  'curl -s -m 20 -o /dev/null -w "direct %{http_code}\n" https://acg.rip/;
+   curl -s -m 20 -o /dev/null -w "pia %{http_code}\n" \
+     -x http://arr-qbittorrent.media.svc.cluster.local:8888 https://acg.rip/'
+```
+
 ### Unreliable RSS sources (2026-10-20)
 
 TorrentByte and kickasstorrents.ws repeatedly timed out solving Cloudflare
