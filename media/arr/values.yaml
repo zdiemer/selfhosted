@@ -254,10 +254,12 @@ gluetun:
   inputPorts: "8080,8888"
   # gluetun's built-in HTTP proxy, so things OUTSIDE this pod can borrow the
   # PIA exit for one request at a time without joining the netns. Prowlarr is
-  # the only user: a handful of public indexers block the house address at the
-  # IP level (ACG.RIP refuses the TCP connection outright from here and answers
-  # 200 from the tunnel), and Prowlarr can tag exactly those indexers onto a
-  # proxy while everything else keeps egressing normally.
+  # the only user: a public indexer that blocks the house address at the IP
+  # level can be given the `pia` tag in Prowlarr, which routes just that
+  # indexer through here while everything else keeps egressing normally.
+  # As of 2026-12-25 no enabled indexer carries the tag. ACG.RIP, the reason it
+  # was built, flipped: it now answers the house address and refuses the PIA
+  # exit, so it runs direct (README, "ACG.RIP back to direct").
   #
   # Deliberately narrow: it listens only on the pod IP, is admitted by
   # FIREWALL_INPUT_PORTS above, and is reachable only from inside the cluster
