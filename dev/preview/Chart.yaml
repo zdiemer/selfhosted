@@ -1,0 +1,7 @@
+apiVersion: v2
+name: preview
+description: Branch previews for agents — `preview up` builds the current checkout, runs it in the preview namespace behind Authelia at pv-<name>.zachd.duckdns.org, and the janitor deletes it when its TTL runs out.
+type: application
+version: 0.1.0
+# No image of its own: previews run whatever the checkout builds.
+appVersion: "0.1.0"

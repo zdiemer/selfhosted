@@ -159,12 +159,18 @@ ARG MUSE_ACP_VERSION
 # numpy 22, bc 54, shellcheck 12 (CI runs it), file/column 11, sqlite3/dig 6.
 # Only general-purpose script libraries belong here. A repo's own dependencies
 # go in that repo's uv environment (`uv run` / `uv sync`), never in this image.
+#
+# The fourth line is the v52 round from the same count: ffmpeg (video and
+# audio), strings/objdump (binutils), ss/ip (iproute2) and ping, plus the
+# design-side converters ImageMagick, rsvg-convert, pdftoppm/pdftotext and
+# cwebp, for turning an SVG or a PDF into something an agent can look at.
 RUN apt-get update \
  && apt-get install -y --no-install-recommends \
         git openssh-client tmux curl ca-certificates \
         ripgrep jq less procps python3 python3-yaml tini unzip \
         python3-venv python3-requests python3-numpy python3-pil python3-jinja2 \
         bc file bsdextrautils sqlite3 bind9-dnsutils shellcheck \
+        ffmpeg binutils iproute2 iputils-ping imagemagick librsvg2-bin poppler-utils webp \
  && rm -rf /var/lib/apt/lists/* \
  && curl -fsSL -o /usr/local/bin/ttyd \
         "https://github.com/tsl0922/ttyd/releases/download/${TTYD_VERSION}/ttyd.x86_64" \
@@ -254,6 +260,31 @@ COPY --from=ruff /ruff /usr/local/bin/ruff
 # the cluster with kubectl only; its defaults live in the blender-run-config
 # ConfigMap, so a Blender upgrade does not need a new workspace image.
 COPY --chmod=0755 blender-run-cli /usr/local/bin/blender-run
+# dev-db and preview: throwaway databases and branch previews (dev/devdb,
+# dev/preview). Same shape as blender-run: kubectl only, defaults read from a
+# ConfigMap in their namespace.
+COPY --chmod=0755 dev-db-cli /usr/local/bin/dev-db
+COPY --chmod=0755 preview-cli /usr/local/bin/preview
+
+# shot: real headless Chromium for agents (shot/). "I couldn't check how it
+# looks, this workspace can't run a browser" was the commonest complaint after
+# the missing CLIs. Playwright's headless shell plus SwiftShader renders WebGL
+# too. --with-deps installs Chromium's system libraries into the image, which
+# also lets a repo's own Playwright (`npx playwright install chromium` into
+# ~/.cache) run here without the LD_LIBRARY_PATH workaround.
+#
+# The browser lives in /opt/ms-playwright, read-only. PLAYWRIGHT_BROWSERS_PATH
+# is set only inside the `shot` wrapper, not globally: a repo pinned to another
+# Playwright version must keep looking in ~/.cache for its own browser revision.
+COPY shot/package.json shot/package-lock.json shot/shot.mjs /opt/shot/
+RUN cd /opt/shot \
+ && npm ci --omit=dev --ignore-scripts \
+ && PLAYWRIGHT_BROWSERS_PATH=/opt/ms-playwright npx playwright install --with-deps --only-shell chromium \
+ && rm -rf /var/lib/apt/lists/* /root/.npm \
+ && chmod 0755 /opt/shot/shot.mjs \
+ && printf '#!/bin/sh\nPLAYWRIGHT_BROWSERS_PATH=/opt/ms-playwright exec node /opt/shot/shot.mjs "$@"\n' \
+        > /usr/local/bin/shot \
+ && chmod 0755 /usr/local/bin/shot
 
 COPY --chown=1000:1000 gateway /opt/messaging-gateway
 RUN cd /opt/messaging-gateway \

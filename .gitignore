@@ -78,4 +78,7 @@ dist/
 dev/claude-workspace/secrets-cli
 # Copied from dev/blender/blender-run by dev/claude-workspace/build.sh.
 dev/claude-workspace/blender-run-cli
+dev/claude-workspace/dev-db-cli
+dev/claude-workspace/preview-cli
+dev/claude-workspace/shot/node_modules
 .dev/worktree/

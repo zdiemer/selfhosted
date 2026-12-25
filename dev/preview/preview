@@ -1,0 +1,543 @@
+#!/usr/bin/env python3
+"""preview — run a branch on the cluster, behind Authelia, for a day.
+
+    preview up [DIR] [--name N] [--image REF] [--port P] [--env K=V] [--db DB] [--ttl 24h]
+    preview ls
+    preview url NAME           the public URL (and the in-cluster one)
+    preview shot NAME [PATH] [-- SHOT_ARGS]   screenshot it with `shot`, no login needed
+    preview logs NAME [-f]
+    preview extend NAME --ttl 2d
+    preview rm NAME...
+
+`preview up` builds DIR (default: the current checkout, uncommitted changes
+included) with its Dockerfile on the in-cluster BuildKit, pushes it to
+zdiemer/preview/<name>, and runs it at https://pv-<name>.zachd.duckdns.org.
+Running `up` again with the same name rebuilds and rolls it in place, so the
+loop is: edit, `preview up`, look.
+
+The public URL is behind Authelia (two-factor). From the workspace, use the
+in-cluster URL instead, http://pv-<name>.preview.svc.cluster.local, which
+`preview shot` does for you.
+
+Examples:
+
+    preview up                                   # name = <repo>-<branch>
+    preview up --name topo --port 8080 --health /healthz
+    dev-db up postgres --name gd && preview up --db gd   # DATABASE_URL set in the app
+    preview up --image registry.zachd.duckdns.org/zdiemer/gamedex:1.92.32 --port 8080
+    preview shot topo / -- --mobile --full
+
+Previews may reach the internet and dev databases, nothing else in the
+cluster or on the LAN. Env values are stored in a Secret, but never pass a
+production secret: previews run unreviewed code. See dev/preview/README.md.
+"""
+
+import argparse
+import base64
+import hashlib
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import time
+import urllib.error
+import urllib.request
+
+NS = os.environ.get("PREVIEW_NAMESPACE", "preview")
+NAME_RE = re.compile(r"^[a-z]([a-z0-9-]{0,38}[a-z0-9])?$")
+ENV_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
+LABEL = "preview.zachd/name"
+EXPIRES = "preview.zachd/expires"
+DB_VAR = {"postgres": "DATABASE_URL", "mariadb": "DATABASE_URL", "redis": "REDIS_URL"}
+MANIFEST_ACCEPT = ", ".join([
+    "application/vnd.oci.image.index.v1+json", "application/vnd.oci.image.manifest.v1+json",
+    "application/vnd.docker.distribution.manifest.list.v2+json",
+    "application/vnd.docker.distribution.manifest.v2+json"])
+
+
+def die(msg, code=1):
+    print(f"preview: {msg}", file=sys.stderr)
+    sys.exit(code)
+
+
+def say(msg):
+    print(f"preview: {msg}", file=sys.stderr)
+
+
+def kubectl(*args, input=None, check=True, ns=NS):
+    r = subprocess.run(["kubectl", "-n", ns, *args], input=input, capture_output=True, text=True)
+    if check and r.returncode != 0:
+        die(f"kubectl {' '.join(args[:3])} failed: {r.stderr.strip()}", 125)
+    return r
+
+
+def parse_duration(s):
+    m = re.fullmatch(r"(\d+)([smhd])", s.strip())
+    if not m:
+        raise ValueError(f"bad duration {s!r} (want e.g. 30m, 24h, 7d)")
+    return int(m.group(1)) * {"s": 1, "m": 60, "h": 3600, "d": 86400}[m.group(2)]
+
+
+def human(seconds):
+    seconds = int(seconds)
+    if seconds < 0:
+        return "expired"
+    if seconds < 3600:
+        return f"{seconds // 60}m"
+    if seconds < 172800:
+        return f"{seconds // 3600}h{(seconds % 3600) // 60:02d}m"
+    return f"{seconds // 86400}d{(seconds % 86400) // 3600}h"
+
+
+def load_config():
+    r = kubectl("get", "configmap", "preview-config", "-o", "jsonpath={.data.config\\.json}", check=False)
+    if r.returncode != 0 or not r.stdout.strip():
+        die("no preview-config ConfigMap in the preview namespace — deploy dev/preview first (./upgrade.sh)", 125)
+    return json.loads(r.stdout)
+
+
+def git(dirpath, *args):
+    r = subprocess.run(["git", "-C", dirpath, *args], capture_output=True, text=True)
+    return r.stdout.strip() if r.returncode == 0 else ""
+
+
+def slug(s, n):
+    return re.sub(r"[^a-z0-9]+", "-", s.lower()).strip("-")[:n].strip("-")
+
+
+def default_name(dirpath):
+    top = git(dirpath, "rev-parse", "--show-toplevel") or os.path.abspath(dirpath)
+    repo = slug(os.path.basename(top), 20) or "app"
+    branch = git(dirpath, "rev-parse", "--abbrev-ref", "HEAD")
+    if branch in ("", "HEAD", "main", "master"):
+        return repo
+    return f"{repo}-{slug(branch, 39 - len(repo))}".strip("-")
+
+
+def source_info(dirpath):
+    top = git(dirpath, "rev-parse", "--show-toplevel")
+    if not top:
+        return {"repo": os.path.basename(os.path.abspath(dirpath)), "branch": "", "sha": "", "dirty": False}
+    return {"repo": os.path.basename(top), "branch": git(dirpath, "rev-parse", "--abbrev-ref", "HEAD"),
+            "sha": git(dirpath, "rev-parse", "--short=12", "HEAD"),
+            "dirty": bool(git(dirpath, "status", "--porcelain", "--untracked-files=no"))}
+
+
+def detect_port(dockerfile):
+    """The first EXPOSE in the Dockerfile, if it names a plain number."""
+    try:
+        with open(dockerfile) as f:
+            for line in f:
+                m = re.match(r"\s*EXPOSE\s+(\d+)", line, re.I)
+                if m:
+                    return int(m.group(1))
+    except OSError:
+        pass
+    return None
+
+
+def image_tag(src, now=None):
+    now = int(now if now is not None else time.time())
+    if not src["sha"]:
+        return f"t{now}"
+    return f"{src['sha']}-d{now}" if src["dirty"] else src["sha"]
+
+
+def build(cfg, name, context, dockerfile, target, build_args, src):
+    if not shutil.which("buildctl"):
+        die("buildctl not found; pass --image to run an image that already exists")
+    if not os.path.exists(os.path.expanduser("~/.docker/config.json")):
+        die("no ~/.docker/config.json with the registry credential (infra/registry README)")
+    image = f"{cfg['registry']}/{cfg['repositoryPrefix']}/{name}:{image_tag(src)}"
+    cmd = ["buildctl", "build", "--frontend", "dockerfile.v0",
+           "--local", f"context={context}", "--local", f"dockerfile={os.path.dirname(dockerfile)}",
+           "--opt", f"filename={os.path.basename(dockerfile)}",
+           "--output", f'type=image,"name={image}",push=true']
+    if target:
+        cmd += ["--opt", f"target={target}"]
+    for ba in build_args:
+        cmd += ["--opt", f"build-arg:{ba}"]
+    say(f"building {os.path.relpath(dockerfile)} → {image}")
+    log = os.path.join(os.environ.get("WORKSPACE_SCRATCH", "/tmp"), "preview", f"{name}-build.log")
+    os.makedirs(os.path.dirname(log), exist_ok=True)
+    with open(log, "w") as f:
+        p = subprocess.Popen(cmd, stdout=f, stderr=subprocess.STDOUT)
+        rc = p.wait()
+    if rc != 0:
+        with open(log) as f:
+            tail = f.readlines()[-30:]
+        die(f"build failed (full log: {log}):\n" + "".join(tail), rc)
+    say(f"built ({log})")
+    return image
+
+
+def source_label(src):
+    parts = [src.get("repo"), src.get("branch")]
+    if src.get("sha"):
+        parts.append(src["sha"] + ("+dirty" if src.get("dirty") else ""))
+    return " ".join(x for x in parts if x)
+
+
+def host_for(cfg, name):
+    return cfg["hostTemplate"].format(name=name)
+
+
+def internal_url(name):
+    return f"http://pv-{name}.{NS}.svc.cluster.local"
+
+
+def manifests(cfg, *, name, image, port, env, ttl, cpu, memory, memory_limit, health, src, now=None):
+    """Secret (env), Deployment, Service and Ingress for one preview, as a v1 List."""
+    now = int(now if now is not None else time.time())
+    full = f"pv-{name}"
+    host = host_for(cfg, name)
+    labels = {"app.kubernetes.io/managed-by": "preview", "app.kubernetes.io/name": "preview-app", LABEL: name}
+    annotations = {
+        EXPIRES: str(now + ttl),
+        "preview.zachd/expires-at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(now + ttl)),
+        "preview.zachd/created-by": os.environ.get("HOSTNAME", "unknown"),
+        "preview.zachd/image": image, "preview.zachd/url": f"https://{host}",
+        "preview.zachd/source": source_label(src),
+    }
+    meta = {"name": full, "labels": labels, "annotations": annotations}
+    probe = ({"httpGet": {"path": health, "port": "http"}} if health else {"tcpSocket": {"port": "http"}})
+    container = {
+        "name": "app", "image": image, "imagePullPolicy": "IfNotPresent",
+        "ports": [{"name": "http", "containerPort": port}],
+        "envFrom": [{"secretRef": {"name": f"{full}-env"}}],
+        "readinessProbe": dict(probe, periodSeconds=3, failureThreshold=3, timeoutSeconds=5),
+        "resources": {"requests": {"cpu": cpu, "memory": memory}, "limits": {"memory": memory_limit}},
+        # Baseline, not restricted: a preview runs whatever image the repo
+        # builds, and plenty of those still start as root (nginx:alpine).
+        "securityContext": {"allowPrivilegeEscalation": False},
+    }
+    pod_spec = {
+        "automountServiceAccountToken": False, "enableServiceLinks": False,
+        "terminationGracePeriodSeconds": 10,
+        "securityContext": {"seccompProfile": {"type": "RuntimeDefault"}},
+        "containers": [container],
+    }
+    if cfg.get("priorityClassName"):
+        pod_spec["priorityClassName"] = cfg["priorityClassName"]
+    if cfg.get("avoidNodes"):
+        pod_spec["affinity"] = {"nodeAffinity": {"requiredDuringSchedulingIgnoredDuringExecution": {
+            "nodeSelectorTerms": [{"matchExpressions": [
+                {"key": "kubernetes.io/hostname", "operator": "NotIn", "values": cfg["avoidNodes"]}]}]}}}
+    secret = {"apiVersion": "v1", "kind": "Secret", "type": "Opaque",
+              "metadata": dict(meta, name=f"{full}-env"), "stringData": dict(env)}
+    deploy = {"apiVersion": "apps/v1", "kind": "Deployment", "metadata": meta,
+              "spec": {"replicas": 1, "revisionHistoryLimit": 2,
+                       "strategy": {"type": "RollingUpdate", "rollingUpdate": {"maxUnavailable": 0, "maxSurge": 1}},
+                       "selector": {"matchLabels": {LABEL: name}},
+                       # Env lives in the Secret, so a changed --env would not
+                       # otherwise roll the pod.
+                       "template": {"metadata": {"labels": labels, "annotations": {
+                           "preview.zachd/env-hash": hashlib.sha256(
+                               json.dumps(env, sort_keys=True).encode()).hexdigest()[:16]}},
+                                    "spec": pod_spec}}}
+    svc = {"apiVersion": "v1", "kind": "Service", "metadata": meta,
+           "spec": {"selector": {LABEL: name}, "ports": [{"name": "http", "port": 80, "targetPort": "http"}]}}
+    ingress = {
+        "apiVersion": "networking.k8s.io/v1", "kind": "Ingress",
+        "metadata": dict(meta, annotations=dict(annotations, **{
+            # infra/ingress-policy rules 2-4. The wildcard certificate in
+            # Traefik's TLSStore serves the host; no certresolver.
+            "traefik.ingress.kubernetes.io/router.entrypoints": "websecure",
+            "traefik.ingress.kubernetes.io/router.tls": "true",
+            "traefik.ingress.kubernetes.io/router.middlewares": cfg["middleware"]})),
+        "spec": {"ingressClassName": "traefik", "tls": [{"hosts": [host]}],
+                 "rules": [{"host": host, "http": {"paths": [{"path": "/", "pathType": "Prefix", "backend": {
+                     "service": {"name": full, "port": {"name": "http"}}}}]}}]},
+    }
+    return {"apiVersion": "v1", "kind": "List", "items": [secret, deploy, svc, ingress]}
+
+
+def db_env(cfg, spec):
+    """--db NAME[:VAR] → {VAR: url}, read from the dev-db Secret."""
+    name, _, var = spec.partition(":")
+    r = kubectl("get", "secret", f"devdb-{name}", "-o", "json", check=False, ns=cfg.get("devdbNamespace", "devdb"))
+    if r.returncode != 0:
+        die(f"no dev database named {name!r} (dev-db ls)")
+    data = {k: base64.b64decode(v).decode() for k, v in json.loads(r.stdout)["data"].items()}
+    var = var or DB_VAR.get(data.get("engine"), "DATABASE_URL")
+    if not ENV_RE.match(var):
+        die(f"bad variable name {var!r}")
+    return {var: data["url"]}
+
+
+def wait_rollout(name, timeout=300):
+    deadline = time.time() + timeout
+    said = set()
+    while time.time() < deadline:
+        r = kubectl("get", "deploy", f"pv-{name}", "-o", "json", check=False)
+        if r.returncode == 0:
+            d = json.loads(r.stdout)
+            st, gen = d.get("status", {}), d["metadata"]["generation"]
+            if (st.get("observedGeneration", 0) >= gen and st.get("updatedReplicas", 0) >= 1
+                    and st.get("availableReplicas", 0) >= 1 and st.get("replicas", 0) == st.get("updatedReplicas")):
+                return True
+        pods = json.loads(kubectl("get", "pods", "-l", f"{LABEL}={name}", "-o", "json", check=False).stdout or "{}")
+        for p in pods.get("items", []):
+            for c in p.get("status", {}).get("conditions", []):
+                if c["type"] == "PodScheduled" and c["status"] == "False" and c.get("message") not in said:
+                    said.add(c.get("message"))
+                    say("pending — " + c.get("message", ""))
+            for cs in p.get("status", {}).get("containerStatuses", []):
+                w = cs.get("state", {}).get("waiting", {})
+                key = (p["metadata"]["name"], w.get("reason"))
+                if w.get("reason") in ("ErrImagePull", "ImagePullBackOff", "CreateContainerConfigError") and key not in said:
+                    said.add(key)
+                    say(f"{w['reason']}: {w.get('message', '')}")
+                if w.get("reason") == "CrashLoopBackOff" and key not in said:
+                    said.add(key)
+                    say("CrashLoopBackOff — last log lines:\n" + kubectl(
+                        "logs", p["metadata"]["name"], "--previous", "--tail", "25", check=False).stdout)
+        ev = kubectl("get", "events", "--field-selector", "involvedObject.kind=ReplicaSet,reason=FailedCreate",
+                     "-o", "jsonpath={range .items[*]}{.involvedObject.name}{\"\\t\"}{.message}{\"\\n\"}{end}",
+                     check=False).stdout
+        for line in ev.splitlines():
+            if line.startswith(f"pv-{name}-") and line not in said:
+                said.add(line)
+                say("waiting — " + line.split("\t", 1)[-1])
+        time.sleep(3)
+    say(f"not ready after {timeout}s")
+    return False
+
+
+def probe(url, timeout=5):
+    try:
+        with urllib.request.urlopen(url, timeout=timeout) as r:
+            return f"HTTP {r.status}"
+    except urllib.error.HTTPError as e:
+        return f"HTTP {e.code}"
+    except Exception as e:  # noqa: BLE001 — any failure is just "unreachable"
+        return f"unreachable from here ({type(e).__name__})"
+
+
+# ---------------------------------------------------------------- registry
+
+def registry_auth(registry):
+    try:
+        with open(os.path.expanduser("~/.docker/config.json")) as f:
+            return json.load(f).get("auths", {}).get(registry, {}).get("auth")
+    except (OSError, ValueError):
+        return None
+
+
+def registry_call(registry, method, path, auth, accept=None):
+    req = urllib.request.Request(f"https://{registry}/v2/{path}", method=method)
+    if auth:
+        req.add_header("Authorization", f"Basic {auth}")
+    if accept:
+        req.add_header("Accept", accept)
+    with urllib.request.urlopen(req, timeout=20) as r:
+        return r.headers, r.read()
+
+
+def delete_images(cfg, name):
+    """Delete every tag in zdiemer/preview/<name>, and nothing outside it."""
+    repo = f"{cfg['repositoryPrefix']}/{name}"
+    if not NAME_RE.match(name) or not repo.startswith(cfg["repositoryPrefix"] + "/"):
+        return
+    reg = cfg["registry"]
+    auth = registry_auth(reg)
+    if not auth:
+        say("no registry credential; leaving the image for the next prune")
+        return
+    try:
+        _, body = registry_call(reg, "GET", f"{repo}/tags/list", auth)
+        tags = json.loads(body).get("tags") or []
+    except urllib.error.HTTPError as e:
+        if e.code != 404:
+            say(f"could not list {repo} ({e.code}); image left for the next prune")
+        return
+    digests = set()
+    for t in tags:
+        try:
+            h, _ = registry_call(reg, "HEAD", f"{repo}/manifests/{t}", auth, MANIFEST_ACCEPT)
+            if h.get("Docker-Content-Digest"):
+                digests.add(h["Docker-Content-Digest"])
+        except urllib.error.HTTPError:
+            pass
+    for d in digests:
+        try:
+            registry_call(reg, "DELETE", f"{repo}/manifests/{d}", auth)
+        except urllib.error.HTTPError as e:
+            say(f"could not delete {repo}@{d[:19]} ({e.code})")
+    if digests:
+        say(f"deleted {len(tags)} tag(s) from {repo} (blobs go at the next registry GC)")
+
+
+# ---------------------------------------------------------------- commands
+
+def cmd_up(a):
+    cfg = load_config()
+    d = cfg["defaults"]
+    ctx = os.path.abspath(a.context or a.dir)
+    name = a.name or default_name(a.dir)
+    if not NAME_RE.match(name):
+        die(f"bad name {name!r}: lowercase letters, digits and '-', at most 40, starting with a letter")
+    ttl = parse_duration(a.ttl or d["ttl"])
+    if ttl > parse_duration(d["maxTtl"]):
+        die(f"--ttl {a.ttl} is over the {d['maxTtl']} limit")
+    env = {}
+    for kv in a.env:
+        k, sep, v = kv.partition("=")
+        if not sep or not ENV_RE.match(k):
+            die(f"bad --env {kv!r} (want KEY=value)")
+        env[k] = v
+    for spec in a.db:
+        env.update(db_env(cfg, spec))
+    src = source_info(a.dir)
+    if a.image:
+        image, port = a.image, a.port or d["port"]
+    else:
+        dockerfile = os.path.abspath(a.dockerfile or os.path.join(a.dir, "Dockerfile"))
+        if not os.path.isfile(dockerfile):
+            die(f"no Dockerfile at {dockerfile}; pass --dockerfile, or --image to run an existing image")
+        port = a.port or detect_port(dockerfile) or d["port"]
+        image = build(cfg, name, ctx, dockerfile, a.target, a.build_arg, src)
+    existed = kubectl("get", "deploy", f"pv-{name}", "-o", "name", check=False).returncode == 0
+    doc = manifests(cfg, name=name, image=image, port=port, env=env, ttl=ttl,
+                    cpu=a.cpu or d["cpu"], memory=a.mem or d["memory"],
+                    memory_limit=a.mem_limit or d["memoryLimit"], health=a.health, src=src)
+    kubectl("apply", "-f", "-", input=json.dumps(doc))
+    say(f"{'updated' if existed else 'created'} {name} (port {port}, expires in {human(ttl)})")
+    if not a.no_wait and not wait_rollout(name):
+        die(f"{name} is not serving; `preview logs {name}`", 125)
+    say(f"in-cluster {internal_url(name)}/ → {probe(internal_url(name) + (a.health or '/'))}")
+    print(f"https://{host_for(cfg, name)}/")
+    return 0
+
+
+def cmd_ls(a):
+    items = json.loads(kubectl("get", "deploy", "-l", "app.kubernetes.io/managed-by=preview", "-o", "json").stdout)["items"]
+    if not items:
+        say("no previews")
+        return 0
+    now = time.time()
+    rows = [("NAME", "READY", "EXPIRES IN", "URL", "SOURCE")]
+    for it in sorted(items, key=lambda x: x["metadata"]["name"]):
+        md, an = it["metadata"], it["metadata"].get("annotations", {})
+        exp = an.get(EXPIRES, "")
+        rows.append((md["labels"].get(LABEL, "?"), "yes" if it.get("status", {}).get("availableReplicas") else "no",
+                     human(int(exp) - now) if exp.isdigit() else "?", an.get("preview.zachd/url", "?"),
+                     an.get("preview.zachd/source", "")))
+    w = [max(len(r[i]) for r in rows) for i in range(len(rows[0]))]
+    for row in rows:
+        print("  ".join(c.ljust(w[i]) for i, c in enumerate(row)).rstrip())
+    return 0
+
+
+def cmd_url(a):
+    cfg = load_config()
+    if kubectl("get", "deploy", f"pv-{a.name}", "-o", "name", check=False).returncode != 0:
+        die(f"no preview named {a.name!r} (preview ls)")
+    print(f"https://{host_for(cfg, a.name)}/")
+    say(f"in-cluster, no login: {internal_url(a.name)}/")
+    return 0
+
+
+def cmd_shot(a):
+    if not shutil.which("shot"):
+        die("shot is not installed here (workspace image v52+)")
+    path = a.path if a.path.startswith("/") else "/" + a.path
+    return subprocess.call(["shot", internal_url(a.name) + path, *a.args])
+
+
+def cmd_logs(a):
+    return subprocess.call(["kubectl", "-n", NS, "logs", f"deploy/pv-{a.name}", "--tail", str(a.tail)]
+                           + (["-f"] if a.follow else []))
+
+
+def cmd_extend(a):
+    cfg = load_config()
+    ttl = parse_duration(a.ttl)
+    if ttl > parse_duration(cfg["defaults"]["maxTtl"]):
+        die(f"--ttl {a.ttl} is over the {cfg['defaults']['maxTtl']} limit")
+    exp = int(time.time()) + ttl
+    stamp = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(exp))
+    r = kubectl("annotate", "--overwrite", "deploy,svc,ingress,secret", "-l", f"{LABEL}={a.name}",
+                f"{EXPIRES}={exp}", f"preview.zachd/expires-at={stamp}", check=False)
+    if r.returncode != 0 or not r.stdout.strip():
+        die(f"no preview named {a.name!r}")
+    say(f"{a.name} now expires in {human(ttl)} ({stamp})")
+    return 0
+
+
+def cmd_rm(a):
+    cfg = load_config()
+    rc = 0
+    for name in a.names:
+        r = kubectl("delete", "deploy,svc,ingress,secret", "-l", f"{LABEL}={name}", "--wait=false", check=False)
+        if "deleted" not in r.stdout:
+            say(f"{name}: nothing to delete")
+            rc = 1
+            continue
+        say(f"{name}: deleted")
+        if not a.keep_image:
+            delete_images(cfg, name)
+    return rc
+
+
+def main(argv=None):
+    p = argparse.ArgumentParser(prog="preview", description=__doc__.split("\n\n")[0],
+                                formatter_class=argparse.RawDescriptionHelpFormatter, epilog=__doc__)
+    sub = p.add_subparsers(dest="cmd", required=True)
+
+    u = sub.add_parser("up", help="build and run (or update) a preview")
+    u.add_argument("dir", nargs="?", default=".", help="checkout to build (default .)")
+    u.add_argument("--name", help="default <repo>-<branch>")
+    u.add_argument("--image", help="run this image instead of building")
+    u.add_argument("--dockerfile", help="default DIR/Dockerfile")
+    u.add_argument("--context", help="build context (default DIR)")
+    u.add_argument("--target", help="Dockerfile stage")
+    u.add_argument("--build-arg", action="append", default=[], metavar="K=V")
+    u.add_argument("--port", type=int, help="container port (default: the Dockerfile's EXPOSE, else 80)")
+    u.add_argument("--health", metavar="PATH", help="HTTP readiness path (default: TCP check)")
+    u.add_argument("--env", action="append", default=[], metavar="K=V")
+    u.add_argument("--db", action="append", default=[], metavar="NAME[:VAR]",
+                   help="a dev-db database; sets DATABASE_URL (REDIS_URL for redis) or VAR")
+    u.add_argument("--ttl", help="default 24h, max 7d")
+    u.add_argument("--cpu")
+    u.add_argument("--mem")
+    u.add_argument("--mem-limit")
+    u.add_argument("--no-wait", action="store_true")
+    u.set_defaults(fn=cmd_up)
+
+    sub.add_parser("ls", help="list previews").set_defaults(fn=cmd_ls)
+    s = sub.add_parser("url", help="print the URL")
+    s.add_argument("name")
+    s.set_defaults(fn=cmd_url)
+    s = sub.add_parser("shot", help="screenshot via the in-cluster URL")
+    s.add_argument("name")
+    s.add_argument("path", nargs="?", default="/")
+    s.add_argument("args", nargs=argparse.REMAINDER)
+    s.set_defaults(fn=cmd_shot)
+    s = sub.add_parser("logs", help="app log")
+    s.add_argument("name")
+    s.add_argument("-f", "--follow", action="store_true")
+    s.add_argument("--tail", type=int, default=100)
+    s.set_defaults(fn=cmd_logs)
+    s = sub.add_parser("extend", help="move the expiry")
+    s.add_argument("name")
+    s.add_argument("--ttl", required=True)
+    s.set_defaults(fn=cmd_extend)
+    s = sub.add_parser("rm", help="delete previews and their images")
+    s.add_argument("names", nargs="+")
+    s.add_argument("--keep-image", action="store_true")
+    s.set_defaults(fn=cmd_rm)
+
+    a = p.parse_args(argv)
+    if getattr(a, "args", None) and a.args[:1] == ["--"]:
+        a.args = a.args[1:]
+    try:
+        return a.fn(a)
+    except ValueError as ex:
+        die(str(ex))
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -1,0 +1,487 @@
+#!/usr/bin/env python3
+"""dev-db — throwaway databases on the cluster, for tests and migrations.
+
+    dev-db up ENGINE [--name N] [--version V] [--ttl 24h] [--load FILE]
+    dev-db ls
+    dev-db url NAME            the connection URL
+    dev-db env NAME [--var X]  an `export X=...` line (default DATABASE_URL/REDIS_URL)
+    dev-db shell NAME [-- ARGS]  psql / mariadb / redis-cli inside the pod
+    dev-db load NAME FILE      .sql, .sql.gz, or a pg_dump custom archive
+    dev-db dump NAME [-o FILE] plain SQL (postgres, mariadb)
+    dev-db extend NAME --ttl 2d
+    dev-db logs NAME
+    dev-db rm NAME...
+
+ENGINE is postgres, mariadb or redis. Each database is one pod in the devdb
+namespace with its data in an emptyDir: fast, isolated, and gone when the TTL
+runs out, the pod restarts or `dev-db rm` runs. Reachable from the workspace
+and from previews (`preview up --db NAME`), from nothing else.
+
+Examples:
+
+    dev-db up postgres --name talaria-mig --load prod-schema.sql
+    eval "$(dev-db env talaria-mig)"                 # exports DATABASE_URL
+    uv run alembic upgrade head
+    dev-db rm talaria-mig
+
+See dev/devdb/README.md in the selfhosted repo.
+"""
+
+import argparse
+import base64
+import gzip
+import json
+import os
+import re
+import secrets as rnd
+import subprocess
+import sys
+import time
+
+NS = os.environ.get("DEVDB_NAMESPACE", "devdb")
+NAME_RE = re.compile(r"^[a-z]([a-z0-9-]{0,38}[a-z0-9])?$")
+LABEL = "devdb.zachd/name"
+EXPIRES = "devdb.zachd/expires"
+URL_VAR = {"postgres": "DATABASE_URL", "mariadb": "DATABASE_URL", "redis": "REDIS_URL"}
+SCHEME = {"postgres": "postgresql", "mariadb": "mysql", "redis": "redis"}
+
+
+def die(msg, code=1):
+    print(f"dev-db: {msg}", file=sys.stderr)
+    sys.exit(code)
+
+
+def say(msg):
+    print(f"dev-db: {msg}", file=sys.stderr)
+
+
+def kubectl(*args, input=None, check=True, capture=True):
+    r = subprocess.run(["kubectl", "-n", NS, *args], input=input,
+                       capture_output=capture, text=isinstance(input, str) or input is None)
+    if check and r.returncode != 0:
+        die(f"kubectl {' '.join(args[:3])} failed: {(r.stderr or '').strip()}", 125)
+    return r
+
+
+def parse_duration(s):
+    m = re.fullmatch(r"(\d+)([smhd])", s.strip())
+    if not m:
+        raise ValueError(f"bad duration {s!r} (want e.g. 30m, 24h, 7d)")
+    return int(m.group(1)) * {"s": 1, "m": 60, "h": 3600, "d": 86400}[m.group(2)]
+
+
+def human(seconds):
+    seconds = int(seconds)
+    if seconds < 0:
+        return "expired"
+    if seconds < 3600:
+        return f"{seconds // 60}m"
+    if seconds < 172800:
+        return f"{seconds // 3600}h{(seconds % 3600) // 60:02d}m"
+    return f"{seconds // 86400}d{(seconds % 86400) // 3600}h"
+
+
+def load_config():
+    r = kubectl("get", "configmap", "dev-db-config", "-o", "jsonpath={.data.config\\.json}", check=False)
+    if r.returncode != 0 or not r.stdout.strip():
+        die("no dev-db-config ConfigMap in the devdb namespace — deploy dev/devdb first (./upgrade.sh)", 125)
+    return json.loads(r.stdout)
+
+
+def default_name(engine):
+    try:
+        top = subprocess.run(["git", "rev-parse", "--show-toplevel"], capture_output=True,
+                             text=True, check=True).stdout.strip()
+        base = os.path.basename(top)
+    except (subprocess.CalledProcessError, FileNotFoundError):
+        base = os.path.basename(os.getcwd())
+    base = re.sub(r"[^a-z0-9-]+", "-", base.lower()).strip("-")[:24] or "db"
+    short = {"postgres": "pg", "mariadb": "maria", "redis": "redis"}[engine]
+    return f"{base}-{short}"
+
+
+def image_for(cfg, engine, version):
+    e = cfg["engines"][engine]
+    tag = e["versionTag"].format(version=version) if version else e["image"]["tag"]
+    return f"{e['image']['repository']}:{tag}"
+
+
+def url_for(engine, user, password, host, port, database):
+    if engine == "redis":
+        return f"redis://:{password}@{host}:{port}/0"
+    return f"{SCHEME[engine]}://{user}:{password}@{host}:{port}/{database}"
+
+
+def engine_env(engine, user, database):
+    """Container env for each engine. The password comes from the Secret."""
+    pw = {"name": "", "valueFrom": {"secretKeyRef": {"name": "", "key": "password"}}}
+    if engine == "postgres":
+        return [{"name": "POSTGRES_USER", "value": user}, {"name": "POSTGRES_DB", "value": database},
+                {"name": "PGDATA", "value": "/data/pgdata"}, dict(pw, name="POSTGRES_PASSWORD")]
+    if engine == "mariadb":
+        return [{"name": "MARIADB_USER", "value": user}, {"name": "MARIADB_DATABASE", "value": database},
+                dict(pw, name="MARIADB_PASSWORD"), dict(pw, name="MARIADB_ROOT_PASSWORD")]
+    return [dict(pw, name="REDIS_PASSWORD"), dict(pw, name="REDISCLI_AUTH")]
+
+
+def engine_container(engine):
+    """(args, data mount path, readiness command) per engine."""
+    if engine == "postgres":
+        return None, "/data", ["sh", "-c", 'pg_isready -q -h 127.0.0.1 -U "$POSTGRES_USER" -d "$POSTGRES_DB"']
+    if engine == "mariadb":
+        return None, "/var/lib/mysql", ["sh", "-c", 'mariadb-admin ping -h 127.0.0.1 -u"$MARIADB_USER" -p"$MARIADB_PASSWORD" --silent']
+    # No persistence at all: an emptyDir that dies with the pod has nothing to save into.
+    return (["redis-server", "--requirepass", "$(REDIS_PASSWORD)", "--save", "", "--appendonly", "no"],
+            "/data", ["redis-cli", "-h", "127.0.0.1", "ping"])
+
+
+def manifests(cfg, *, name, engine, version, ttl, cpu, memory, memory_limit, size, password, now=None):
+    """The Secret, Deployment and Service for one database, as a v1 List."""
+    now = int(now if now is not None else time.time())
+    d = cfg["defaults"]
+    e = cfg["engines"][engine]
+    full = f"devdb-{name}"
+    host = f"{full}.{NS}.svc.cluster.local"
+    user, database = d["user"], d["database"]
+    url = url_for(engine, user, password, host, e["port"], database)
+    image = image_for(cfg, engine, version)
+    labels = {"app.kubernetes.io/managed-by": "dev-db", "app.kubernetes.io/name": "devdb-instance",
+              LABEL: name, "devdb.zachd/engine": engine}
+    annotations = {EXPIRES: str(now + ttl),
+                   "devdb.zachd/expires-at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(now + ttl)),
+                   "devdb.zachd/created-by": os.environ.get("HOSTNAME", "unknown"),
+                   "devdb.zachd/image": image}
+    meta = {"name": full, "labels": labels, "annotations": annotations}
+
+    env = engine_env(engine, user, database)
+    for v in env:
+        if "valueFrom" in v:
+            v["valueFrom"]["secretKeyRef"]["name"] = full
+    args, mount, ready = engine_container(engine)
+    uid = int(e["uid"])
+    container = {
+        "name": engine, "image": image, "imagePullPolicy": "IfNotPresent", "env": env,
+        "ports": [{"name": "db", "containerPort": e["port"]}],
+        "readinessProbe": {"exec": {"command": ready}, "periodSeconds": 2, "failureThreshold": 3, "timeoutSeconds": 5},
+        "resources": {"requests": {"cpu": cpu, "memory": memory}, "limits": {"memory": memory_limit}},
+        "securityContext": {"allowPrivilegeEscalation": False, "capabilities": {"drop": ["ALL"]}},
+        "volumeMounts": [{"name": "data", "mountPath": mount}],
+    }
+    if args:
+        container["args"] = args
+    pod = {
+        "metadata": {"labels": labels},
+        "spec": {
+            "automountServiceAccountToken": False, "enableServiceLinks": False,
+            "priorityClassName": cfg.get("priorityClassName") or None,
+            "terminationGracePeriodSeconds": 10,
+            "securityContext": {"runAsNonRoot": True, "runAsUser": uid, "runAsGroup": uid, "fsGroup": uid,
+                                "seccompProfile": {"type": "RuntimeDefault"}},
+            "containers": [container],
+            "volumes": [{"name": "data", "emptyDir": {"sizeLimit": size}}],
+        },
+    }
+    if not pod["spec"]["priorityClassName"]:
+        del pod["spec"]["priorityClassName"]
+    if cfg.get("avoidNodes"):
+        pod["spec"]["affinity"] = {"nodeAffinity": {"requiredDuringSchedulingIgnoredDuringExecution": {
+            "nodeSelectorTerms": [{"matchExpressions": [
+                {"key": "kubernetes.io/hostname", "operator": "NotIn", "values": cfg["avoidNodes"]}]}]}}}
+    secret = {"apiVersion": "v1", "kind": "Secret", "metadata": meta, "type": "Opaque",
+              "stringData": {"engine": engine, "host": host, "port": str(e["port"]), "user": user,
+                             "database": database, "password": password, "url": url}}
+    deploy = {"apiVersion": "apps/v1", "kind": "Deployment", "metadata": meta,
+              "spec": {"replicas": 1, "strategy": {"type": "Recreate"},
+                       "selector": {"matchLabels": {LABEL: name}}, "template": pod}}
+    svc = {"apiVersion": "v1", "kind": "Service", "metadata": meta,
+           "spec": {"selector": {LABEL: name}, "ports": [{"name": "db", "port": e["port"], "targetPort": "db"}]}}
+    return {"apiVersion": "v1", "kind": "List", "items": [secret, deploy, svc]}
+
+
+def get_secret(name):
+    r = kubectl("get", "secret", f"devdb-{name}", "-o", "json", check=False)
+    if r.returncode != 0:
+        die(f"no database named {name!r} (dev-db ls)")
+    data = json.loads(r.stdout)["data"]
+    return {k: base64.b64decode(v).decode() for k, v in data.items()}
+
+
+def exists(name):
+    return kubectl("get", "deploy", f"devdb-{name}", "-o", "name", check=False).returncode == 0
+
+
+def wait_ready(name, timeout=300):
+    """Wait for the pod to be Ready, saying why when it is not getting there."""
+    deadline = time.time() + timeout
+    said = set()
+    while time.time() < deadline:
+        r = kubectl("get", "pods", "-l", f"{LABEL}={name}", "-o", "json", check=False)
+        pods = json.loads(r.stdout).get("items", []) if r.returncode == 0 else []
+        if not pods:
+            ev = kubectl("get", "events", "--field-selector",
+                         "involvedObject.kind=ReplicaSet,reason=FailedCreate", "-o",
+                         "jsonpath={range .items[*]}{.involvedObject.name}{\"\\t\"}{.message}{\"\\n\"}{end}",
+                         check=False).stdout
+            for line in ev.splitlines():
+                if line.startswith(f"devdb-{name}-") and line not in said:
+                    said.add(line)
+                    say("waiting — " + line.split("\t", 1)[-1])
+        for p in pods:
+            st = p.get("status", {})
+            for c in st.get("conditions", []):
+                if c["type"] == "PodScheduled" and c["status"] == "False" and c.get("message") not in said:
+                    said.add(c.get("message"))
+                    say("pending — " + c.get("message", ""))
+                if c["type"] == "Ready" and c["status"] == "True":
+                    return True
+            for cs in st.get("containerStatuses", []):
+                w = cs.get("state", {}).get("waiting", {})
+                if w.get("reason") in ("ErrImagePull", "ImagePullBackOff", "CrashLoopBackOff", "CreateContainerConfigError"):
+                    say(f"{w['reason']}: {w.get('message', '')}")
+                    if w["reason"] == "CrashLoopBackOff":
+                        say("last log lines:\n" + kubectl("logs", p["metadata"]["name"], "--tail", "20",
+                                                          check=False).stdout)
+                    return False
+        time.sleep(2)
+    say(f"not ready after {timeout}s")
+    return False
+
+
+# ---------------------------------------------------------------- commands
+
+def cmd_up(a):
+    cfg = load_config()
+    if a.engine not in cfg["engines"]:
+        die(f"unknown engine {a.engine!r}; have {', '.join(sorted(cfg['engines']))}")
+    d = cfg["defaults"]
+    name = a.name or default_name(a.engine)
+    if not NAME_RE.match(name):
+        die(f"bad name {name!r}: lowercase letters, digits and '-', at most 40, starting with a letter")
+    ttl = parse_duration(a.ttl or d["ttl"])
+    if ttl > parse_duration(d["maxTtl"]):
+        die(f"--ttl {a.ttl} is over the {d['maxTtl']} limit")
+    if exists(name):
+        if not a.replace:
+            die(f"{name!r} already exists — `dev-db url {name}`, or --replace to start it fresh, or --name")
+        say(f"replacing {name}")
+        cmd_rm(argparse.Namespace(names=[name], quiet=True))
+        for _ in range(60):
+            if not kubectl("get", "pods", "-l", f"{LABEL}={name}", "-o", "name", check=False).stdout.strip():
+                break
+            time.sleep(1)
+    password = rnd.token_urlsafe(18).replace("-", "a").replace("_", "b")
+    doc = manifests(cfg, name=name, engine=a.engine, version=a.version, ttl=ttl,
+                    cpu=a.cpu or d["cpu"], memory=a.mem or d["memory"],
+                    memory_limit=a.mem_limit or d["memoryLimit"], size=a.size or d["size"],
+                    password=password)
+    kubectl("apply", "-f", "-", input=json.dumps(doc))
+    say(f"{name}: {image_for(cfg, a.engine, a.version)}, expires in {human(ttl)}")
+    if a.no_wait:
+        print(url_for(a.engine, d["user"], password, f"devdb-{name}.{NS}.svc.cluster.local",
+                      cfg["engines"][a.engine]["port"], d["database"]))
+        return 0
+    if not wait_ready(name):
+        die(f"{name} did not become ready; `dev-db logs {name}`, `dev-db rm {name}`", 125)
+    if a.load:
+        cmd_load(argparse.Namespace(name=name, file=a.load))
+    sec = get_secret(name)
+    say(f"{name} ready — `eval \"$(dev-db env {name})\"` exports {URL_VAR[a.engine]}")
+    print(sec["url"])
+    return 0
+
+
+def cmd_ls(a):
+    r = kubectl("get", "deploy", "-l", "app.kubernetes.io/managed-by=dev-db", "-o", "json")
+    items = json.loads(r.stdout)["items"]
+    if not items:
+        say("no databases")
+        return 0
+    now = time.time()
+    rows = [("NAME", "ENGINE", "IMAGE", "READY", "EXPIRES IN", "CREATED BY")]
+    for it in sorted(items, key=lambda x: x["metadata"]["name"]):
+        md = it["metadata"]
+        an = md.get("annotations", {})
+        exp = an.get(EXPIRES, "")
+        rows.append((md["labels"].get(LABEL, "?"), md["labels"].get("devdb.zachd/engine", "?"),
+                     an.get("devdb.zachd/image", "?"),
+                     "yes" if it.get("status", {}).get("readyReplicas") else "no",
+                     human(int(exp) - now) if exp.isdigit() else "?", an.get("devdb.zachd/created-by", "?")))
+    w = [max(len(r[i]) for r in rows) for i in range(len(rows[0]))]
+    for row in rows:
+        print("  ".join(c.ljust(w[i]) for i, c in enumerate(row)).rstrip())
+    return 0
+
+
+def cmd_url(a):
+    print(get_secret(a.name)["url"])
+    return 0
+
+
+def cmd_env(a):
+    sec = get_secret(a.name)
+    var = a.var or URL_VAR[sec["engine"]]
+    if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", var):
+        die(f"bad variable name {var!r}")
+    print(f"export {var}={sec['url']}")
+    return 0
+
+
+def client_argv(engine):
+    """The engine's own client, run inside the database pod."""
+    if engine == "postgres":
+        return ["sh", "-c", 'exec psql -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB" "$@"', "psql"]
+    if engine == "mariadb":
+        return ["sh", "-c", 'exec mariadb -u"$MARIADB_USER" -p"$MARIADB_PASSWORD" "$MARIADB_DATABASE" "$@"', "mariadb"]
+    return ["sh", "-c", 'exec redis-cli --no-auth-warning -a "$REDIS_PASSWORD" "$@"', "redis-cli"]
+
+
+def cmd_shell(a):
+    sec = get_secret(a.name)
+    tty = ["-t"] if sys.stdin.isatty() and sys.stdout.isatty() else []
+    argv = ["kubectl", "-n", NS, "exec", "-i", *tty, f"deploy/devdb-{a.name}", "--",
+            *client_argv(sec["engine"]), *a.args]
+    return subprocess.call(argv)
+
+
+def cmd_load(a):
+    sec = get_secret(a.name)
+    engine = sec["engine"]
+    with open(a.file, "rb") as f:
+        head = f.read(5)
+    custom = head == b"PGDMP"
+    if engine == "postgres" and custom:
+        inner = ["sh", "-c", 'exec pg_restore --no-owner --no-acl --exit-on-error -U "$POSTGRES_USER" -d "$POSTGRES_DB"']
+    elif engine == "redis":
+        inner = ["sh", "-c", 'exec redis-cli --no-auth-warning -a "$REDIS_PASSWORD"']
+    else:
+        inner = client_argv(engine)
+    opener = gzip.open if a.file.endswith(".gz") else open
+    say(f"loading {a.file} into {a.name}" + (" (pg_restore)" if custom else ""))
+    with opener(a.file, "rb") as f:
+        p = subprocess.Popen(["kubectl", "-n", NS, "exec", "-i", f"deploy/devdb-{a.name}", "--", *inner],
+                             stdin=subprocess.PIPE, stdout=subprocess.DEVNULL if engine == "redis" else None)
+        try:
+            while chunk := f.read(1 << 20):
+                p.stdin.write(chunk)
+        except BrokenPipeError:
+            pass
+        p.stdin.close()
+        rc = p.wait()
+    if rc != 0:
+        die(f"load failed (exit {rc})", rc)
+    say("loaded")
+    return 0
+
+
+def cmd_dump(a):
+    sec = get_secret(a.name)
+    if sec["engine"] == "postgres":
+        inner = ["sh", "-c", 'exec pg_dump --no-owner --no-acl -U "$POSTGRES_USER" -d "$POSTGRES_DB"']
+    elif sec["engine"] == "mariadb":
+        inner = ["sh", "-c", 'exec mariadb-dump -u"$MARIADB_USER" -p"$MARIADB_PASSWORD" "$MARIADB_DATABASE"']
+    else:
+        die("dump is for postgres and mariadb; redis here keeps nothing on disk")
+    out = open(a.out, "wb") if a.out else sys.stdout.buffer
+    rc = subprocess.call(["kubectl", "-n", NS, "exec", f"deploy/devdb-{a.name}", "--", *inner], stdout=out)
+    if a.out:
+        out.close()
+        say(f"wrote {a.out}")
+    return rc
+
+
+def cmd_extend(a):
+    cfg = load_config()
+    ttl = parse_duration(a.ttl)
+    if ttl > parse_duration(cfg["defaults"]["maxTtl"]):
+        die(f"--ttl {a.ttl} is over the {cfg['defaults']['maxTtl']} limit")
+    if not exists(a.name):
+        die(f"no database named {a.name!r}")
+    exp = int(time.time()) + ttl
+    stamp = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(exp))
+    for kind in ("deploy", "svc", "secret"):
+        kubectl("annotate", "--overwrite", kind, f"devdb-{a.name}", f"{EXPIRES}={exp}", f"devdb.zachd/expires-at={stamp}")
+    say(f"{a.name} now expires in {human(ttl)} ({stamp})")
+    return 0
+
+
+def cmd_logs(a):
+    return subprocess.call(["kubectl", "-n", NS, "logs", f"deploy/devdb-{a.name}", "--tail", str(a.tail)]
+                           + (["-f"] if a.follow else []))
+
+
+def cmd_rm(a):
+    rc = 0
+    for name in a.names:
+        r = kubectl("delete", "deploy,svc,secret", "-l", f"{LABEL}={name}", "--wait=false", check=False)
+        if "deleted" not in (r.stdout or ""):
+            say(f"{name}: nothing to delete")
+            rc = 1
+        elif not getattr(a, "quiet", False):
+            say(f"{name}: deleted")
+    return rc
+
+
+def main(argv=None):
+    p = argparse.ArgumentParser(prog="dev-db", description=__doc__.split("\n\n")[0],
+                                formatter_class=argparse.RawDescriptionHelpFormatter, epilog=__doc__)
+    sub = p.add_subparsers(dest="cmd", required=True)
+
+    u = sub.add_parser("up", help="start a database")
+    u.add_argument("engine", choices=["postgres", "mariadb", "redis"])
+    u.add_argument("--name")
+    u.add_argument("--version", help="engine version, e.g. 16 or 16.6 for postgres (default: the pinned one)")
+    u.add_argument("--ttl", help="lifetime, e.g. 2h, 24h, 3d (default 24h, max 7d)")
+    u.add_argument("--cpu")
+    u.add_argument("--mem", help="memory request (default 512Mi)")
+    u.add_argument("--mem-limit", help="memory limit (default 2Gi)")
+    u.add_argument("--size", help="data size cap (default 10Gi)")
+    u.add_argument("--load", metavar="FILE", help="load this dump once it is up")
+    u.add_argument("--replace", action="store_true", help="delete an existing database of this name first")
+    u.add_argument("--no-wait", action="store_true")
+    u.set_defaults(fn=cmd_up)
+
+    sub.add_parser("ls", help="list databases").set_defaults(fn=cmd_ls)
+    for n, fn, h in (("url", cmd_url, "print the connection URL"),):
+        s = sub.add_parser(n, help=h)
+        s.add_argument("name")
+        s.set_defaults(fn=fn)
+    e = sub.add_parser("env", help="print an export line")
+    e.add_argument("name")
+    e.add_argument("--var")
+    e.set_defaults(fn=cmd_env)
+    s = sub.add_parser("shell", help="open the engine's client in the pod")
+    s.add_argument("name")
+    s.add_argument("args", nargs=argparse.REMAINDER)
+    s.set_defaults(fn=cmd_shell)
+    ld = sub.add_parser("load", help="load a dump")
+    ld.add_argument("name")
+    ld.add_argument("file")
+    ld.set_defaults(fn=cmd_load)
+    dp = sub.add_parser("dump", help="dump as plain SQL")
+    dp.add_argument("name")
+    dp.add_argument("-o", "--out")
+    dp.set_defaults(fn=cmd_dump)
+    x = sub.add_parser("extend", help="move the expiry")
+    x.add_argument("name")
+    x.add_argument("--ttl", required=True)
+    x.set_defaults(fn=cmd_extend)
+    lg = sub.add_parser("logs", help="server log")
+    lg.add_argument("name")
+    lg.add_argument("-f", "--follow", action="store_true")
+    lg.add_argument("--tail", type=int, default=100)
+    lg.set_defaults(fn=cmd_logs)
+    r = sub.add_parser("rm", help="delete databases")
+    r.add_argument("names", nargs="+")
+    r.set_defaults(fn=cmd_rm)
+
+    a = p.parse_args(argv)
+    if getattr(a, "args", None) and a.args[:1] == ["--"]:
+        a.args = a.args[1:]
+    try:
+        return a.fn(a)
+    except ValueError as ex:
+        die(str(ex))
+
+
+if __name__ == "__main__":
+    sys.exit(main())

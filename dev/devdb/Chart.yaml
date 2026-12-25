@@ -1,0 +1,8 @@
+apiVersion: v2
+name: devdb
+description: Throwaway databases for agents — `dev-db up postgres` starts one in the devdb namespace, prints its URL, and the janitor deletes it when its TTL runs out.
+type: application
+version: 0.1.0
+# No image of our own: each engine's image is listed under `engines` in
+# values.yaml and Renovate bumps them there.
+appVersion: "0.1.0"

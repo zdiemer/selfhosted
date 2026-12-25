@@ -1,0 +1,77 @@
+# dev/devdb — throwaway databases for agents. See README.md.
+#
+# This chart templates only the frame: the namespace's quota, network policy,
+# the janitor, and the ConfigMap that `dev-db` reads its defaults from. Each
+# database is a Deployment + Service + Secret that the CLI creates and labels
+# devdb.zachd/name=<name>; nothing here owns them, so a chart upgrade never
+# touches a running database.
+
+# Read by `dev-db` at run time (ConfigMap dev-db-config), so changing a default
+# or bumping an engine image needs no new workspace image.
+engines:
+  postgres:
+    image:
+      repository: postgres
+      tag: "17.12-alpine"
+    # `dev-db up postgres --version 16` → postgres:16-alpine.
+    versionTag: "{version}-alpine"
+    # The alpine image's postgres user. Restricted PSA needs a numeric uid.
+    uid: 70
+    port: 5432
+  mariadb:
+    image:
+      repository: mariadb
+      tag: "11.4.13"
+    versionTag: "{version}"
+    uid: 999
+    port: 3306
+  redis:
+    image:
+      repository: redis
+      tag: "7.4.12-alpine"
+    versionTag: "{version}-alpine"
+    uid: 999
+    port: 6379
+
+defaults:
+  ttl: 24h
+  # `dev-db extend` and `--ttl` refuse anything longer. A database someone
+  # needs for a week is not throwaway; give it a chart.
+  maxTtl: 7d
+  cpu: 250m
+  memory: 512Mi
+  memoryLimit: 2Gi
+  # Data lives in an emptyDir on the node's disk, capped at this size. A pod
+  # restart or a node drain empties it, which is the point: nothing here is
+  # worth a PVC.
+  size: 10Gi
+  user: dev
+  database: dev
+
+# Laptops are flaky (laptop-6 has bad RAM, the others sleep); a database that
+# lands there disappears mid-test. Same list as dev/blender.
+avoidNodes:
+  - zachd-ubuntu-laptop
+  - zachd-ubuntu-laptop-2
+  - zachd-ubuntu-laptop-6
+
+# Interruptible and never preempts: a dev database must not push a real
+# application off a node.
+priorityClassName: batch-worker
+
+# Namespaces whose pods may connect to the databases. Nothing else can, and
+# the databases themselves have no egress at all.
+clientNamespaces:
+  - claude
+  - preview
+
+quota:
+  requestsCpu: "8"
+  requestsMemory: 24Gi
+  limitsMemory: 48Gi
+  pods: "15"
+
+janitor:
+  schedule: "*/15 * * * *"
+  # renovate: datasource=docker depName=alpine/kubectl
+  image: alpine/kubectl:1.36.2

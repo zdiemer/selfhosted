@@ -1,0 +1,118 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: preview-config
+  labels:
+    {{- include "preview.labels" . | nindent 4 }}
+data:
+  config.json: |
+    {{- .Values.config | toPrettyJson | nindent 4 }}
+---
+{{/*
+Every preview Ingress names this middleware, so every preview is behind
+Authelia (default_policy two_factor; the session cookie is shared across
+*.zachd.duckdns.org, so in practice it is a click-through). Rendered in this
+namespace and pointing at Authelia by URL, as dev/vmlab does, so it needs no
+cross-namespace middleware references.
+*/}}
+apiVersion: traefik.io/v1alpha1
+kind: Middleware
+metadata:
+  name: preview-forwardauth
+  labels:
+    {{- include "preview.labels" . | nindent 4 }}
+spec:
+  forwardAuth:
+    maxResponseBodySize: 1048576
+    address: http://{{ .Values.auth.autheliaService }}.{{ .Values.auth.autheliaNamespace }}.svc.cluster.local:{{ .Values.auth.autheliaPort }}{{ .Values.auth.autheliaPath }}
+    trustForwardHeader: true
+    authResponseHeaders:
+      - Remote-User
+      - Remote-Groups
+      - Remote-Name
+      - Remote-Email
+---
+apiVersion: v1
+kind: ResourceQuota
+metadata:
+  name: preview
+  labels:
+    {{- include "preview.labels" . | nindent 4 }}
+spec:
+  hard:
+    requests.cpu: {{ .Values.quota.requestsCpu | quote }}
+    requests.memory: {{ .Values.quota.requestsMemory | quote }}
+    limits.memory: {{ .Values.quota.limitsMemory | quote }}
+    pods: {{ .Values.quota.pods | quote }}
+    # A preview is stateless by definition; state goes in a dev-db.
+    persistentvolumeclaims: "0"
+    services.loadbalancers: "0"
+    services.nodeports: "0"
+---
+apiVersion: v1
+kind: LimitRange
+metadata:
+  name: preview
+  labels:
+    {{- include "preview.labels" . | nindent 4 }}
+spec:
+  limits:
+    - type: Container
+      defaultRequest:
+        cpu: 50m
+        memory: 64Mi
+      default:
+        memory: 512Mi
+---
+{{/*
+Previews run code from a branch nobody has reviewed yet, so they get the
+internet and nothing that lives here.
+
+In: Traefik (the public URL, through Authelia) and the workspace (agents
+checking a preview directly at http://pv-<name>.preview.svc, without a login).
+Out: DNS, the dev databases, and the internet minus every private range.
+*/}}
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: preview-apps
+  labels:
+    {{- include "preview.labels" . | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/managed-by: preview
+  policyTypes: [Ingress, Egress]
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: traefik
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: claude
+  egress:
+    - to:
+        - namespaceSelector: {}
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+      ports:
+        - port: 53
+          protocol: UDP
+        - port: 53
+          protocol: TCP
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: {{ .Values.config.devdbNamespace }}
+    - to:
+        - ipBlock:
+            cidr: 0.0.0.0/0
+            except:
+              {{- range .Values.egressExcept }}
+              - {{ . | quote }}
+              {{- end }}

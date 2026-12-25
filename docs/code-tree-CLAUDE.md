@@ -134,6 +134,37 @@ network, so download assets first and pass them in. `--gpu` refuses until the
 ubuntu-5 RTX 3050 is set up for containers. Details are in
 `selfhosted/dev/blender/README.md`.
 
+## Look at what you build: `shot`, `dev-db`, `preview`
+
+Don't report a page as done without looking at it. Don't test a migration
+against nothing, and don't test it against production. These three are on
+`$PATH`:
+
+```bash
+shot page.html --both           # real headless Chromium, desktop + mobile PNGs
+shot http://localhost:4321/ --a11y --strict    # + axe violations; exit 1 on console errors
+dev-db up postgres --name mig   # throwaway Postgres (also mariadb, redis), 24h TTL
+eval "$(dev-db env mig)"        # DATABASE_URL
+preview up                      # build this checkout → https://pv-<repo>-<branch>.zachd.duckdns.org
+preview shot <name> / -- --mobile
+```
+
+- `shot` prints each PNG path on stdout, then console errors, failed
+  requests and horizontal overflow on stderr. Open the PNG with your image
+  reader. Files and directories are served over http, and WebGL works
+  through SwiftShader (slowly: give a 3D page `--timeout 240`). Output goes to
+  `$WORKSPACE_SCRATCH/shots/` by default.
+- `dev-db` databases live in the `devdb` namespace with their data in an
+  emptyDir: `ls`, `shell NAME`, `load NAME dump.sql`, `dump`, `extend`, `rm`.
+  The janitor deletes them at their TTL.
+- `preview` runs one container behind Authelia. From the workspace, use the
+  no-login in-cluster URL `http://pv-<name>.preview.svc.cluster.local`, which
+  `preview shot` does for you. Give the public URL to the owner. `--db NAME`
+  wires a dev-db in. Never pass a production secret to a preview.
+
+Details: `selfhosted/dev/devdb/README.md`, `selfhosted/dev/preview/README.md`,
+and "shot" in `selfhosted/dev/claude-workspace/README.md`.
+
 ## Deploying
 
 **Default: merge, then deploy.** Once your PR's CI is green, squash-merge it

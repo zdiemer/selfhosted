@@ -1,0 +1,87 @@
+{{/*
+What `dev-db` reads at run time. Engine images and defaults live here rather
+than in the CLI, so bumping postgres is a chart upgrade, not a workspace image.
+*/}}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: dev-db-config
+  labels:
+    {{- include "devdb.labels" . | nindent 4 }}
+data:
+  config.json: |
+    {{- dict "engines" .Values.engines "defaults" .Values.defaults "avoidNodes" .Values.avoidNodes "priorityClassName" .Values.priorityClassName | toPrettyJson | nindent 4 }}
+---
+{{/*
+A ceiling on the whole namespace, so a loop that runs `dev-db up` forty times
+fills this quota and not a node. Over quota, the Deployment is created but its
+pod is refused; `dev-db up` reports the FailedCreate event instead of hanging.
+*/}}
+apiVersion: v1
+kind: ResourceQuota
+metadata:
+  name: devdb
+  labels:
+    {{- include "devdb.labels" . | nindent 4 }}
+spec:
+  hard:
+    requests.cpu: {{ .Values.quota.requestsCpu | quote }}
+    requests.memory: {{ .Values.quota.requestsMemory | quote }}
+    limits.memory: {{ .Values.quota.limitsMemory | quote }}
+    pods: {{ .Values.quota.pods | quote }}
+    # Data is emptyDir on purpose (values.yaml defaults.size); a PVC here is a
+    # mistake, so refuse it outright.
+    persistentvolumeclaims: "0"
+---
+{{/*
+A quota on requests.cpu makes every pod name one. This fills it in for the
+janitor and anything else that forgets.
+*/}}
+apiVersion: v1
+kind: LimitRange
+metadata:
+  name: devdb
+  labels:
+    {{- include "devdb.labels" . | nindent 4 }}
+spec:
+  limits:
+    - type: Container
+      defaultRequest:
+        cpu: 50m
+        memory: 64Mi
+      default:
+        memory: 256Mi
+---
+{{/*
+Databases: reachable from the client namespaces only (the workspace, and
+previews that were given --db), and no egress at all, DNS included. A dev
+database has no reason to call anything.
+
+Only pods labelled managed-by=dev-db are selected, so the janitor keeps its
+path to the API server.
+*/}}
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: devdb-databases
+  labels:
+    {{- include "devdb.labels" . | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/managed-by: dev-db
+  policyTypes: [Ingress, Egress]
+  ingress:
+    - from:
+        {{- range .Values.clientNamespaces }}
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: {{ . }}
+        {{- end }}
+      ports:
+        {{- range $name, $e := .Values.engines }}
+        - protocol: TCP
+          port: {{ $e.port }}
+        {{- end }}
+  # Empty, not absent: with Egress in policyTypes this denies everything.
+  egress: []
