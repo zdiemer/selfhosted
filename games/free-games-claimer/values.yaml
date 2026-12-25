@@ -60,6 +60,17 @@ patches:
   # sits out its whole loginTimeoutSeconds. This accepts any free-games path
   # on the store host.
   epicLoginRedirect: true
+  # gog.js decides whether you are signed in with two instant isVisible()
+  # checks ("Sign in" link, #menuUsername). If the page has rendered neither
+  # yet, it skips the login loop and then waits 60s for a user name that
+  # never comes. Upstream left the wait-for-either commented out (a patchright
+  # problem with waitFor). This polls isVisible for up to 30s first.
+  gogLoginRace: true
+  # GOG's menu redesign (menu-v3, by 2026-12): "Sign in" is now a <button>,
+  # not the <a> gog.js looks for, and #menuUsername is gone. Signed in shows
+  # an avatar button (.menu-v3__top-bar-logged-in-only); the name is in
+  # .menu-v3__user-header-title. The login iframe itself is unchanged.
+  gogMenuV3: true
 
 # How long each store waits for a manual login on the noVNC page when its
 # session has expired, before giving up for the day. Upstream's 180s default

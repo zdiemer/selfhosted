@@ -81,7 +81,7 @@ chart's NetworkPolicy. If that trade-off changes, pin
 
 ## Local patches
 
-Two upstream bugs had no upstream fix, so the job edits the image's files
+Four upstream bugs had no upstream fix, so the job edits the image's files
 before the claimers start (`patches` in values.yaml):
 
 - **`patchrightNth`**: Prime failed right after login and GOG failed on every
@@ -92,6 +92,12 @@ before the claimers start (`patches` in values.yaml):
 - **`epicLoginRedirect`**: after an Epic login over noVNC, Epic now lands on
   `/free-games?lang=en-US`, but the script waited for exactly
   `/en-US/free-games`, so it never noticed and sat out the login timeout.
+- **`gogLoginRace`**: GOG checked "signed in?" with instant visibility checks
+  before the page had rendered either answer, skipped the login, then timed
+  out waiting for a user name. The patch waits up to 30s for one to appear.
+- **`gogMenuV3`**: GOG's redesigned menu replaced the "Sign in" link with a
+  button and dropped `#menuUsername`, so gog.js saw neither. The patch points
+  it at the new sign-in button, avatar button and user-name label.
 
 Each patch first looks for the exact line it replaces. The log shows
 `==> patch: … (applied)` or `(target line gone, not needed)`; once every run
