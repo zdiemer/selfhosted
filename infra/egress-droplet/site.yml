@@ -153,6 +153,31 @@
       diff: false
       notify: Restart TURN
 
+    - name: Load the BBR congestion control module at boot
+      ansible.builtin.copy:
+        src: tcp-bbr-modules.conf
+        dest: /etc/modules-load.d/tcp-bbr.conf
+        mode: '0644'
+
+    - name: Select BBR for new TCP connections at boot
+      ansible.builtin.copy:
+        src: 90-tcp-bbr.conf
+        dest: /etc/sysctl.d/90-tcp-bbr.conf
+        mode: '0644'
+
+    - name: Inspect running TCP congestion control
+      ansible.builtin.command: cat /proc/sys/net/ipv4/tcp_congestion_control
+      register: tcp_congestion_control
+      check_mode: false
+      changed_when: false
+
+    # Applied directly, not by handler, so a host that drifted back (or a run
+    # that failed after the copy) is corrected on the next apply. No service
+    # restart: established streams keep CUBIC, new connections get BBR.
+    - name: Switch the running kernel to BBR
+      ansible.builtin.shell: modprobe tcp_bbr && sysctl -q --load=/etc/sysctl.d/90-tcp-bbr.conf
+      when: tcp_congestion_control.stdout != 'bbr'
+
     - name: Apply service identities before enforcing process-specific egress
       ansible.builtin.meta: flush_handlers
 
@@ -230,6 +255,13 @@
     - name: Verify proxy policy and kernel isolation
       ansible.builtin.command: /usr/local/sbin/egress-verify
       changed_when: false
+      when: not ansible_check_mode
+
+    - name: Require BBR congestion control
+      ansible.builtin.command: cat /proc/sys/net/ipv4/tcp_congestion_control
+      register: tcp_congestion_control_after
+      changed_when: false
+      failed_when: tcp_congestion_control_after.stdout != 'bbr'
       when: not ansible_check_mode
 
     - name: Require all security and relay services to be active

@@ -77,6 +77,17 @@ can still read them. For replacement-host recovery, preserve the vault item and
 restore/re-enroll the relevant service state; do not clone a Tailscale identity
 onto two running machines.
 
+## TCP congestion control
+
+New TCP connections use BBR (`files/90-tcp-bbr.conf`, module loaded by
+`files/tcp-bbr-modules.conf`). This host is the last hop to remote Jellyfin
+viewers, and CUBIC halves throughput on every lost packet, including the random
+loss of a weak home Wi-Fi link that is not congestion at all. On 2026-12-25 a
+Swiftfin viewer with about 25 s of read-ahead stalled during exactly that kind of
+dip. BBR paces to the measured bottleneck and mostly ignores random loss. It
+cannot ride out a real outage; only a deeper client buffer can. The qdisc stays
+`fq_codel` (BBR paces internally since 4.13). Every apply asserts `bbr` is live.
+
 ## Verification
 
 Every apply checks authenticated public CONNECT, unauthenticated rejection,
