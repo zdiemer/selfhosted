@@ -210,6 +210,18 @@ lanes:
     tls: false
     peers: []
 
+  # One Webshare static residential (ISP) address, a lane of its own so the
+  # client's per-lane pacing and 403/429 rests apply to that one IP. Host,
+  # port, enabled and login are in the vault (`lanes.res1`, `peerLogins.res1`),
+  # like `vps`. Plain hop: the provider takes HTTP CONNECT with Basic auth.
+  # Vinted refuses Webshare's datacenter addresses but serves this one.
+  res1:
+    kind: parent
+    enabled: false
+    port: 3143
+    tls: false
+    peers: []
+
   # The house's native IPv6, through the relay below (pods are IPv4-only). A
   # different address from `direct` for the sites that serve AAAA records
   # (of talaria's sources, only Vinted, through Cloudflare); anything without
@@ -307,7 +319,7 @@ clients:
   # per lane (src/scraper/http/egress.py, `egress.sources` in its chart).
   - name: talaria
     namespace: talaria
-    lanes: [direct, ipv6, ipv6b, vps]
+    lanes: [direct, ipv6, ipv6b, vps, res1]
     allowedHosts: []
 
   # THE `vps` LANE NOW HAS NO CLIENTS. web/apartment-watch was its only one and
