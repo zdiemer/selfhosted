@@ -48,6 +48,34 @@ expired session, and the next manual job is where you fix it.
 Between runs the host has no pod behind it and returns 503. That is
 expected.
 
+### GOG (and any login that rejects the bot): `./login-browser.sh`
+
+GOG's login form is behind Cloudflare Turnstile. Turnstile fails inside the
+claimer's browser, because that Chromium is driven by patchright, but passes
+in the same Chromium with nothing attached. So for GOG, skip the claimer and
+log in from a plain browser on the same profile:
+
+```sh
+./login-browser.sh            # GOG; or: epic, prime, or any URL
+```
+
+It refuses while a claimer pod is running, because both use one profile. It
+opens Chromium at the store, prints the same noVNC URL, and waits. Sign in,
+then press Enter. The script closes Chromium with SIGTERM, which is what
+writes the session cookies to the profile, and removes the pod. The next
+run then logs `Signed in as …` and claims.
+
+With no terminal (an agent, a script), use the two halves:
+
+```sh
+./login-browser.sh start gog
+# ... sign in over noVNC ...
+./login-browser.sh stop
+```
+
+Close it with `stop`, not `kubectl delete`. Killing the pod outright can
+lose the session. The pod stops itself after 30 minutes either way.
+
 ## Checking on it
 
 ```sh
