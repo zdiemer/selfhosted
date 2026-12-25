@@ -16,6 +16,8 @@ publicExclusions:
 - 240.0.0.0/4
 # Explicit node IPs for kubelet and host-network node-exporter metrics.
 # Update with node replacements/additions; never widen to the whole LAN.
+# upgrade.sh refuses to deploy if a node's InternalIP is missing here: a node
+# left off this list is not an error anywhere else, it just never reports.
 monitoringNodes:
 - 192.168.4.26/32
 - 192.168.4.28/32
@@ -26,7 +28,7 @@ monitoringNodes:
 - 192.168.4.22/32
 - 192.168.4.39/32
 - 192.168.4.31/32
-- 192.168.4.30/32
+- 192.168.4.58/32
 alloyCollectorTargets:
 - to:
   - namespaceSelector:
