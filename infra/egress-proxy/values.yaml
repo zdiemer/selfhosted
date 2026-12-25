@@ -247,6 +247,84 @@ lanes:
     tls: false
     peers: []
 
+  # Webshare's shared datacenter proxies (100 on the plan, 1 TB a month),
+  # one pinned proxy per lane: the backbone endpoint picks proxy N by the
+  # username `<user>-N`, so peerLogins.dcN carries that username. Pinned
+  # rather than `-rotate` so the client's per-lane pacing and rests apply to
+  # one IP. Changing the plan's proxy country in Webshare changes the IP
+  # behind each N, not this config. OfferUp, Poshmark and Craigslist serve
+  # these; Vinted and Mercari (clearance tied to the minting IP) do not.
+  dc1:
+    kind: parent
+    enabled: true
+    port: 3150
+    tls: false
+    peers:
+      - {name: dc1, host: p.webshare.io, port: 80}
+  dc2:
+    kind: parent
+    enabled: true
+    port: 3151
+    tls: false
+    peers:
+      - {name: dc2, host: p.webshare.io, port: 80}
+  dc3:
+    kind: parent
+    enabled: true
+    port: 3152
+    tls: false
+    peers:
+      - {name: dc3, host: p.webshare.io, port: 80}
+  dc4:
+    kind: parent
+    enabled: true
+    port: 3153
+    tls: false
+    peers:
+      - {name: dc4, host: p.webshare.io, port: 80}
+  dc5:
+    kind: parent
+    enabled: true
+    port: 3154
+    tls: false
+    peers:
+      - {name: dc5, host: p.webshare.io, port: 80}
+  dc6:
+    kind: parent
+    enabled: true
+    port: 3155
+    tls: false
+    peers:
+      - {name: dc6, host: p.webshare.io, port: 80}
+  dc7:
+    kind: parent
+    enabled: true
+    port: 3156
+    tls: false
+    peers:
+      - {name: dc7, host: p.webshare.io, port: 80}
+  dc8:
+    kind: parent
+    enabled: true
+    port: 3157
+    tls: false
+    peers:
+      - {name: dc8, host: p.webshare.io, port: 80}
+  dc9:
+    kind: parent
+    enabled: true
+    port: 3158
+    tls: false
+    peers:
+      - {name: dc9, host: p.webshare.io, port: 80}
+  dc10:
+    kind: parent
+    enabled: true
+    port: 3159
+    tls: false
+    peers:
+      - {name: dc10, host: p.webshare.io, port: 80}
+
   # The house's native IPv6, through the relay below (pods are IPv4-only). A
   # different address from `direct` for the sites that serve AAAA records
   # (of talaria's sources, only Vinted, through Cloudflare); anything without
@@ -344,7 +422,8 @@ clients:
   # per lane (src/scraper/http/egress.py, `egress.sources` in its chart).
   - name: talaria
     namespace: talaria
-    lanes: [direct, ipv6, ipv6b, vps, res1, res2, res3, res4, res5]
+    lanes: [direct, ipv6, ipv6b, vps, res1, res2, res3, res4, res5,
+            dc1, dc2, dc3, dc4, dc5, dc6, dc7, dc8, dc9, dc10]
     allowedHosts: []
 
   # THE `vps` LANE NOW HAS NO CLIENTS. web/apartment-watch was its only one and
