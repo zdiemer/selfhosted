@@ -165,6 +165,27 @@ preview shot <name> / -- --mobile
 Details: `selfhosted/dev/devdb/README.md`, `selfhosted/dev/preview/README.md`,
 and "shot" in `selfhosted/dev/claude-workspace/README.md`.
 
+## Windows: `win`, not RDP or raw `virsh`
+
+The `dev/win11` VM is drivable from the workspace with `win` (on `$PATH`):
+
+```bash
+win ps 'Get-ComputerInfo | Select-Object OsName, OsVersion'   # PowerShell as SYSTEM, real exit code
+win push ./build build ; win pull C:\agent\build\out.zip .
+win screenshot                  # then open the PNG
+win click 640 400 ; win type 'hello' --enter ; win key win+r
+```
+
+- Use `win ps` for anything a command can do. Keyboard and mouse are for GUI
+  steps only.
+- Input takes a shared lease. If `win` says another session holds it, wait or
+  message that session; don't `--force` over a live one. Don't send keys any
+  other way (VNC, `virsh send-key`): that bypasses the lease, and two
+  sessions' keystrokes interleave.
+- One guest-agent command runs at a time per VM. Big transfers while someone
+  else is using the guest make their commands fail; see
+  `selfhosted/dev/win11/README.md` "Driving it from an agent".
+
 ## Deploying
 
 **Default: merge, then deploy.** Once your PR's CI is green, squash-merge it
