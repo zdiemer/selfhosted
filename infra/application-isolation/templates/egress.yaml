@@ -58,6 +58,7 @@ spec:
         - {port: 3128, protocol: TCP}
         - {port: 3131, protocol: TCP}
         - {port: 3141, protocol: TCP}
+        - {port: 3142, protocol: TCP}
     {{- $deps := index ($.Values.dependencies | default dict) $namespace | default dict }}
     {{- with index $deps $app }}
     {{- toYaml . | nindent 4 }}

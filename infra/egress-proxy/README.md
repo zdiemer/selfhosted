@@ -45,6 +45,12 @@ is a one-word change here and needs no change in the service's own chart.
   address, which squid's pods reach over flannel and the LAN cannot route to.
   Only sites that publish AAAA records can use it (of talaria's sources, only
   Vinted), and a site that rate-limits per /64 counts it as one address.
+- **`ipv6b`, …** — further listeners of the same relay, each dialling from its
+  own address in the node's /64 (`ipv6Relay.listeners[].suffix`, e.g. `::a1`).
+  The relay's init container adds those addresses to the interface with
+  `NET_ADMIN`, deprecated (preferred lifetime 0): bindable, never chosen for the
+  node's own traffic. They are left in place when the pod goes away; remove
+  one with `ip -6 addr del <address>/64 dev <interface>` on the node.
 
 **One VPS is one address — a second address, not a rotating one.** That is the
 requirement rather than a limitation for the service this was built for:
