@@ -164,6 +164,10 @@ ARG MUSE_ACP_VERSION
 # audio), strings/objdump (binutils), ss/ip (iproute2) and ping, plus the
 # design-side converters ImageMagick, rsvg-convert, pdftoppm/pdftotext and
 # cwebp, for turning an SVG or a PDF into something an agent can look at.
+# ping is copied over itself to drop its cap_net_raw file capability: under
+# allowPrivilegeEscalation: false the kernel refuses to exec a binary carrying
+# one ("Operation not permitted"). Without it, ping uses an unprivileged ICMP
+# socket, which the pod's net.ipv4.ping_group_range sysctl allows.
 RUN apt-get update \
  && apt-get install -y --no-install-recommends \
         git openssh-client tmux curl ca-certificates \
@@ -172,6 +176,7 @@ RUN apt-get update \
         bc file bsdextrautils sqlite3 bind9-dnsutils shellcheck \
         ffmpeg binutils iproute2 iputils-ping imagemagick librsvg2-bin poppler-utils webp \
  && rm -rf /var/lib/apt/lists/* \
+ && cp /usr/bin/ping /usr/bin/ping.nocap && mv /usr/bin/ping.nocap /usr/bin/ping \
  && curl -fsSL -o /usr/local/bin/ttyd \
         "https://github.com/tsl0922/ttyd/releases/download/${TTYD_VERSION}/ttyd.x86_64" \
  && chmod 0755 /usr/local/bin/ttyd

@@ -158,7 +158,12 @@ function outPaths(o, target, views) {
   const slug = target.replace(/^[a-z]+:\/\//i, '').replace(/[^a-zA-Z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 60) || 'page';
   const stamp = new Date().toISOString().replace(/[-:]/g, '').replace(/\..*/, '').replace('T', '-');
   const name = (v) => `${stamp}-${slug}-${v.label}${o.scheme === 'dark' ? '-dark' : ''}${o.full ? '-full' : ''}.png`;
-  if (o.out && views.length === 1 && o.out.endsWith('.png')) return [path.resolve(o.out)];
+  if (o.out && o.out.toLowerCase().endsWith('.png')) {
+    // A file name: used as is for one shot, suffixed per viewport for several.
+    const f = path.resolve(o.out);
+    if (views.length === 1) return [f];
+    return views.map((v) => f.replace(/\.png$/i, `-${v.label}.png`));
+  }
   const dir = o.out ? path.resolve(o.out) : base;
   return views.map((v) => path.join(dir, name(v)));
 }

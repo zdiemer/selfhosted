@@ -56,6 +56,12 @@ spec:
         fsGroupChangePolicy: OnRootMismatch
         seccompProfile:
           type: RuntimeDefault
+        # Lets uid 1000 open ICMP echo sockets, so `ping` works with no
+        # capability and no setuid bit. A namespaced "safe" sysctl: it touches
+        # only this pod's network namespace, and baseline PSA admits it.
+        sysctls:
+          - name: net.ipv4.ping_group_range
+            value: "0 2147483647"
       initContainers:
         # Give the shared /tmp emptyDir the sticky bit a real /tmp has. The
         # kubelet creates it root:node 2777 (fsGroup adds the setgid bit), so
