@@ -29,7 +29,9 @@ service:
 resources:
   requests:
     cpu: 1000m
-    memory: 3Gi
+    # The dedicated server sits at ~3.5Gi resident (2026-12-25), above the old
+    # 3Gi request.
+    memory: 4Gi
   limits:
     cpu: "4"
     memory: 6Gi

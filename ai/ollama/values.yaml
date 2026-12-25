@@ -35,6 +35,13 @@ ollama:
   # the memory limit. Per-request num_ctx can still override downward.
   contextLength: 16384
 
+  # Ceiling for llama-server's host-RAM prompt cache (LLAMA_ARG_CACHE_RAM, MiB).
+  # Its default is 8192: on top of qwen3:8b's ~9Gi that crosses the 16Gi limit,
+  # and the cgroup OOM-killed llama-server three times on 2026-12-24/25 at
+  # 16.6Gi anon, failing the request in flight with a 500. 2Gi keeps prefix
+  # reuse for chat while leaving the model headroom. 0 disables the cache.
+  promptCacheMiB: 2048
+
   # Models pulled in the background on every pod start (a no-op once the blobs
   # are on the PVC). The server comes Ready before these finish, so a fresh
   # install serves 404 for a model that is still downloading — check

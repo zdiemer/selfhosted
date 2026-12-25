@@ -8,6 +8,7 @@
     "devdb",
     "dns",
     "fsu",
+    "idle-scaler",
     "keda"
   ],
   "exceptions": {

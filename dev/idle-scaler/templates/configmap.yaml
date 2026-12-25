@@ -1,0 +1,14 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ .Release.Name }}-script
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "idle-scaler.labels" . | nindent 4 }}
+data:
+  idle-scaler.sh: |
+    {{- .Files.Get "files/idle-scaler.sh" | nindent 4 }}
+  targets: |
+    {{- range .Values.targets }}
+    {{ .namespace }} {{ .traefikServicePrefix }} {{ .idleHours | int }}
+    {{- end }}

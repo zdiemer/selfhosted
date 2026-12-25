@@ -15,9 +15,11 @@ db:
   resources:
     requests:
       cpu: 50m
-      memory: 256Mi
+      # Measured 0.74Gi resident (non-reclaimable) on 2026-12-25, so the old
+      # 256Mi request hid ~0.5Gi from the scheduler and the limit had 25% left.
+      memory: 768Mi
     limits:
-      memory: 1Gi
+      memory: 1536Mi
 
 service:
   type: ClusterIP
@@ -389,7 +391,8 @@ auth:
 resources:
   requests:
     cpu: 100m
-    memory: 512Mi
+    # Steady state is ~1.05Gi resident (2026-12-25), twice the old 512Mi.
+    memory: 1280Mi
   limits:
     # A scan of 167 platforms sat at 990Mi against the old 1Gi limit — it was one
     # big platform away from being OOM-killed mid-scan.
