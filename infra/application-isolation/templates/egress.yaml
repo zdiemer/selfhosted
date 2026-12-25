@@ -64,6 +64,16 @@ spec:
         - {port: 3145, protocol: TCP}
         - {port: 3146, protocol: TCP}
         - {port: 3147, protocol: TCP}
+        - {port: 3150, protocol: TCP}
+        - {port: 3151, protocol: TCP}
+        - {port: 3152, protocol: TCP}
+        - {port: 3153, protocol: TCP}
+        - {port: 3154, protocol: TCP}
+        - {port: 3155, protocol: TCP}
+        - {port: 3156, protocol: TCP}
+        - {port: 3157, protocol: TCP}
+        - {port: 3158, protocol: TCP}
+        - {port: 3159, protocol: TCP}
     {{- $deps := index ($.Values.dependencies | default dict) $namespace | default dict }}
     {{- with index $deps $app }}
     {{- toYaml . | nindent 4 }}
