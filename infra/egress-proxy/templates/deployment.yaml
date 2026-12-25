@@ -138,28 +138,39 @@ spec:
           # Not an HTTP probe for a separate reason: every request needs
           # credentials, so an unauthenticated probe would read its own 407 as
           # a failure.
+          #
+          # One awk, no shell: it strikes each port off the list as it finds
+          # it listening, and fails naming any port left over. The earlier
+          # form ran bash plus one awk per lane (19 with dc1-dc10) under the
+          # default 1s timeout. On a CPU-saturated node that overran, and the
+          # liveness probe killed a healthy squid a dozen times in a day,
+          # dropping every client connection each time. timeoutSeconds is
+          # raised too, because even exec setup can take a second there.
+          {{- $probe := dict "awk" "BEGIN { n = split(want, w, \" \"); for (i = 1; i <= n; i++) need[w[i]] = 1 } $4 == \"0A\" { k = split($2, a, \":\"); delete need[a[k]] } END { for (p in need) { print \"not listening: \" p > \"/dev/stderr\"; exit 1 } }" }}
           readinessProbe:
             exec:
               command:
-                - bash
-                - -c
-                - >-
-                  for h in {{ $portHexes }}; do
-                  awk -v p=":$h\$" '$4=="0A" && $2 ~ p {f=1} END{exit !f}'
-                  /proc/net/tcp6 /proc/net/tcp || exit 1; done
+                - awk
+                - -v
+                - {{ printf "want=%s" $portHexes | quote }}
+                - {{ $probe.awk | quote }}
+                - /proc/net/tcp6
+                - /proc/net/tcp
             initialDelaySeconds: 3
             periodSeconds: 10
+            timeoutSeconds: 5
           livenessProbe:
             exec:
               command:
-                - bash
-                - -c
-                - >-
-                  for h in {{ $portHexes }}; do
-                  awk -v p=":$h\$" '$4=="0A" && $2 ~ p {f=1} END{exit !f}'
-                  /proc/net/tcp6 /proc/net/tcp || exit 1; done
+                - awk
+                - -v
+                - {{ printf "want=%s" $portHexes | quote }}
+                - {{ $probe.awk | quote }}
+                - /proc/net/tcp6
+                - /proc/net/tcp
             initialDelaySeconds: 15
             periodSeconds: 20
+            timeoutSeconds: 5
           volumeMounts:
             - name: config
               mountPath: /etc/squid/squid.conf
