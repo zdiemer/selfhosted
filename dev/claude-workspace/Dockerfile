@@ -251,6 +251,12 @@ RUN npm install -g @anthropic-ai/claude-code@latest happy@1.2.5 "bun@${BUN_VERSI
 
 COPY recovery /opt/workspace-recovery
 RUN python3 /opt/workspace-recovery/patch-happy.py /usr/local/lib/node_modules/happy
+# Mid-turn steering: a phone message sent while Claude works reaches it at the
+# next tool call instead of waiting for the turn to end (happy-steer/). Same
+# rules as above: pinned to 1.2.5, and the build fails if the code moved.
+COPY happy-steer/patch-happy-steer.py /tmp/patch-happy-steer.py
+RUN python3 /tmp/patch-happy-steer.py /usr/local/lib/node_modules/happy \
+ && rm /tmp/patch-happy-steer.py
 
 # The messaging gateway (Signal/WhatsApp → headless claude, see gateway/ and
 # README "Messaging surface"). In-repo app baked into this image;

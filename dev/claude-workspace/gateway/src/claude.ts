@@ -47,6 +47,9 @@ export interface RunResult {
    * redeploy's SIGTERM, or a crash. No turn was reported for it, so the caller
    * is the only one who can collapse the status and say something. */
   aborted?: boolean;
+  /** Ids (from steer) of the messages sent mid-run that the CLI took in
+   * during this turn. This turn's reply answers them too. */
+  answered?: string[];
 }
 
 /** A background task the CLI is still carrying — a `run_in_background` Bash,
@@ -145,6 +148,10 @@ interface LiveRun {
   cwd: string;
   slot: string;
   pendingPrompts: Set<string>;
+  /** The subset of pendingPrompts that steer() wrote into a busy turn. */
+  steered: Set<string>;
+  /** Steered ids the CLI has echoed since the last result. */
+  answered: string[];
   acknowledgedPrompt: boolean;
   /** Outstanding background work, as of the last `background_tasks_changed`. */
   tasks: BackgroundTask[];
@@ -361,6 +368,41 @@ export function handOff(
   run.pendingPrompts.add(uuid);
   run.child.stdin.write(userMessage(prompt, uuid));
   return true;
+}
+
+/**
+ * Hand a message to a run that is in the middle of a turn: mid-turn steering.
+ *
+ * The CLI reads a stdin message that arrives during a turn at its next tool
+ * boundary and folds it into the turn in progress. It echoes the message
+ * (--replay-user-messages) at that moment, which is how the result that
+ * answers it is known: its id comes back in that turn's `answered`. A message
+ * that arrives after the last tool call is answered by a turn of its own right
+ * after. The run stays up for it, because a pending prompt keeps the run
+ * parked rather than ending its input.
+ *
+ * Returns the message's id, or undefined when there is no busy run to take it
+ * (gone, parked — use handOff — or its input already ended). The caller then
+ * queues the message as before.
+ */
+export function steer(
+  chatKey: string,
+  message: string,
+  contextPrefix = "",
+): string | undefined {
+  const run = running.get(chatKey);
+  // Parking is what keeps a late message's own turn alive (see above); with it
+  // switched off, the input would end under the message.
+  if (!run || run.waiting || !config.background.waitMs) return undefined;
+  if (!run.child.stdin?.writable) return undefined;
+  const prompt = contextPrefix ? `${contextPrefix}\n\n${message}` : message;
+  run.chain = 0;
+  const uuid = randomUUID();
+  run.pendingPrompts.add(uuid);
+  run.steered.add(uuid);
+  run.child.stdin.write(userMessage(prompt, uuid));
+  console.log(`claude ${chatKey}: pid ${run.child.pid} steered mid-turn`);
+  return uuid;
 }
 
 /** Task types that are an agent at work rather than a command running. */
@@ -586,6 +628,8 @@ export async function runClaude(
         child,
         sessionId: resumeId, cwd, slot: run_?.session ?? sessionName(chat),
         pendingPrompts: new Set(),
+        steered: new Set(),
+        answered: [],
         acknowledgedPrompt: false,
         tasks: [],
         wakePending: false,
@@ -722,6 +766,7 @@ export async function runClaude(
           }
         }
         if (ev.type === "user" && ev.uuid && run.pendingPrompts.delete(ev.uuid)) {
+          if (run.steered.delete(ev.uuid)) run.answered.push(ev.uuid);
           run.acknowledgedPrompt = true;
           turnActive = true;
           leaveWait(run);
@@ -738,18 +783,25 @@ export async function runClaude(
         if (ev.type === "result") {
           // Resume can finish an old task notification BEFORE consuming stdin.
           // It must neither answer that prompt nor close the input carrying it.
-          if (run.pendingPrompts.size && !run.acknowledgedPrompt && !ev.is_error) {
+          // A steered message does not count here: it was written into a turn
+          // that was already running, so that turn's result is its own.
+          const unsteered = [...run.pendingPrompts].some((id) => !run.steered.has(id));
+          if (unsteered && !run.acknowledgedPrompt && !ev.is_error) {
             lastAssistant = "";
             turnActive = false;
             return;
           }
-          if (ev.is_error) run.pendingPrompts.clear();
+          if (ev.is_error) {
+            run.pendingPrompts.clear();
+            run.steered.clear();
+          }
           result = {
             answersPrompt: run.acknowledgedPrompt,
             text: pickResultText(ev.result, lastAssistant),
             sessionId: ev.session_id ?? sessionId,
             isError: Boolean(ev.is_error),
             wakeup: wakeups.take(),
+            answered: run.answered.splice(0),
           };
           // The next turn writes its own words; carrying these over would let
           // a wake-up with no text repeat the previous turn's answer.

@@ -209,7 +209,10 @@ image:
   # v52: shot (headless Chromium), dev-db and preview on PATH; ffmpeg,
   #      binutils, iproute2, ping, ImageMagick, rsvg-convert, poppler, cwebp.
   # v53: win on PATH (dev/win11): drive the Windows VM headlessly.
-  tag: "v53"
+  # v54: mid-turn steering from the phone. Happy (happy-steer/) and the
+  #      Signal/WhatsApp gateway hand a message sent during a turn to Claude,
+  #      which reads it at its next tool call.
+  tag: "v54"
   # Static tag, so always re-pull on pod (re)start to pick up rebuilds.
   pullPolicy: Always
 
@@ -796,6 +799,13 @@ messaging:
     # Hard cap on time spent messaging in-flight chats on SIGTERM before
     # exiting anyway. terminationGracePeriodSeconds is the real ceiling.
     shutdownGraceSeconds: 5
+  # Mid-turn steering: a message sent while Claude is working is written into
+  # the turn in progress, and Claude reads it at its next tool call. Without
+  # it the message waits (🕒) for the whole turn. Claude backend, 1:1 chats
+  # only. Group, scheduled and maintenance turns, and Codex/Gemini, still
+  # queue. Needs background.waitSeconds > 0, which keeps a message that missed
+  # the last tool call alive for its own turn.
+  steerMidTurn: true
   attachments:
     # Photos in, files out. A phone camera is the fastest way to show the
     # workspace an error on a screen, and a rendered chart or a screenshot is

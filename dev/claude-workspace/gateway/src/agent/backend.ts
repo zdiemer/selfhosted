@@ -80,6 +80,10 @@ export interface AgentBackend {
   waitingOn(chatKey: string): BackgroundTask[];
   hasLiveWakeup(chatKey: string): boolean;
   handOff(chatKey: string, message: string, contextPrefix?: string): boolean;
+  /** Mid-turn steering: write a message into a turn that is running. Returns
+   * the message's id when the backend took it. Only claude can: an ACP turn is
+   * one session/prompt call, with nothing to write a second message into. */
+  steer?(chatKey: string, message: string, contextPrefix?: string): string | undefined;
   runningChats(): string[];
 
   /** Newest session id on disk for `cwd`, for a `!resume` with no argument —

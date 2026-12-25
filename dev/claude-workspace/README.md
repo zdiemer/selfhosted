@@ -598,6 +598,16 @@ While a run is going, three things say so, in increasing order of detail:
   while it waits behind another run in the same chat, then ✅ or ❌.
   `messaging.reactions.*` turns this off or changes the emoji — it is the one
   part of this that shows up in a group whether the room asked or not.
+- A message sent **while Claude is working** steers the turn in progress
+  (`messaging.steerMidTurn`, since v54). It gets 👀 straight away rather than 🕒,
+  and Claude reads it at its next tool call, the way typing into `/term`
+  mid-turn does. One reply answers both messages, and both get the ✅. If it
+  arrives after the turn's last tool call, it gets a reply of its own right
+  after. Group chats, scheduled and maintenance turns, Codex and Gemini, and a
+  message with others already queued ahead of it still wait in the queue. So
+  does any message once `background.waitSeconds` is 0. A steered message the
+  run never took in goes back to the head of the queue. `!stop` marks it ❌
+  along with the turn.
 - Reactions go the other way too: **answer a permission prompt by reacting to
   it** — 👍 allow, 👎 deny, 💯 allow all. Typing 1/2/3 is ambiguous once two
   prompts are open; a reaction names the message it answers. It needs the same
@@ -1234,6 +1244,17 @@ instance is scoped to.
     `maxAgeHours`). Existing encryption material stays in Happy's `sessions.json`.
     First upgrade can recover sessions listed by the old graceful-shutdown marker;
     an unclean restart before the hook was installed has no reliable live inventory.
+  - **Mid-turn steering** (since v54): upstream Happy holds a phone message
+    sent while Claude is working until the turn ends. The image patches the
+    pinned 1.2.5 (`happy-steer/patch-happy-steer.py`) so the message goes in
+    at once and Claude reads it at its next tool call, as typing in `/term`
+    does. A message that changes permission mode or model, and a slash command
+    (`/compact`, `/clear`), still wait for the turn to end. The session log
+    shows each one as `[claudeRemote] steer: pushing mid-turn message`. To
+    trial a change to it, run a patched copy of the package from scratch,
+    started with the `happy-daemon` container's environment: a shell inside a
+    Happy chat carries `HAPPY_RECONNECT_*`, and a `happy` launched from it
+    attaches to that chat instead of opening a new one.
   - Recovery requires a **full workspace image rebuild**, not the gateway-only
     health image. The build patches a narrowly scoped callback in pinned Happy
     1.2.5 and fails if the expected version or hook changes. A supervisor runs in

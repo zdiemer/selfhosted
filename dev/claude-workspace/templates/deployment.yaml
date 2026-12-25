@@ -745,6 +745,8 @@ spec:
               value: {{ .Values.messaging.unlock.maxAttempts | quote }}
             - name: GW_UNLOCK_LOCKOUT_MINUTES
               value: {{ .Values.messaging.unlock.lockoutMinutes | quote }}
+            - name: GW_STEER_MID_TURN
+              value: {{ .Values.messaging.steerMidTurn | quote }}
             - name: GW_ATTACHMENTS_ENABLED
               value: {{ .Values.messaging.attachments.enabled | quote }}
             - name: GW_ATTACHMENT_MAX_MB
