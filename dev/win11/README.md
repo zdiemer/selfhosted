@@ -399,6 +399,8 @@ chart creates) — restic cannot walk a raw block device. Use
 
 ## Day-to-day
 
+From an agent, use `win` instead (below). From a laptop with virtctl:
+
 ```bash
 virtctl start|stop|restart win11 -n dev
 virtctl vnc win11 -n dev            # QEMU console — works pre-boot, and during install
@@ -410,3 +412,73 @@ kubectl -n dev get vm win11 -o jsonpath='{.status.restartRequired}'
 `helm upgrade` never restarts a running guest — KubeVirt applies spec changes on
 the *next* boot. `upgrade.sh` tells you when the running VM has drifted from the
 declared one.
+
+## Driving it from an agent: `win`
+
+The workspace has no `virtctl` and no network path to RDP, SSH or WinRM. It
+doesn't need one. [`win`](win) (on `$PATH` in the workspace since v53) talks to
+the VM through its virt-launcher pod with `kubectl exec` only:
+
+```bash
+win info                                   # state, node, logged-in users, screen size, who holds input
+win ps 'Get-Service sshd; $PSVersionTable.PSVersion'      # PowerShell as SYSTEM
+win ps -f setup.ps1                         # a script file (or `win ps -` for stdin)
+win ps --user 'Get-Clipboard'               # as the logged-in user, inside their desktop session
+win exec cmd.exe /c ver                     # any program, no PowerShell
+win ps --detach 'long-job.ps1' ; win wait <pid>
+win push ./dist dist ; win pull C:\agent\out.log .      # files or whole directories
+win open notepad.exe C:\agent\notes.txt     # start a GUI program on the desktop
+
+win screenshot                               # PNG path on stdout: open it to look
+win click 640 400 [--right|--double] ; win scroll 3 --at 640 400 ; win drag 10 10 200 200
+win type 'Get-ChildItem $env:TEMP | Select-Object -First 3' --enter
+win type --paste 'any text, unicode included'
+win key win+r ; win key ctrl+shift+esc ; win key alt+f4
+win start | stop | restart
+```
+
+Prefer `win ps` to typing into a console. It returns stdout, stderr and the
+exit code, and it never touches the screen someone else may be looking at.
+
+### How each part works
+
+| | mechanism |
+|---|---|
+| `ps`, `exec` | QEMU guest agent `guest-exec`, which runs as **SYSTEM** in session 0, invisible. The script is wrapped so output is UTF-8, progress noise is off, the working directory is `C:\agent`, errors read `win : message`, and the exit code is real. Polling happens inside the launcher pod, because each `kubectl exec` costs 1–2 s. |
+| `ps --user`, `open`, `type --paste` | a one-off scheduled task for the console user (`-LogonType Interactive`), so the program runs on their desktop with their profile and clipboard. Finished `win-cli-*` tasks are cleaned up on the next call. |
+| `push`, `pull` | `guest-file-open/write/read`, in 64 KB chunks, plus `tar.exe` in the guest for directories. Relative guest paths land under `C:\agent`. |
+| `screenshot` | `virsh screenshot` streamed to stdout: the live framebuffer. The KubeVirt `vnc/screenshot` subresource lags (see Install, step 2). |
+| `click`, `type`, `key` | QMP `input-send-event` on the USB tablet (absolute coordinates) and the PS/2 keyboard. Coordinates are screen pixels as in the screenshot. `type` holds Shift for shifted characters on a US layout. `virsh send-key` without Shift is what once typed `$` as `4` and `(` as `9`. |
+| `start`, `stop`, `restart` | the KubeVirt subresource API, so no `virtctl`. |
+
+### Sharing the VM
+
+There is one VM and one desktop, and several sessions may want it.
+
+- **Keyboard and mouse take a lease.** Each input command takes the
+  `dev/win11-input` Lease for 10 minutes, renewed with every input, and refuses
+  while another session holds it. The holder is `$CLAUDE_CODE_SESSION_ID`
+  (override with `WIN_HOLDER`). `win info` shows who holds it, `win unlock`
+  releases it, and `--force` takes it over. The lease is cooperative: a session
+  sending keys some other way (VNC, raw `virsh`) bypasses it. Two sessions
+  typing at once interleave their keystrokes. That happened on 2026-12-25 and
+  turned one session's PowerShell line into a Bing search.
+- **Guest-agent commands queue behind each other.** libvirt runs one agent
+  command per VM at a time. A slow one (a large chunk while the guest is
+  CPU-bound) makes everyone else's `win ps` fail with "cannot acquire state
+  change lock". `win` keeps every call short, with 64 KB chunks and a 30 s
+  timeout per call, so others get a turn between chunks. Even so, don't push
+  big files while someone is benchmarking or gaming in the guest.
+- **Killing `win` mid-transfer doesn't cancel the agent command libvirt is
+  already running.** The lock clears when that call's timeout (30 s) runs out.
+
+### Limits
+
+- Pushes run at about 0.3 MB/s and pulls at about 2.5 MB/s on an idle guest
+  (measured with 5 MB). For anything over ~50 MB,
+  serve it from a pod over HTTP and download it in the guest with
+  `win ps 'Invoke-WebRequest http://<pod-ip>:8080/file -OutFile ...'` (pod IPs
+  are reachable from the VM).
+- `guest-exec` output arrives only when the command ends, capped at 16 MB. For
+  a long job, write to a log file and `win pull` it.
+- `type` knows the US layout only. `--paste` covers anything else.

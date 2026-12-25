@@ -80,5 +80,6 @@ dev/claude-workspace/secrets-cli
 dev/claude-workspace/blender-run-cli
 dev/claude-workspace/dev-db-cli
 dev/claude-workspace/preview-cli
+dev/claude-workspace/win-cli
 dev/claude-workspace/shot/node_modules
 .dev/worktree/

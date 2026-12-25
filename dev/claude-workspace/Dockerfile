@@ -270,6 +270,9 @@ COPY --chmod=0755 blender-run-cli /usr/local/bin/blender-run
 # ConfigMap in their namespace.
 COPY --chmod=0755 dev-db-cli /usr/local/bin/dev-db
 COPY --chmod=0755 preview-cli /usr/local/bin/preview
+# win: the win11 VM from an agent (dev/win11): PowerShell through the guest
+# agent, file push/pull, screenshots, keyboard and mouse through QEMU.
+COPY --chmod=0755 win-cli /usr/local/bin/win
 
 # shot: real headless Chromium for agents (shot/). "I couldn't check how it
 # looks, this workspace can't run a browser" was the commonest complaint after

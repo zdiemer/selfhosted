@@ -208,7 +208,8 @@ image:
   #      dig; python3 requests/numpy/pillow/jinja2/venv.
   # v52: shot (headless Chromium), dev-db and preview on PATH; ffmpeg,
   #      binutils, iproute2, ping, ImageMagick, rsvg-convert, poppler, cwebp.
-  tag: "v52"
+  # v53: win on PATH (dev/win11): drive the Windows VM headlessly.
+  tag: "v53"
   # Static tag, so always re-pull on pod (re)start to pick up rebuilds.
   pullPolicy: Always
 

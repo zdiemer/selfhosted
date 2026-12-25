@@ -30,6 +30,7 @@ jobs:
       - run: python3 -m unittest discover -s dev/blender/tests -v
       - run: python3 -m unittest discover -s dev/devdb/tests -v
       - run: python3 -m unittest discover -s dev/preview/tests -v
+      - run: python3 -m unittest discover -s dev/win11/tests -v
       # The availability conventions (root README) fail silently by nature — a
       # `preferred` spread the scheduler declines and a PDB that permanently
       # blocks a drain both render without complaint. This inspects the rendered

@@ -1,0 +1,1004 @@
+#!/usr/bin/env python3
+"""win — drive the win11 VM headlessly: commands, files, screen, keyboard, mouse.
+
+    win ps 'Get-Process | select -First 5'     PowerShell as SYSTEM; stdout, stderr, exit code
+    win ps -f script.ps1 | win ps - < x.ps1     a script file, or stdin
+    win ps --user 'Get-Clipboard'               as the logged-in user, in their session
+    win exec cmd.exe /c ver                     any program, no PowerShell
+    win ps --detach 'long job' ; win wait PID   don't block
+    win push ./dist C:\\agent\\dist             files or directories (default dir C:\\agent)
+    win pull C:\\agent\\out.log .
+    win open notepad.exe C:\\agent\\x.txt       start a GUI program on the user's desktop
+
+    win screenshot [-o out.png] [--scale 0.5]   live framebuffer, PNG path on stdout
+    win click X Y [--right|--middle] [--double] coordinates as in the screenshot
+    win move X Y | win drag X1 Y1 X2 Y2 | win scroll N [--at X Y]
+    win type 'text with $ymbols'                US-layout keystrokes; --paste for anything else
+    win key ctrl+alt+delete | win key win+r enter
+    win lock | win unlock                       the shared input lease (see below)
+
+    win info                                    state, node, users, OS, screen, lease
+    win start | stop | restart
+
+Commands run through the QEMU guest agent, so they need no network path, no
+login and no RDP, and they never touch the screen: prefer `win ps` to typing.
+Keyboard and mouse go in through QEMU and land on the console session, which
+is the logged-in user's desktop.
+
+Only one agent should drive the keyboard and mouse at a time. Every input
+command takes a Lease (dev/win11-input) for 10 minutes and refuses while
+another session holds it; `--force` takes it over. Reading the screen and
+running commands need no lease.
+
+See dev/win11/README.md "Driving it from an agent" in the selfhosted repo.
+"""
+
+import argparse
+import base64
+import io
+import json
+import os
+import re
+import secrets as rnd
+import subprocess
+import sys
+import tarfile
+import tempfile
+import time
+
+NS = os.environ.get("WIN_NAMESPACE", "dev")
+VM = os.environ.get("WIN_VM", "win11")
+DOMAIN = f"{NS}_{VM}"
+WORKDIR = "C:\\agent"
+LEASE = f"{VM}-input"
+LEASE_SECONDS = 600
+# libvirt runs one agent command at a time per VM, so every chunk holds that
+# lock for as long as the guest takes to answer. Small chunks with short
+# timeouts let other sessions' commands in between them, even when the guest
+# is pegged (a 256 KB write held the lock for minutes under a full CPU load).
+CHUNK = 64 * 1024           # raw bytes per guest-file-write
+READ_CHUNK = 256 * 1024
+INLINE_LIMIT = 6000         # characters of script before it goes over as a file
+ABS_MAX = 32767             # QEMU absolute axis range
+
+# ---------------------------------------------------------------- keyboard map
+
+ALIASES = {
+    "win": "meta_l", "super": "meta_l", "meta": "meta_l", "cmd": "meta_l", "windows": "meta_l",
+    "ctrl": "ctrl", "control": "ctrl", "alt": "alt", "shift": "shift", "altgr": "alt_r",
+    "enter": "ret", "return": "ret", "esc": "esc", "escape": "esc", "space": "spc",
+    "del": "delete", "delete": "delete", "backspace": "backspace", "bs": "backspace", "tab": "tab",
+    "up": "up", "down": "down", "left": "left", "right": "right", "home": "home", "end": "end",
+    "pgup": "pgup", "pageup": "pgup", "pgdn": "pgdn", "pagedown": "pgdn", "insert": "insert",
+    "ins": "insert", "menu": "compose", "printscreen": "print", "prtsc": "print",
+    "capslock": "caps_lock",
+}
+ALIASES.update({f"f{i}": f"f{i}" for i in range(1, 13)})
+# US layout: unshifted punctuation, and what each shifted character is typed with.
+PUNCT = {" ": "spc", "-": "minus", "=": "equal", "[": "bracket_left", "]": "bracket_right",
+         "\\": "backslash", ";": "semicolon", "'": "apostrophe", "`": "grave_accent", ",": "comma",
+         ".": "dot", "/": "slash", "\n": "ret", "\t": "tab"}
+SHIFTED = {"!": "1", "@": "2", "#": "3", "$": "4", "%": "5", "^": "6", "&": "7", "*": "8", "(": "9",
+           ")": "0", "_": "minus", "+": "equal", "{": "bracket_left", "}": "bracket_right",
+           "|": "backslash", ":": "semicolon", '"': "apostrophe", "~": "grave_accent", "<": "comma",
+           ">": "dot", "?": "slash"}
+for _k, _v in list(PUNCT.items()):
+    ALIASES.setdefault(_v, _v)
+for _n in ("minus", "equal", "comma", "dot", "slash", "semicolon", "apostrophe", "backslash"):
+    ALIASES.setdefault(_n, _n)
+
+
+def char_keys(ch):
+    """(qcode, shift) for one character on a US layout, or None if it has no key."""
+    if "a" <= ch <= "z" or "0" <= ch <= "9":
+        return ch, False
+    if "A" <= ch <= "Z":
+        return ch.lower(), True
+    if ch in PUNCT:
+        return PUNCT[ch], False
+    if ch in SHIFTED:
+        q = SHIFTED[ch]
+        return q, True
+    return None
+
+
+def key_event(qcode, down):
+    return {"type": "key", "data": {"down": down, "key": {"type": "qcode", "data": qcode}}}
+
+
+def text_events(text):
+    """One event list per character: shift around it when the character needs it."""
+    out = []
+    for ch in text.replace("\r\n", "\n"):
+        k = char_keys(ch)
+        if k is None:
+            raise ValueError(f"no US-layout key for {ch!r}; use `win type --paste` for this text")
+        q, shift = k
+        evs = [key_event(q, True), key_event(q, False)]
+        if shift:
+            evs = [key_event("shift", True), *evs, key_event("shift", False)]
+        out.append(evs)
+    return out
+
+
+def combo_events(combo):
+    """'ctrl+alt+delete' → press each in order, release in reverse."""
+    parts = [p for p in re.split(r"\+(?!$)", combo.strip().lower()) if p]
+    if not parts:
+        raise ValueError("empty key")
+    codes = []
+    for p in parts:
+        if p in ALIASES:
+            codes.append(ALIASES[p])
+        elif len(p) == 1 and char_keys(p) and not char_keys(p)[1]:
+            codes.append(char_keys(p)[0])
+        else:
+            raise ValueError(f"unknown key {p!r} (e.g. ctrl, alt, shift, win, enter, esc, tab, f5, a, 1)")
+    return [key_event(c, True) for c in codes] + [key_event(c, False) for c in reversed(codes)]
+
+
+def to_abs(v, size):
+    return max(0, min(ABS_MAX, round(v * ABS_MAX / max(size - 1, 1))))
+
+
+def pointer_events(x, y, screen):
+    w, h = screen
+    if not (0 <= x < w and 0 <= y < h):
+        raise ValueError(f"({x}, {y}) is off the {w}x{h} screen")
+    return [{"type": "abs", "data": {"axis": "x", "value": to_abs(x, w)}},
+            {"type": "abs", "data": {"axis": "y", "value": to_abs(y, h)}}]
+
+
+def button_events(button, down):
+    return [{"type": "btn", "data": {"down": down, "button": button}}]
+
+
+# ---------------------------------------------------------------- PowerShell
+
+def ps_wrapper(script, workdir=WORKDIR):
+    """Prefix a user script so output is UTF-8, progress noise is off, and it
+    starts in C:\\agent; suffix it so the exit code means something."""
+    return "\n".join([
+        "$ProgressPreference = 'SilentlyContinue'",
+        "[Console]::OutputEncoding = [System.Text.Encoding]::UTF8",
+        "$OutputEncoding = [System.Text.Encoding]::UTF8",
+        f"New-Item -ItemType Directory -Force -Path '{workdir}' | Out-Null",
+        f"Set-Location '{workdir}'",
+        "$global:LASTEXITCODE = 0",
+        # A named function, so an error reads "win : message" rather than
+        # quoting this whole wrapper as the command that failed.
+        "function win {",
+        script,
+        "}",
+        "win",
+        "if ($global:LASTEXITCODE) { exit $global:LASTEXITCODE }",
+        "if (-not $?) { exit 1 }",
+        "exit 0",
+    ])
+
+
+def encode_ps(script):
+    return base64.b64encode(script.encode("utf-16-le")).decode()
+
+
+def strip_clixml(err):
+    """PowerShell writes stderr as CLIXML when it is redirected. Keep the text."""
+    if not err.lstrip().startswith("#< CLIXML"):
+        return err
+    parts = re.findall(r'<S S="(?:Error|Warning|Verbose|Debug|Information)">(.*?)</S>', err, re.S)
+    txt = "".join(parts)
+    txt = re.sub(r"_x([0-9A-Fa-f]{4})_", lambda m: chr(int(m.group(1), 16)), txt)
+    for a, b in (("&lt;", "<"), ("&gt;", ">"), ("&quot;", '"'), ("&apos;", "'"), ("&amp;", "&")):
+        txt = txt.replace(a, b)
+    return txt
+
+
+def ps_quote(s):
+    return "'" + s.replace("'", "''") + "'"
+
+
+def remote_path(p):
+    """Relative paths land under C:\\agent; forward slashes become backslashes."""
+    p = p.replace("/", "\\")
+    if re.match(r"^[A-Za-z]:\\", p) or p.startswith("\\\\"):
+        return p
+    if re.match(r"^[A-Za-z]:$", p):
+        return p + "\\"
+    return WORKDIR + "\\" + p.lstrip(".\\") if p not in (".", ".\\") else WORKDIR
+
+
+# ---------------------------------------------------------------- transport
+
+class AgentError(Exception):
+    """The guest agent or QEMU monitor refused a command."""
+
+
+def die(msg, code=1):
+    print(f"win: {msg}", file=sys.stderr)
+    sys.exit(code)
+
+
+def say(msg):
+    print(f"win: {msg}", file=sys.stderr)
+
+
+def kubectl(*args, input=None, binary=False, check=True, timeout=None):
+    r = subprocess.run(["kubectl", "-n", NS, *args], input=input, capture_output=True,
+                       text=not binary, timeout=timeout)
+    if check and r.returncode != 0:
+        err = r.stderr.decode(errors="replace") if binary else r.stderr
+        die(f"kubectl {' '.join(args[:2])} failed: {err.strip()}", 125)
+    return r
+
+
+class Guest:
+    def __init__(self):
+        self._pod = None
+
+    @property
+    def pod(self):
+        if self._pod:
+            return self._pod
+        r = kubectl("get", "vmi", VM, "-o", "json", check=False)
+        if r.returncode != 0:
+            die(f"{VM} is not running (no VirtualMachineInstance). `win start`, then wait for it to boot.", 3)
+        vmi = json.loads(r.stdout)
+        if vmi.get("status", {}).get("phase") != "Running":
+            die(f"{VM} is {vmi.get('status', {}).get('phase', 'not running')}", 3)
+        node = vmi["status"].get("nodeName")
+        pods = json.loads(kubectl("get", "pods", "-l", f"vm.kubevirt.io/name={VM}", "-o", "json").stdout)["items"]
+        live = [p for p in pods if p["status"].get("phase") == "Running"]
+        on_node = [p for p in live if p["spec"].get("nodeName") == node]
+        pick = (on_node or live)
+        if not pick:
+            die(f"no running virt-launcher pod for {VM}", 125)
+        self._pod = pick[0]["metadata"]["name"]
+        return self._pod
+
+    def _exec(self, argv, input=None, binary=False, timeout=None):
+        return subprocess.run(["kubectl", "-n", NS, "exec", "-i" if input is not None else "-q",
+                               self.pod, "-c", "compute", "--", *argv],
+                              input=input, capture_output=True, text=not binary, timeout=timeout)
+
+    @staticmethod
+    def _line(kind, cmd):
+        # virsh's own shell: a single-quoted argument is literal, so the JSON
+        # just must not contain a single quote. \\u0027 is the same string.
+        # Agent commands get 60 s: virsh's default of 5 s is too short for a
+        # busy guest.
+        t = " --timeout 30" if kind == "qemu-agent-command" else ""
+        return f"{kind} {DOMAIN}{t} '" + json.dumps(cmd, separators=(",", ":")).replace("'", "\\u0027") + "'"
+
+    def batch(self, kind, cmds, timeout=None):
+        """Run many agent/monitor commands through one virsh session."""
+        if not cmds:
+            return []
+        script = "\n".join(self._line(kind, c) for c in cmds) + "\n"
+        r = self._exec(["virsh", "-q"], input=script, timeout=timeout)
+        out = []
+        for line in r.stdout.splitlines():
+            line = line.strip()
+            if line.startswith("{"):
+                out.append(json.loads(line))
+        if len(out) != len(cmds):
+            raise AgentError(r.stderr.strip()[:500] or f"{len(out)}/{len(cmds)} replies")
+        return out
+
+    # Each kubectl exec into the launcher costs 1-2 s, far more than the guest
+    # takes to answer, so every multi-step exchange below is one bash script run
+    # inside the compute container. JSON goes in as positional arguments, never
+    # spliced into the script text.
+    WAIT_SH = r"""
+DOM=$1; TIMEOUT=$2; pid=$3
+if [ -n "$4" ]; then
+  o=$(virsh -q qemu-agent-command "$DOM" --timeout 30 "$4") || exit 125
+  pid=${o##*\"pid\":}; pid=${pid%%\}*}
+fi
+echo "PID $pid"
+end=$(( $(date +%s) + TIMEOUT )); d=0.1
+while :; do
+  o=$(virsh -q qemu-agent-command "$DOM" --timeout 30 "{\"execute\":\"guest-exec-status\",\"arguments\":{\"pid\":$pid}}") || exit 125
+  case $o in *'"exited":true'*) echo "$o"; exit 0;; esac
+  [ "$(date +%s)" -ge "$end" ] && { echo TIMEOUT; exit 0; }
+  sleep $d; d=0.25
+done
+"""
+    WRITE_SH = r"""
+DOM=$1
+# On failure, read stdin to the end before exiting: kubectl exec -i blocks
+# forever on input the remote side never reads.
+o=$(virsh -q qemu-agent-command "$DOM" --timeout 30 "$2") || { cat >/dev/null; exit 125; }
+h=${o##*:}; h=${h%%\}*}
+# One virsh call per chunk, stopping at the first failure: virsh's own shell
+# carries on after an error, which would leave a hole in the file. A 64 KB
+# chunk is ~87 KB of base64, under the kernel's 128 KB limit per argument.
+rc=0
+while IFS= read -r b; do
+  virsh -q qemu-agent-command "$DOM" --timeout 30 "{\"execute\":\"guest-file-write\",\"arguments\":{\"handle\":$h,\"buf-b64\":\"$b\"}}" \
+    || { rc=125; cat >/dev/null; break; }
+done
+virsh -q qemu-agent-command "$DOM" --timeout 30 "{\"execute\":\"guest-file-close\",\"arguments\":{\"handle\":$h}}" >/dev/null
+exit $rc
+"""
+    READ_SH = r"""
+DOM=$1; N=$3; rc=0
+o=$(virsh -q qemu-agent-command "$DOM" --timeout 30 "$2") || exit 125
+h=${o##*:}; h=${h%%\}*}
+while :; do
+  o=$(virsh -q qemu-agent-command "$DOM" --timeout 30 "{\"execute\":\"guest-file-read\",\"arguments\":{\"handle\":$h,\"count\":$N}}") \
+    || { rc=125; break; }
+  echo "$o"
+  case $o in *'"eof":true'*|*'"count":0'*) break;; esac
+done
+virsh -q qemu-agent-command "$DOM" --timeout 30 "{\"execute\":\"guest-file-close\",\"arguments\":{\"handle\":$h}}" >/dev/null
+exit ${rc:-0}
+"""
+
+    def sh(self, script, args, input=None, timeout=None):
+        return self._exec(["bash", "-c", script, "win", *[str(x) for x in args]], input=input, timeout=timeout)
+
+    def agent(self, cmd, timeout=None):
+        return self.batch("qemu-agent-command", [cmd], timeout=timeout)[0].get("return")
+
+    def monitor(self, cmds):
+        return self.batch("qemu-monitor-command", cmds)
+
+    def screenshot(self):
+        r = self._exec(["virsh", "-q", "screenshot", DOMAIN, "--file", "/dev/stdout"], binary=True, timeout=60)
+        data = r.stdout
+        # virsh appends its "Screenshot saved" line to stdout too; cut at the image end.
+        if data.startswith(b"\x89PNG"):
+            end = data.find(b"IEND")
+            if end > 0:
+                data = data[:end + 8]
+        if r.returncode != 0 or not data:
+            die(f"screenshot failed: {r.stderr.decode(errors='replace').strip()}", 125)
+        return data
+
+    # -- guest-exec
+
+    def spawn(self, path, args, stdin_data=None):
+        a = {"path": path, "arg": args, "capture-output": True}
+        if stdin_data is not None:
+            a["input-data"] = base64.b64encode(stdin_data).decode()
+        return self.agent({"execute": "guest-exec", "arguments": a})["pid"]
+
+    def status(self, pid):
+        return self.agent({"execute": "guest-exec-status", "arguments": {"pid": pid}})
+
+    def wait(self, pid, timeout, spawn=None):
+        """Poll inside the launcher until the process exits. With SPAWN (a
+        guest-exec command), start it first. Returns (pid, status or None)."""
+        r = self.sh(self.WAIT_SH, [DOMAIN, int(timeout), pid or 0,
+                                   json.dumps(spawn, separators=(",", ":")) if spawn else ""],
+                    timeout=timeout + 60)
+        if r.returncode != 0:
+            raise AgentError(r.stderr.strip()[:500] or "guest-exec failed")
+        lines = r.stdout.splitlines()
+        pid = int(lines[0].split()[1]) if lines and lines[0].startswith("PID ") else pid
+        last = lines[-1] if lines else ""
+        if last.startswith("{"):
+            return pid, json.loads(last)["return"]
+        return pid, None
+
+    def run(self, path, args, timeout=600, detach=False):
+        cmd = {"execute": "guest-exec", "arguments": {"path": path, "arg": args, "capture-output": True}}
+        if detach:
+            return self.agent(cmd)["pid"], None
+        return self.wait(None, timeout, spawn=cmd)
+
+    def run_ps(self, script, timeout=600, detach=False):
+        full = ps_wrapper(script)
+        tmp = None
+        if len(full) <= INLINE_LIMIT:
+            args = ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-EncodedCommand", encode_ps(full)]
+        else:
+            tmp = f"C:\\Windows\\Temp\\win-cli-{rnd.token_hex(4)}.ps1"
+            self.write_file(tmp, b"\xef\xbb\xbf" + full.encode())
+            args = ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", tmp]
+        pid, st = self.run("powershell.exe", args, timeout=timeout, detach=detach)
+        if tmp and st is not None:
+            self.spawn("cmd.exe", ["/c", "del", "/q", tmp])
+        return pid, st
+
+    # -- files
+
+    def write_file(self, path, data, progress=False):
+        open_cmd = json.dumps({"execute": "guest-file-open", "arguments": {"path": path, "mode": "wb"}},
+                              separators=(",", ":"))
+        lines = "".join(base64.b64encode(data[i:i + CHUNK]).decode() + "\n" for i in range(0, len(data), CHUNK))
+        if progress and len(data) > 4 * CHUNK:
+            say(f"  sending {len(data) / 1048576:.1f} MB")
+        for attempt in (1, 2):
+            r = self.sh(self.WRITE_SH, [DOMAIN, open_cmd], input=lines, timeout=1800)
+            if r.returncode == 0:
+                break
+            if attempt == 2 or "guest-file-open" not in r.stderr and "No such file" not in r.stderr \
+                    and "cannot find the path" not in r.stderr.lower():
+                raise AgentError(r.stderr.strip()[:500] or f"writing {path} failed")
+            parent = path.rsplit("\\", 1)[0]
+            self.run_ps(f"New-Item -ItemType Directory -Force -Path {ps_quote(parent)} | Out-Null", timeout=60)
+        written = sum(json.loads(x)["return"]["count"] for x in r.stdout.splitlines() if x.startswith("{"))
+        if written != len(data):
+            raise AgentError(f"wrote {written} of {len(data)} bytes to {path}")
+
+    def read_file(self, path, progress=False):
+        open_cmd = json.dumps({"execute": "guest-file-open", "arguments": {"path": path, "mode": "rb"}},
+                              separators=(",", ":"))
+        r = self.sh(self.READ_SH, [DOMAIN, open_cmd, READ_CHUNK], timeout=1800)
+        if r.returncode != 0:
+            raise AgentError(r.stderr.strip()[:500] or f"reading {path} failed")
+        buf = bytearray()
+        for line in r.stdout.splitlines():
+            if line.startswith("{"):
+                buf += base64.b64decode(json.loads(line)["return"].get("buf-b64", ""))
+        return bytes(buf)
+
+
+G = Guest()
+
+
+def print_result(st, quiet=False):
+    out = base64.b64decode(st.get("out-data", "")).decode("utf-8", errors="replace").lstrip("\ufeff")
+    err = strip_clixml(base64.b64decode(st.get("err-data", "")).decode("utf-8", errors="replace").lstrip("\ufeff"))
+    if out:
+        sys.stdout.write(out if out.endswith("\n") else out + "\n")
+    if err.strip() and not quiet:
+        sys.stderr.write(err if err.endswith("\n") else err + "\n")
+    if st.get("out-truncated") or st.get("err-truncated"):
+        say("output was truncated by the guest agent (16 MB); redirect to a file and `win pull` it")
+    return st.get("exitcode", 0) if st.get("exitcode") is not None else (128 + st.get("signal", 0))
+
+
+# ---------------------------------------------------------------- input lease
+
+def holder_id():
+    return os.environ.get("WIN_HOLDER") or os.environ.get("CLAUDE_CODE_SESSION_ID") or \
+        f"{os.environ.get('HOSTNAME', 'unknown')}:{os.getppid()}"
+
+
+def lease_verdict(lease, me, now, force=False):
+    """('take'|'renew'|'refuse', who, age_seconds) for a Lease object (or None)."""
+    if not lease:
+        return "take", None, None
+    spec = lease.get("spec", {})
+    who = spec.get("holderIdentity")
+    renew = spec.get("renewTime") or spec.get("acquireTime")
+    age = None
+    if renew:
+        t = time.mktime(time.strptime(renew[:19], "%Y-%m-%dT%H:%M:%S")) - time.timezone
+        age = now - t
+    if not who or who == me:
+        return ("renew" if who == me else "take"), who, age
+    if age is not None and age > spec.get("leaseDurationSeconds", LEASE_SECONDS):
+        return "take", who, age
+    return ("take" if force else "refuse"), who, age
+
+
+def micro_now():
+    return time.strftime("%Y-%m-%dT%H:%M:%S.000000Z", time.gmtime())
+
+
+def acquire_input(force=False, quiet=False):
+    me = holder_id()
+    r = kubectl("get", "lease", LEASE, "-o", "json", check=False)
+    lease = json.loads(r.stdout) if r.returncode == 0 else None
+    verdict, who, age = lease_verdict(lease, me, time.time(), force)
+    if verdict == "refuse":
+        die(f"another session is driving {VM}'s keyboard and mouse ({who}, last input {int(age or 0)}s ago). "
+            f"Wait for it, or `--force` if you are sure it is gone. `win ps` and `win screenshot` need no lease.", 4)
+    if verdict == "take" and who and who != me and not quiet:
+        say(f"taking the input lease from {who} (idle {int(age or 0)}s)" + (" — forced" if force else ""))
+    body = {"apiVersion": "coordination.k8s.io/v1", "kind": "Lease",
+            "metadata": {"name": LEASE, "labels": {"app.kubernetes.io/managed-by": "win-cli"}},
+            "spec": {"holderIdentity": me, "leaseDurationSeconds": LEASE_SECONDS, "renewTime": micro_now()}}
+    if verdict == "take":
+        body["spec"]["acquireTime"] = micro_now()
+    elif lease and lease["spec"].get("acquireTime"):
+        body["spec"]["acquireTime"] = lease["spec"]["acquireTime"]
+    kubectl("apply", "-f", "-", input=json.dumps(body))
+
+
+# ---------------------------------------------------------------- screen size
+
+def state_path():
+    base = os.environ.get("XDG_CACHE_HOME") or os.path.expanduser("~/.cache")
+    return os.path.join(base, "win-cli", "screen.json")
+
+
+def png_size(data):
+    if data[:8] == b"\x89PNG\r\n\x1a\n":
+        return int.from_bytes(data[16:20], "big"), int.from_bytes(data[20:24], "big")
+    return None
+
+
+def screen_size(fresh=False):
+    p = state_path()
+    if not fresh:
+        try:
+            with open(p) as f:
+                d = json.load(f)
+            if time.time() - d["t"] < 600:
+                return tuple(d["size"])
+        except (OSError, ValueError, KeyError):
+            pass
+    size = png_size(G.screenshot()) or (1280, 800)
+    remember_size(size)
+    return size
+
+
+def remember_size(size):
+    p = state_path()
+    try:
+        os.makedirs(os.path.dirname(p), exist_ok=True)
+        with open(p, "w") as f:
+            json.dump({"size": list(size), "t": time.time()}, f)
+    except OSError:
+        pass
+
+
+# ---------------------------------------------------------------- commands
+
+def read_script(a):
+    if a.file:
+        with open(a.file, encoding="utf-8-sig") as f:
+            return f.read()
+    if a.command == ["-"]:
+        return sys.stdin.read()
+    if not a.command:
+        die("give a command, -f FILE, or - for stdin")
+    return " ".join(a.command)
+
+
+def user_task_script(inner, user, wait, timeout):
+    """SYSTEM-side PowerShell that runs INNER as USER on their desktop through
+    a one-off scheduled task, optionally waiting and relaying its output."""
+    tag = rnd.token_hex(4)
+    lines = [
+        f"$n = 'win-cli-{tag}'",
+        f"$u = {ps_quote(user)}",
+        f"$d = 'C:\\Windows\\Temp\\win-cli-{tag}'",
+        "New-Item -ItemType Directory -Force -Path $d | Out-Null",
+        # Anyone in the session must be able to write the output files.
+        "icacls $d /grant '*S-1-5-32-545:(OI)(CI)M' | Out-Null",
+        # Tasks from earlier calls that have finished.
+        "Get-ScheduledTask -TaskName 'win-cli-*' -ErrorAction SilentlyContinue | "
+        "Where-Object { $_.State -ne 'Running' -and $_.TaskName -ne $n } | "
+        "Unregister-ScheduledTask -Confirm:$false -ErrorAction SilentlyContinue",
+        f"[IO.File]::WriteAllText(\"$d\\s.ps1\", {ps_quote(inner)}, [Text.UTF8Encoding]::new($true))",
+        "$arg = \"-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -Command & { & '$d\\s.ps1' *> '$d\\out.txt'; "
+        "exit $LASTEXITCODE }\"",
+        "$a = New-ScheduledTaskAction -Execute 'powershell.exe' -Argument $arg -WorkingDirectory 'C:\\agent'",
+        "$p = New-ScheduledTaskPrincipal -UserId $u -LogonType Interactive -RunLevel Highest",
+        "$s = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -ExecutionTimeLimit 0",
+        "Register-ScheduledTask -TaskName $n -Action $a -Principal $p -Settings $s -Force | Out-Null",
+        "Start-ScheduledTask -TaskName $n",
+    ]
+    if wait:
+        lines += [
+            f"$deadline = (Get-Date).AddSeconds({int(timeout)})",
+            "do { Start-Sleep -Milliseconds 400; $t = Get-ScheduledTask -TaskName $n } "
+            "while ($t.State -eq 'Running' -and (Get-Date) -lt $deadline)",
+            "Start-Sleep -Milliseconds 300",
+            "if (Test-Path \"$d\\out.txt\") { Get-Content -Raw -Encoding UTF8 \"$d\\out.txt\" }",
+            "$rc = (Get-ScheduledTaskInfo -TaskName $n).LastTaskResult",
+            "if ($t.State -eq 'Running') { Write-Error 'still running after the timeout; left running'; $rc = 124 }",
+            "else { Unregister-ScheduledTask -TaskName $n -Confirm:$false; Remove-Item -Recurse -Force $d }",
+            "$global:LASTEXITCODE = $rc",
+        ]
+    return "\n".join(lines)
+
+
+def console_user():
+    users = G.agent({"execute": "guest-get-users"}) or []
+    if not users:
+        die("nobody is logged in to the desktop (autologon off, or still booting)", 3)
+    u = users[0]
+    return f"{u['domain']}\\{u['user']}" if u.get("domain") else u["user"]
+
+
+def cmd_ps(a):
+    script = read_script(a)
+    if a.user:
+        script = user_task_script(script, console_user(), wait=not a.detach, timeout=a.timeout)
+    pid, st = G.run_ps(script, timeout=a.timeout + (30 if a.user else 0), detach=a.detach)
+    if a.detach:
+        say(f"started pid {pid}; `win wait {pid}` for its output")
+        print(pid)
+        return 0
+    if st is None:
+        say(f"still running after {a.timeout}s; `win wait {pid}` later (output is kept until read once)")
+        return 124
+    return print_result(st)
+
+
+def cmd_exec(a):
+    if not a.argv:
+        die("win exec PROGRAM [ARGS...]")
+    pid, st = G.run(a.argv[0], a.argv[1:], timeout=a.timeout, detach=a.detach)
+    if a.detach:
+        print(pid)
+        return 0
+    if st is None:
+        say(f"still running after {a.timeout}s; `win wait {pid}`")
+        return 124
+    return print_result(st)
+
+
+def cmd_wait(a):
+    _, st = G.wait(a.pid, a.timeout)
+    if st is None:
+        say(f"pid {a.pid} still running")
+        return 124
+    return print_result(st)
+
+
+def cmd_open(a):
+    exe = a.argv[0]
+    args = " ".join(f'"{x}"' if " " in x else x for x in a.argv[1:])
+    inner = f"Start-Process -FilePath {ps_quote(exe)}" + (f" -ArgumentList {ps_quote(args)}" if args else "")
+    pid, st = G.run_ps(user_task_script(inner, console_user(), wait=True, timeout=30), timeout=60)
+    rc = print_result(st)
+    if rc == 0:
+        say(f"started {exe} on the desktop; `win screenshot` to see it")
+    return rc
+
+
+def cmd_push(a):
+    src = a.src
+    dest = remote_path(a.dest or os.path.basename(os.path.abspath(src)))
+    if os.path.isdir(src):
+        buf = io.BytesIO()
+        with tarfile.open(fileobj=buf, mode="w") as t:
+            t.add(src, arcname=".")
+        tmp = f"C:\\Windows\\Temp\\win-cli-{rnd.token_hex(4)}.tar"
+        say(f"pushing {src}/ ({buf.tell() / 1048576:.1f} MB tar) → {dest}")
+        try:
+            G.write_file(tmp, buf.getvalue(), progress=True)
+        except AgentError:
+            # Don't leave a partial tar behind in the guest's temp folder.
+            G.spawn("cmd.exe", ["/c", "del", "/q", tmp])
+            raise
+        _, st = G.run_ps(f"New-Item -ItemType Directory -Force -Path {ps_quote(dest)} | Out-Null; "
+                         f"tar.exe -xf {ps_quote(tmp)} -C {ps_quote(dest)}; $c = $LASTEXITCODE; "
+                         f"Remove-Item -Force {ps_quote(tmp)}; exit $c", timeout=600)
+        rc = print_result(st)
+        if rc:
+            return rc
+    else:
+        with open(src, "rb") as f:
+            data = f.read()
+        if dest.endswith("\\"):
+            dest += os.path.basename(src)
+        say(f"pushing {src} ({len(data) / 1024:.0f} KB) → {dest}")
+        G.write_file(dest, data, progress=True)
+    print(dest)
+    return 0
+
+
+def safe_extract(tar_bytes, dest):
+    with tarfile.open(fileobj=io.BytesIO(tar_bytes)) as t:
+        for m in t.getmembers():
+            target = os.path.realpath(os.path.join(dest, m.name))
+            if not (target == os.path.realpath(dest) or target.startswith(os.path.realpath(dest) + os.sep)):
+                die(f"refusing {m.name!r}: outside {dest}")
+            if m.isdir():
+                os.makedirs(target, exist_ok=True)
+            elif m.isfile():
+                os.makedirs(os.path.dirname(target), exist_ok=True)
+                with t.extractfile(m) as fsrc, open(target, "wb") as fdst:
+                    fdst.write(fsrc.read())
+
+
+def cmd_pull(a):
+    src = remote_path(a.src)
+    dest = a.dest or "."
+    _, st = G.run_ps(f"if (Test-Path -LiteralPath {ps_quote(src)} -PathType Container) {{ 'dir' }} "
+                     f"elseif (Test-Path -LiteralPath {ps_quote(src)}) {{ 'file' }} else {{ 'none' }}", timeout=60)
+    kind = base64.b64decode(st.get("out-data", "")).decode(errors="replace").strip()
+    if kind == "none":
+        die(f"no such path in the guest: {src}")
+    name = src.rstrip("\\").rsplit("\\", 1)[-1]
+    if kind == "dir":
+        tmp = f"C:\\Windows\\Temp\\win-cli-{rnd.token_hex(4)}.tar"
+        _, st = G.run_ps(f"tar.exe -cf {ps_quote(tmp)} -C {ps_quote(src)} .; exit $LASTEXITCODE", timeout=600)
+        if print_result(st):
+            return 1
+        data = G.read_file(tmp, progress=True)
+        G.spawn("cmd.exe", ["/c", "del", "/q", tmp])
+        out = os.path.join(dest, name) if os.path.isdir(dest) else dest
+        os.makedirs(out, exist_ok=True)
+        safe_extract(data, out)
+    else:
+        data = G.read_file(src, progress=True)
+        out = os.path.join(dest, name) if os.path.isdir(dest) else dest
+        with open(out, "wb") as f:
+            f.write(data)
+    say(f"{src} → {out} ({len(data) / 1024:.0f} KB)")
+    print(os.path.abspath(out))
+    return 0
+
+
+def cmd_screenshot(a):
+    data = G.screenshot()
+    size = png_size(data)
+    if size:
+        remember_size(size)
+    if a.out:
+        out = a.out
+    else:
+        base = os.path.join(os.environ.get("WORKSPACE_SCRATCH", tempfile.gettempdir()), "win")
+        os.makedirs(base, exist_ok=True)
+        out = os.path.join(base, time.strftime("screen-%Y%m%d-%H%M%S.png"))
+    os.makedirs(os.path.dirname(os.path.abspath(out)), exist_ok=True)
+    if a.scale != 1.0 or a.crop:
+        try:
+            from PIL import Image
+        except ImportError:
+            die("--scale/--crop need Pillow (python3-pil)")
+        im = Image.open(io.BytesIO(data))
+        if a.crop:
+            x, y, w, h = (int(v) for v in a.crop.split(","))
+            im = im.crop((x, y, x + w, y + h))
+        if a.scale != 1.0:
+            im = im.resize((max(1, int(im.width * a.scale)), max(1, int(im.height * a.scale))))
+        im.save(out)
+    else:
+        with open(out, "wb") as f:
+            f.write(data)
+    if size:
+        say(f"{size[0]}x{size[1]} screen" + (f", saved at {a.scale:g}x" if a.scale != 1.0 else "") +
+            "; click coordinates are in full-size screen pixels")
+    print(os.path.abspath(out))
+    return 0
+
+
+def cmd_click(a):
+    acquire_input(a.force)
+    evs = pointer_events(a.x, a.y, screen_size())
+    button = "right" if a.right else "middle" if a.middle else "left"
+    cmds = [{"execute": "input-send-event", "arguments": {"events": evs}}]
+    for _ in range(2 if a.double else 1):
+        cmds.append({"execute": "input-send-event", "arguments": {"events": button_events(button, True)}})
+        cmds.append({"execute": "input-send-event", "arguments": {"events": button_events(button, False)}})
+    G.monitor(cmds)
+    return 0
+
+
+def cmd_move(a):
+    acquire_input(a.force)
+    G.monitor([{"execute": "input-send-event", "arguments": {"events": pointer_events(a.x, a.y, screen_size())}}])
+    return 0
+
+
+def cmd_drag(a):
+    acquire_input(a.force)
+    size = screen_size()
+    steps = 10
+    cmds = [{"execute": "input-send-event", "arguments": {"events": pointer_events(a.x1, a.y1, size)}},
+            {"execute": "input-send-event", "arguments": {"events": button_events("left", True)}}]
+    for i in range(1, steps + 1):
+        x = a.x1 + (a.x2 - a.x1) * i // steps
+        y = a.y1 + (a.y2 - a.y1) * i // steps
+        cmds.append({"execute": "input-send-event", "arguments": {"events": pointer_events(x, y, size)}})
+    cmds.append({"execute": "input-send-event", "arguments": {"events": button_events("left", False)}})
+    G.monitor(cmds)
+    return 0
+
+
+def cmd_scroll(a):
+    acquire_input(a.force)
+    cmds = []
+    if a.at:
+        cmds.append({"execute": "input-send-event", "arguments": {"events": pointer_events(a.at[0], a.at[1], screen_size())}})
+    button = "wheel-down" if a.amount > 0 else "wheel-up"
+    for _ in range(abs(a.amount)):
+        cmds.append({"execute": "input-send-event", "arguments": {"events": button_events(button, True)}})
+        cmds.append({"execute": "input-send-event", "arguments": {"events": button_events(button, False)}})
+    G.monitor(cmds)
+    return 0
+
+
+def cmd_type(a):
+    text = " ".join(a.text) if a.text else sys.stdin.read()
+    if a.enter:
+        text += "\n"
+    acquire_input(a.force)
+    if a.paste:
+        b64 = base64.b64encode(text.encode()).decode()
+        inner = f"Set-Clipboard -Value ([Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('{b64}')))"
+        _, st = G.run_ps(user_task_script(inner, console_user(), wait=True, timeout=30), timeout=60)
+        if print_result(st):
+            return 1
+        G.monitor([{"execute": "input-send-event", "arguments": {"events": combo_events("ctrl+v")}}])
+        return 0
+    try:
+        evs = text_events(text)
+    except ValueError as e:
+        die(str(e))
+    G.monitor([{"execute": "input-send-event", "arguments": {"events": e}} for e in evs])
+    return 0
+
+
+def cmd_key(a):
+    acquire_input(a.force)
+    try:
+        cmds = [{"execute": "input-send-event", "arguments": {"events": combo_events(k)}} for k in a.keys]
+    except ValueError as e:
+        die(str(e))
+    G.monitor(cmds)
+    return 0
+
+
+def cmd_lock(a):
+    acquire_input(a.force)
+    say(f"holding {LEASE} as {holder_id()} for {LEASE_SECONDS // 60} min (each input command renews it)")
+    return 0
+
+
+def cmd_unlock(a):
+    me = holder_id()
+    r = kubectl("get", "lease", LEASE, "-o", "json", check=False)
+    if r.returncode != 0:
+        say("no lease")
+        return 0
+    who = json.loads(r.stdout).get("spec", {}).get("holderIdentity")
+    if who != me and not a.force:
+        die(f"the lease is held by {who}, not this session (--force to clear it anyway)")
+    kubectl("delete", "lease", LEASE)
+    say("released")
+    return 0
+
+
+def cmd_info(a):
+    r = kubectl("get", "vm", VM, "-o", "json", check=False)
+    if r.returncode != 0:
+        die(f"no VirtualMachine {NS}/{VM}")
+    vm = json.loads(r.stdout)
+    print(f"vm:      {NS}/{VM}  {vm.get('status', {}).get('printableStatus', '?')}")
+    vmi_r = kubectl("get", "vmi", VM, "-o", "json", check=False)
+    if vmi_r.returncode != 0:
+        return 0
+    vmi = json.loads(vmi_r.stdout)
+    st = vmi.get("status", {})
+    ifs = st.get("interfaces") or [{}]
+    print(f"node:    {st.get('nodeName', '?')}   pod ip {ifs[0].get('ipAddress', '?')}   launcher {G.pod}")
+    try:
+        osinfo = G.agent({"execute": "guest-get-osinfo"}, timeout=10) or {}
+        users = G.agent({"execute": "guest-get-users"}, timeout=10) or []
+        print(f"os:      {osinfo.get('version', '?')} build {osinfo.get('kernel-release', '?')}")
+        print("users:   " + (", ".join(f"{u.get('domain', '')}\\{u['user']}" for u in users) or "nobody logged in"))
+    except AgentError:
+        print("agent:   not answering (still booting?)")
+    w, h = screen_size(fresh=True)
+    print(f"screen:  {w}x{h}")
+    lr = kubectl("get", "lease", LEASE, "-o", "json", check=False)
+    if lr.returncode == 0:
+        verdict, who, age = lease_verdict(json.loads(lr.stdout), holder_id(), time.time())
+        mine = " (this session)" if who == holder_id() else ""
+        stale = " — expired" if verdict == "take" and who and who != holder_id() else ""
+        print(f"input:   leased to {who}{mine}, last input {int(age or 0)}s ago{stale}")
+    else:
+        print("input:   free")
+    return 0
+
+
+def subresource(verb):
+    path = f"/apis/subresources.kubevirt.io/v1/namespaces/{NS}/virtualmachines/{VM}/{verb}"
+    r = subprocess.run(["kubectl", "replace", "--raw", path, "-f", "-"], input="{}", capture_output=True, text=True)
+    if r.returncode != 0:
+        die(f"{verb}: {r.stderr.strip()}", 125)
+
+
+def cmd_power(a):
+    if a.cmd in ("stop", "restart") and not a.yes:
+        r = kubectl("get", "lease", LEASE, "-o", "json", check=False)
+        if r.returncode == 0:
+            v, who, _ = lease_verdict(json.loads(r.stdout), holder_id(), time.time())
+            if v == "refuse":
+                die(f"{who} is driving the desktop; --yes to {a.cmd} anyway")
+    subresource(a.cmd)
+    say(f"{a.cmd} requested")
+    return 0
+
+
+def main(argv=None):
+    p = argparse.ArgumentParser(prog="win", description=__doc__.split("\n\n")[0],
+                                formatter_class=argparse.RawDescriptionHelpFormatter, epilog=__doc__)
+    sub = p.add_subparsers(dest="cmd", required=True)
+
+    def force(sp):
+        sp.add_argument("--force", action="store_true", help="take the input lease from another session")
+
+    s = sub.add_parser("ps", help="run PowerShell (SYSTEM, or --user)")
+    s.add_argument("command", nargs="*")
+    s.add_argument("-f", "--file")
+    s.add_argument("--user", action="store_true", help="as the logged-in user, in their session")
+    s.add_argument("--timeout", type=int, default=600)
+    s.add_argument("--detach", action="store_true")
+    s.set_defaults(fn=cmd_ps)
+    s = sub.add_parser("exec", help="run a program directly")
+    s.add_argument("argv", nargs=argparse.REMAINDER)
+    s.add_argument("--timeout", type=int, default=600)
+    s.add_argument("--detach", action="store_true")
+    s.set_defaults(fn=cmd_exec)
+    s = sub.add_parser("wait", help="collect a detached command")
+    s.add_argument("pid", type=int)
+    s.add_argument("--timeout", type=int, default=600)
+    s.set_defaults(fn=cmd_wait)
+    s = sub.add_parser("open", help="start a GUI program on the desktop")
+    s.add_argument("argv", nargs="+")
+    s.set_defaults(fn=cmd_open)
+    s = sub.add_parser("push", help="copy a file or directory into the guest")
+    s.add_argument("src")
+    s.add_argument("dest", nargs="?")
+    s.set_defaults(fn=cmd_push)
+    s = sub.add_parser("pull", help="copy a file or directory out of the guest")
+    s.add_argument("src")
+    s.add_argument("dest", nargs="?")
+    s.set_defaults(fn=cmd_pull)
+    s = sub.add_parser("screenshot", aliases=["shot"], help="save the screen as PNG")
+    s.add_argument("-o", "--out")
+    s.add_argument("--scale", type=float, default=1.0)
+    s.add_argument("--crop", metavar="X,Y,W,H")
+    s.set_defaults(fn=cmd_screenshot)
+    s = sub.add_parser("click", help="click at screen coordinates")
+    s.add_argument("x", type=int)
+    s.add_argument("y", type=int)
+    s.add_argument("--right", action="store_true")
+    s.add_argument("--middle", action="store_true")
+    s.add_argument("--double", action="store_true")
+    force(s)
+    s.set_defaults(fn=cmd_click)
+    s = sub.add_parser("move", help="move the pointer")
+    s.add_argument("x", type=int)
+    s.add_argument("y", type=int)
+    force(s)
+    s.set_defaults(fn=cmd_move)
+    s = sub.add_parser("drag", help="left-drag from one point to another")
+    for n in ("x1", "y1", "x2", "y2"):
+        s.add_argument(n, type=int)
+    force(s)
+    s.set_defaults(fn=cmd_drag)
+    s = sub.add_parser("scroll", help="wheel N notches (positive = down)")
+    s.add_argument("amount", type=int)
+    s.add_argument("--at", nargs=2, type=int, metavar=("X", "Y"))
+    force(s)
+    s.set_defaults(fn=cmd_scroll)
+    s = sub.add_parser("type", help="type text")
+    s.add_argument("text", nargs="*")
+    s.add_argument("--enter", action="store_true", help="press Enter after")
+    s.add_argument("--paste", action="store_true", help="put it on the user's clipboard and Ctrl+V (any text)")
+    force(s)
+    s.set_defaults(fn=cmd_type)
+    s = sub.add_parser("key", help="press keys or combos, e.g. ctrl+alt+delete win+r enter")
+    s.add_argument("keys", nargs="+")
+    force(s)
+    s.set_defaults(fn=cmd_key)
+    s = sub.add_parser("lock", help="take the input lease")
+    force(s)
+    s.set_defaults(fn=cmd_lock)
+    s = sub.add_parser("unlock", help="release the input lease")
+    force(s)
+    s.set_defaults(fn=cmd_unlock)
+    sub.add_parser("info", help="state, users, screen, lease").set_defaults(fn=cmd_info)
+    for verb in ("start", "stop", "restart"):
+        s = sub.add_parser(verb, help=f"{verb} the VM")
+        s.add_argument("--yes", action="store_true")
+        s.set_defaults(fn=cmd_power)
+
+    a = p.parse_args(argv)
+    if getattr(a, "argv", None) and a.argv[:1] == ["--"]:
+        a.argv = a.argv[1:]
+    try:
+        return a.fn(a)
+    except ValueError as e:
+        die(str(e))
+    except subprocess.TimeoutExpired:
+        die("timed out talking to the VM", 124)
+    except AgentError as e:
+        die(f"guest: {e}", 125)
+
+
+if __name__ == "__main__":
+    sys.exit(main())

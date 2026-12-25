@@ -35,7 +35,9 @@ DEVDB_CLI="${HERE}/dev-db-cli"
 PREVIEW_CLI="${HERE}/preview-cli"
 cp "${ROOT}/dev/devdb/dev-db" "$DEVDB_CLI"
 cp "${ROOT}/dev/preview/preview" "$PREVIEW_CLI"
-trap 'rm -f "$CLI" "$BLENDER_CLI" "$DEVDB_CLI" "$PREVIEW_CLI"' EXIT INT TERM
+WIN_CLI="${HERE}/win-cli"
+cp "${ROOT}/dev/win11/win" "$WIN_CLI"
+trap 'rm -f "$CLI" "$BLENDER_CLI" "$DEVDB_CLI" "$PREVIEW_CLI" "$WIN_CLI"' EXIT INT TERM
 
 if command -v docker >/dev/null && docker info >/dev/null 2>&1; then
   echo "==> Building ${IMAGE} (docker)"
