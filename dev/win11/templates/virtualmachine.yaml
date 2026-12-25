@@ -21,7 +21,8 @@ spec:
     spec:
       architecture: amd64
       terminationGracePeriodSeconds: {{ .Values.vm.terminationGracePeriodSeconds }}
-      evictionStrategy: {{ .Values.vm.evictionStrategy }}
+      {{- /* A passed-through GPU pins the VM to node5 and rules out migration. */}}
+      evictionStrategy: {{ ternary .Values.gpu.evictionStrategy .Values.vm.evictionStrategy .Values.gpu.enabled }}
 
       domain:
         {{- /*
@@ -176,6 +177,17 @@ spec:
             - name: tablet
               type: tablet
               bus: usb
+
+          {{- if .Values.gpu.enabled }}
+          {{- /*
+            Node5's slot GPU over VFIO. Requesting the resource is also what
+            places the VM: only node5 advertises it. The emulated VGA adapter
+            stays, so the VNC console still works before the NVIDIA driver is
+            installed.
+          */}}
+          hostDevices:
+            {{- toYaml .Values.gpu.devices | nindent 12 }}
+          {{- end }}
 
       networks:
         - name: default
