@@ -230,10 +230,11 @@ PY
 # ---------------------------------------------------------------------------
 # 4. Does the real binary accept it?
 # ---------------------------------------------------------------------------
-IMAGE="$(python3 -c "
-import sys, yaml
+# The squid Deployment by name: the ipv6 relay is a second Deployment.
+IMAGE="$(RELEASE="$RELEASE" python3 -c "
+import os, sys, yaml
 for d in yaml.safe_load_all(sys.stdin):
-    if d and d.get('kind') == 'Deployment':
+    if d and d.get('kind') == 'Deployment' and d['metadata']['name'] == os.environ['RELEASE']:
         print(d['spec']['template']['spec']['containers'][0]['image'])
 " <<<"$RENDERED")"
 
@@ -292,6 +293,9 @@ helm upgrade --install "$RELEASE" "$HERE" -n "$NAMESPACE" "${VALUE_ARGS[@]}" -f 
 
 echo "==> Waiting for rollout"
 $K rollout status "deployment/${RELEASE}" --timeout=180s
+if $K get "deployment/${RELEASE}-ipv6-relay" >/dev/null 2>&1; then
+  $K rollout status "deployment/${RELEASE}-ipv6-relay" --timeout=180s
+fi
 
 # ---------------------------------------------------------------------------
 # 6. Prove a request actually gets out
