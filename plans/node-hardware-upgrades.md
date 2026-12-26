@@ -96,10 +96,15 @@ is 4.9 TiB. Kubernetes holds 12.6 TiB of static claims on it, including 17
 restic repositories at a nominal 500 GiB each, plus democratic-csi volumes
 (1.5 TiB iSCSI, 0.4 TiB NFS). Claim sizes are not quotas.
 
-The drive count, vdev layout, free bays and drive ages are **not recorded in
-this repo**. Reading them from the TrueNAS API with democratic-csi's key was
-blocked in the planning session. The owner should supply them, or approve that
-read, before the NAS section can be finished.
+**Layout (from the owner, 2026-12-26): one vdev of 8× 28 TB drives in RAIDZ2.**
+That is 224 TB raw. Six data disks give about 153 TiB before ZFS overhead, which
+fits the ~138 TiB the share reports. Any two drives can fail without data loss.
+A 28 TB resilver takes days, and a third failure during one would lose the pool.
+Free bays, drive ages and the TrueNAS version are still unrecorded.
+
+At 87 TiB used, the pool reaches 75% at about 103 TiB (16 TiB from now) and 80%
+at about 110 TiB (23 TiB from now). No growth rate is recorded. Read one from
+TrueNAS's pool usage history before setting a date.
 
 ### Upgrades, in order
 
@@ -118,11 +123,21 @@ read, before the NAS section can be finished.
    It changes that plan's "no new hardware" premise, so it is the owner's
    decision. Nodes 4–6 already hold most of the free space. Base, 1 and 6 also
    seem to have room for one more drive, which would even out a parity layout.
-4. **NAS: no purchase yet.** At 63% there is headroom. Set a trigger: plan
-   expansion at 75%, and expand before 80%, which is where ZFS starts to slow
-   down. Choose how to expand (wider RAIDZ, a new vdev, or larger drives) once
-   the layout is known. Offsite backup was declined on cost grounds. This plan
-   does not reopen that.
+4. **NAS: buy one 28 TB drive now as a cold spare. Expand at 75%.** With 28 TB
+   drives and no spare, a failure means days of shipping plus days of resilver,
+   all with only one drive's worth of redundancy left. A spare on the shelf
+   removes the shipping wait. Plan the expansion at 75% and finish it before
+   80%, where ZFS allocation starts to slow down. The options, cheapest first:
+
+   | Route | Gain | Needs | Catch |
+   |---|---|---|---|
+   | **RAIDZ expansion: add a 9th disk to the vdev** | about +25 TiB per disk | a free bay; TrueNAS 24.10 or later (OpenZFS 2.3) | Existing data keeps the 6+2 ratio until it is rewritten, so the gain shows up slowly. The expansion itself takes days. You can't go back to fewer disks. |
+   | **Replace all 8 drives with larger ones** | the size difference × 6 | no bays | Eight resilvers of days each, and no gain until the last one finishes |
+   | **Second 8-disk RAIDZ2 vdev** | about +138 TiB | 8 free bays or a disk shelf | The cost of 8 drives. The pool can then never drop the second vdev |
+
+   With a free bay, RAIDZ expansion fits best: the cold spare becomes the 9th
+   disk, and a new spare replaces it on the shelf. Offsite backup was declined
+   on cost grounds. This plan does not reopen that.
 
 Not worth buying:
 
@@ -157,8 +172,8 @@ Do RAM and disk for a node in **one visit**: one drain, one power-off.
 
 ## Open questions for the owner
 
-- NAS drive count, vdev layout, free bays and drive ages. Provide them, or
-  approve a read-only TrueNAS API query.
+- NAS free bays, drive ages, TrueNAS version and growth rate. These decide
+  whether RAIDZ expansion is available and when the 75% trigger arrives.
 - Whether new drives may feed the distributed storage pilot (upgrade 3 above).
 - Budget. RAM prices rose sharply in 2026, so check current prices before
   choosing between 48 GB and 64 GB sticks.
