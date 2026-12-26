@@ -47,9 +47,15 @@ affinity:
 resources:
   # ~15.5 s a photo on 8 cores in the probe. The CPU limit keeps decode off
   # the cores the Postgres replica on zachd-ubuntu-5 needs.
+  #
+  # Memory is requested well under its ~8Gi resident on purpose (owner's call,
+  # 2026-12-26): every big node's requests sat at 90-96% while use was 51-78%,
+  # so this runs on real slack. Under memory pressure it is the first pod
+  # killed, which spares the replica, and Talaria's reader puts its lots back
+  # in the queue until the server returns.
   requests:
     cpu: "8"
-    memory: 8Gi
+    memory: 2Gi
   limits:
     cpu: "12"
     memory: 14Gi
