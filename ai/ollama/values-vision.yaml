@@ -1,0 +1,61 @@
+# Second release of this chart, `ollama-vision`: the vision model that reads
+# game titles off Talaria's lot photos (talaria #334). Layered over
+# values.yaml by upgrade-vision.sh. It has its own instance because the main
+# release holds one model at a time, and swapping qwen3 out for every photo
+# would stall Talaria's text enrichment.
+#
+# In-cluster only: no ingress, so no basic-auth gate and no public host. The
+# chart's NetworkPolicy already admits Talaria's general-worker, which runs
+# tasks.read_lot_photos.
+
+ollama:
+  # The model never leaves: the queue keeps it busy around the clock.
+  keepAlive: "-1"
+  maxLoadedModels: 1
+  # One read at a time; a second slot only halves each one's speed on CPU.
+  numParallel: 1
+  # A 1024px photo is ~1.3k image tokens plus a short prompt and reply.
+  contextLength: 4096
+  promptCacheMiB: 0
+  models:
+    - qwen2.5vl:7b
+
+persistence:
+  size: 20Gi
+
+ingress:
+  enabled: false
+
+# zachd-ubuntu-5 (32 threads) was ~7% busy on 2026-12-26 and ran the probe;
+# zachd-ubuntu-6 (16 threads) is the fallback.
+affinity:
+  nodeAffinity:
+    preferredDuringSchedulingIgnoredDuringExecution:
+      - weight: 100
+        preference:
+          matchExpressions:
+            - key: kubernetes.io/hostname
+              operator: In
+              values: [zachd-ubuntu-5]
+      - weight: 90
+        preference:
+          matchExpressions:
+            - key: kubernetes.io/hostname
+              operator: In
+              values: [zachd-ubuntu-6]
+
+resources:
+  # ~15.5 s a photo on 8 cores in the probe. The CPU limit keeps decode off
+  # the cores the Postgres replica on zachd-ubuntu-5 needs.
+  #
+  # Memory is requested well under its ~8Gi resident on purpose (owner's call,
+  # 2026-12-26): every big node's requests sat at 90-96% while use was 51-78%,
+  # so this runs on real slack. Under memory pressure it is the first pod
+  # killed, which spares the replica, and Talaria's reader puts its lots back
+  # in the queue until the server returns.
+  requests:
+    cpu: "8"
+    memory: 2Gi
+  limits:
+    cpu: "12"
+    memory: 14Gi

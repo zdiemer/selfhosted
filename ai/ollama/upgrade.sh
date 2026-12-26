@@ -16,6 +16,8 @@ RELEASE="${RELEASE:-ollama}"
 NAMESPACE="${NAMESPACE:-ai}"
 HERE="$(cd "$(dirname "$0")" && pwd)"
 VALUES="${HERE}/values.yaml"
+# A second release layers its own values over these (upgrade-vision.sh).
+OVERLAY="${OVERLAY:-}"
 # Secrets are resolved from 1Password into memory for the life of this run and
 # never written to a disk. Each helm call spells out its own `-f <(sv_fd)`:
 # that fd is a pipe, readable once, so a shared one would hand the second
@@ -32,12 +34,19 @@ kubectl get namespace "$NAMESPACE" >/dev/null 2>&1 || kubectl create namespace "
 
 echo "==> helm upgrade --install ${RELEASE} ${HERE} -n ${NAMESPACE}"
 helm upgrade --install "$RELEASE" "$HERE" -n "$NAMESPACE" \
-  -f "$VALUES" -f <(sv_fd) --cleanup-on-fail
+  -f "$VALUES" ${OVERLAY:+-f "$OVERLAY"} -f <(sv_fd) --cleanup-on-fail
 
 # Recreate strategy + a ~1.5GB image on first install: the old pod must die and
 # the new one pull before anything is Ready, hence the generous timeout.
 echo "==> Waiting for ${RELEASE} rollout"
 $K rollout status "deployment/${RELEASE}" --timeout=600s
+
+# Without an ingress there is no gate to check: ask the server itself.
+if ! $K get ingress "$RELEASE" >/dev/null 2>&1; then
+  echo "==> No ingress (in-cluster release); models on the volume"
+  $K exec "deployment/${RELEASE}" -- ollama list
+  exit 0
+fi
 
 # Hitting the public URL is the check that matters. A ClusterIP curl passes
 # just as happily when the ingress is wrong, the cert is stale, or the
