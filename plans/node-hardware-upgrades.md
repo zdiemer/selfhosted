@@ -1,0 +1,169 @@
+# Node RAM and storage upgrades
+
+Status: plan only. Nothing has been bought or installed, and no prices have been
+researched. Measured read-only on 2026-12-26 with DMI tables, `lsblk`, `df`,
+`kubectl top` and pod memory requests. Node names omit the `zachd-ubuntu`
+prefix; "base" means `zachd-ubuntu` itself.
+
+The goal is to spend only where the cluster will use the extra capacity right
+away. RAM helps on a node whose pods have already reserved most of its memory.
+That reservation (pod memory requests) decides where new pods can be scheduled,
+not current usage. Storage helps where a disk is close to full, or where an
+empty slot can give the [distributed storage plan](distributed-node-storage.md)
+a raw device without repartitioning a root disk.
+
+## RAM
+
+### Measured
+
+"Reserved" is the sum of running pods' memory requests. "Allocatable" is what
+the kubelet offers after its own reservations.
+
+| Node | Machine, CPU | Installed | Slots | Reserved / allocatable | In use |
+|---|---|---|---|---:|---:|
+| base | HP ProDesk 400 G2 Mini, i3-6100T (4 threads) | 1× 16 GB DDR4-2133 SODIMM | 1 of 2 free | 5.0 / 14.8 GiB | 6.4 GiB |
+| 1 | Lenovo ThinkCentre M725s, Ryzen 3 PRO 2200G (4 cores) | 8 + 16 + 16 GB DDR4-2667 DIMM | 1 of 4 free | 30.0 / 36.9 GiB | 21.4 GiB |
+| 2 | Mac mini 2018, i7-8700B (12 threads) | 2× 16 GB DDR4-2667 SODIMM | full | 21.7 / 28.9 GiB | 17.8 GiB |
+| 3 | HP EliteDesk 800 G4 DM, i5-8500T (6 cores) | 2× 16 GB DDR4-2400 SODIMM | full | **27.7 / 28.9 GiB** | 25.5 GiB |
+| 4 | Minisforum MS-01, i9-13900H (20 threads) | 2× 16 GB DDR5-5600 SODIMM | full | **27.4 / 28.8 GiB** | 19.0 GiB |
+| 5 | Minisforum MS-A2, Ryzen 9 9955HX (32 threads) | 32 GB DDR5-5600 + 32 GB DDR5-4800 SODIMM | full | **51.6 / 58.2 GiB** | 46.3 GiB |
+| 6 | Getorli GT103, Ryzen 7 6800H | 32 GB LPDDR5, soldered | — | 23.1 / 25.9 GiB | 10.0 GiB |
+| laptop | Dell XPS 13 9350 | 8 GB LPDDR3, soldered | — | 0.7 / 6.4 GiB | 1.0 GiB |
+| laptop-2 | Dell Latitude E7250 | 1× 8 GB DDR3L | 1 of 2 free, max 16 GB | 4.7 / 6.4 GiB | 1.5 GiB |
+| laptop-6 | Dell Latitude 3190 | 8 GB DDR4, the maximum | — | 2.2 / 5.8 GiB | 3.1 GiB |
+
+The DMI "Maximum Capacity" values are often wrong: the Mac mini reports 32 GB
+but Apple supports 64 GB, and the MS-A2 reports 256 GB. Treat the figures
+below as targets to confirm, not as guarantees.
+
+### Upgrades, in order
+
+1. **ubuntu-3: 2× 32 GB DDR4-2666 SODIMM → 64 GB.** The most urgent. It is 96%
+   reserved, and on 2026-12-24 it ran out of memory, the OOM killer took dbus,
+   and it lost its DHCP lease. It is also an etcd member and the Talaria
+   Postgres primary. HP's official limit is 32 GB, but these Intel 8th-gen
+   chips commonly accept 32 GB sticks. Buy from a seller with easy returns.
+2. **ubuntu-4: 2× 48 GB DDR5-5600 SODIMM → 96 GB** (or 2× 32 GB → 64 GB). It is
+   95% reserved, yet its 20 threads average about a third busy. It has the most
+   CPU per GiB going unused. 96 GB on the MS-01 comes from owner reports, not
+   the spec sheet.
+3. **ubuntu-5: a matched 2× 48 GB or 2× 64 GB DDR5-5600 kit → 96 or 128 GB.**
+   It is 89% reserved, and the planned GPU VMs
+   ([PR #217](https://github.com/zdiemer/selfhosted/pull/217)) will run here. The
+   current sticks don't match, so both run at 4800 MT/s. A matched kit fixes
+   that too. 128 GB comes from owner reports.
+4. **ubuntu-1: 2× 16 GB DDR4 DIMM, replacing the 8 GB → 4× 16 = 64 GB.** The
+   cheapest upgrade. It is 81% reserved. Today the channels are unbalanced (24
+   GB and 16 GB). With 4 cores it can't run many more pods, but memory-heavy
+   ones benefit.
+
+Not worth buying:
+
+- **base**: not short of memory. A second 16 GB stick would only make it
+  dual-channel.
+- **ubuntu-2**: 64 GB works, but it means removing the logic board from the
+  node prone to silent lockups.
+- **laptop-2**: an 8 GB DDR3L stick is about $10, but the node barely uses what
+  it has.
+- **ubuntu-6 and laptop**: soldered.
+- **laptop-6**: already at its 8 GB maximum. Its open item is replacing the bad
+  stick, tracked separately (issue #169).
+
+## Storage
+
+### Measured
+
+| Node | Disks | Root filesystem | Free bays or slots | Pressure |
+|---|---|---|---|---|
+| base | Micron 1100 256 GB SATA | 38% used, 139 GB free | firmware lists an x4 slot (`Slot2 / X4PCIEXP`) as available, probably the M.2. Check | low |
+| 1 | WD Green 120 GB SATA (root) + PNY CS900 250 GB SATA (local-path, 17% used) | **83% used, 19 GB free** | M.2 slot `U3700` available. Firmware calls it x1; confirm the real link width | **high** |
+| 2 | Apple 128 GB NVMe, soldered | 76% used, 26 GB free | none. Thunderbolt 3 external only | medium |
+| 3 | KIOXIA 512 GB NVMe (root) + GVY 1 TB NVMe (Talaria Postgres, 42% used) | 38% used | both M.2 slots in use | low |
+| 4 | Crucial 1 TB NVMe | 44% used, 493 GB free | the MS-01 has three M.2 slots; one is used | low |
+| 5 | Kingston 1 TB NVMe | 58% used, 374 GB free | the MS-A2 has three M.2 slots; one is used | medium. VM, vmlab and GPU-VM work lands here |
+| 6 | GVY 1 TB NVMe | 46% used | unknown. Check when the case is open | low |
+| laptop | Samsung 128 GB M.2 SATA | 32% used | the drive is replaceable | low |
+| laptop-2 | Samsung 256 GB mSATA | 76% used, 56 GB free | — | low (lightly scheduled) |
+| laptop-6 | KIOXIA 128 GB NVMe | 42% used | — | low |
+
+The MS-01 and MS-A2 slot counts come from their published specs. The other
+free-slot claims come from DMI slot tables, which may be wrong. Confirm them
+when each case is open.
+
+**NAS (`vault` pool on TrueNAS, 192.168.4.36).** `df` through the SMB share
+reports about 138 TiB, with 87 TiB used and 51 TiB free (63%). The media dataset
+is 4.9 TiB. Kubernetes holds 12.6 TiB of static claims on it, including 17
+restic repositories at a nominal 500 GiB each, plus democratic-csi volumes
+(1.5 TiB iSCSI, 0.4 TiB NFS). Claim sizes are not quotas.
+
+The drive count, vdev layout, free bays and drive ages are **not recorded in
+this repo**. Reading them from the TrueNAS API with democratic-csi's key was
+blocked in the planning session. The owner should supply them, or approve that
+read, before the NAS section can be finished.
+
+### Upgrades, in order
+
+1. **ubuntu-1 root disk.** Cheapest and most urgent. A 120 GB root disk at 83%
+   is a few image pulls from the kubelet's disk-pressure eviction. Either
+   clone the root onto a 500 GB–1 TB SSD, or put an NVMe in the free M.2 slot
+   and move `/var/lib/rancher` (container images, local-path) there. The second
+   option leaves the OS untouched.
+2. **ubuntu-5: a second NVMe, about 2 TB, in a free M.2 slot.** For VM and
+   scratch disks that don't belong on the NAS, and to keep the root disk out of
+   the way of guest writes.
+3. **ubuntu-4 (and ubuntu-5, if the pilot goes ahead): an empty NVMe as a raw
+   device for the distributed storage pilot.** That plan found that Rook/Ceph
+   needs raw devices, and that getting them from existing ext4 means
+   repartitioning root disks. A dedicated drive in an empty slot avoids that.
+   It changes that plan's "no new hardware" premise, so it is the owner's
+   decision. Nodes 4–6 already hold most of the free space. Base, 1 and 6 also
+   seem to have room for one more drive, which would even out a parity layout.
+4. **NAS: no purchase yet.** At 63% there is headroom. Set a trigger: plan
+   expansion at 75%, and expand before 80%, which is where ZFS starts to slow
+   down. Choose how to expand (wider RAIDZ, a new vdev, or larger drives) once
+   the layout is known. Offsite backup was declined on cost grounds. This plan
+   does not reopen that.
+
+Not worth buying:
+
+- **ubuntu-2**: soldered storage. Keep it lightly loaded and let image garbage
+  collection do its job, rather than hanging an external drive off it.
+- **Laptops**: low pressure. laptop-2 can be revisited if it gets heavier work.
+
+## Doing the work
+
+Do RAM and disk for a node in **one visit**: one drain, one power-off.
+
+- **One node at a time.** Base, 3 and 5 are the three etcd members. Before
+  each one, check that the other two are healthy.
+- **ubuntu-3 and ubuntu-5 hold the Talaria Postgres primary and standby** on
+  local disks. Coordinate with [the failover plan](talaria-postgres-failover.md).
+  Until automatic failover exists, taking ubuntu-3 down stops Talaria writes.
+- **ubuntu-5 hosts `win11`.** It can live-migrate only to another AMD node
+  (1 or 6), or not at all once the GPU is attached. Stop it first if needed.
+- **Drain with `scripts/k3s`.** Local-path pods will not move. List them first:
+  BuildKit cache on 4, Steam on 6, vmlab on 5, Authelia on 2, Traefik and
+  Elasticsearch on 1.
+- **Test new RAM before uncordoning.** Run memtest86+ for at least one full
+  pass. laptop-6's bad DRAM went unnoticed for weeks and was only caught by its
+  symptoms.
+- **Verify after boot:**
+  - `dmidecode -t 17` shows the new sizes and the expected speed. ubuntu-5
+    should report 5600 MT/s.
+  - The node's allocatable memory has risen.
+  - New disks show up in `lsblk` with SMART data available.
+- Record the new layout in the node's README section under `scripts/k3s/`,
+  and update the inventory in the distributed storage plan.
+
+## Open questions for the owner
+
+- NAS drive count, vdev layout, free bays and drive ages. Provide them, or
+  approve a read-only TrueNAS API query.
+- Whether new drives may feed the distributed storage pilot (upgrade 3 above).
+- Budget. RAM prices rose sharply in 2026, so check current prices before
+  choosing between 48 GB and 64 GB sticks.
+
+Done when the upgraded nodes report their new capacity, pass memtest and
+storage checks, and the inventories here and in the distributed storage plan
+match the hardware. Then move the per-node facts into `scripts/k3s/README.md`
+and delete this file.
