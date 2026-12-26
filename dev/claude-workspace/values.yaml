@@ -212,7 +212,9 @@ image:
   # v54: mid-turn steering from the phone. Happy (happy-steer/) and the
   #      Signal/WhatsApp gateway hand a message sent during a turn to Claude,
   #      which reads it at its next tool call.
-  tag: "v54"
+  # v55: sleep guard (wait-guard/). A managed-settings.d hook refuses a
+  #      foreground `sleep` used to wait and names the native ways to wait.
+  tag: "v55"
   # Static tag, so always re-pull on pod (re)start to pick up rebuilds.
   pullPolicy: Always
 

@@ -186,6 +186,31 @@ win click 640 400 ; win type 'hello' --enter ; win key win+r
   else is using the guest make their commands fail; see
   `selfhosted/dev/win11/README.md` "Driving it from an agent".
 
+## Waiting: wait on the event, don't `sleep`
+
+A foreground `sleep` holds your turn while nothing happens, and the owner's
+next message (from the phone, Signal, or the terminal) can't land until it
+ends. Each thing you wait for has a way to wait on it directly:
+
+- **A background task you started** (`run_in_background`): you get a
+  completion notice when it exits. Don't sleep and then `tail` its output.
+- **CI**: `gh pr checks <n> --watch` or `gh run watch <id>`, with
+  `run_in_background: true`.
+- **Kubernetes**: `kubectl rollout status deploy/x --timeout=5m`, or
+  `kubectl wait --for=condition=Ready pod/x --timeout=5m`. Both return the
+  moment it's ready.
+- **Anything else** (a URL answering, a file appearing, a log line): use the
+  Monitor tool with an until-loop. It is deferred in these sessions, so load it
+  first with ToolSearch `select:Monitor`. Or run the loop itself with
+  `run_in_background: true`.
+- **Nothing to wait on**: end the turn. A notification or the owner will
+  bring you back.
+
+Short sleeps are fine for real backoff, like a retry pause. In the workspace
+pod a hook enforces this. It refuses a foreground `sleep` of 30 s or more, or
+10 s or more inside a loop, and its message lists the options above.
+Backgrounded commands are not checked.
+
 ## Deploying
 
 **Default: merge, then deploy.** Once your PR's CI is green, squash-merge it

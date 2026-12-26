@@ -1277,6 +1277,19 @@ instance is scoped to.
     disabled. Abrupt termination can skip this notice without disabling recovery.
   - Turn it off with `happy.daemon.enabled: false` (drops the container); the
     old manual `happy daemon start` from `/term` still works if you do.
+- **Sleep guard** (since v55, `wait-guard/`): a PreToolUse hook on Bash
+  refuses a foreground `sleep` of 30 s or more, or 10 s or more inside a
+  while/until/for loop. The refusal names the native way to wait (background
+  completion notices, `gh pr checks --watch`, `kubectl wait`, Monitor), and the
+  rule itself is "Waiting" in `docs/code-tree-CLAUDE.md`. The hook ships in the
+  image as `/etc/claude-code/managed-settings.d/50-sleep-guard.json`, so every
+  Claude session in the pod loads it (term, Happy, the gateway's headless runs)
+  and none can edit it. Claude Code merges that drop-in with any
+  `managed-settings.json`. That is why `managedSettings` mounts its file with
+  `subPath` instead of covering the whole directory, and rolls the pod on a
+  change through a checksum annotation. Backgrounded commands, other tools, and
+  sleeps whose length isn't a literal (`sleep "$n"`) pass. To retune it, edit
+  `LONG`/`LOOP` in `sleep-guard.py` and rebuild.
 - The chart holds no secrets at all, so `values.local.yaml` is just the
   ingress toggle. (The relay's master secret lives in `dev/happy-server`'s
   values.local.yaml, not here.)
