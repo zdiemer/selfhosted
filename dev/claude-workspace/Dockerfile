@@ -263,8 +263,16 @@ RUN python3 /tmp/patch-happy-steer.py /usr/local/lib/node_modules/happy \
 # wait on instead. Baked into the read-only rootfs so every Claude session in
 # the pod gets it (term, Happy, the gateway's headless runs) and none can edit
 # it. Claude Code merges managed-settings.d/*.json alongside managed-settings.json.
+# The directories come first: COPY --chmod applies its mode to the parent
+# directories it creates, and a 0644 /etc/claude-code (v55) hid the drop-in
+# from every session. The check fails the build if that ever comes back.
+RUN install -d -m 0755 /etc/claude-code/managed-settings.d /usr/local/libexec/claude-hooks
 COPY --chmod=0755 wait-guard/sleep-guard.py /usr/local/libexec/claude-hooks/sleep-guard.py
 COPY --chmod=0644 wait-guard/50-sleep-guard.json /etc/claude-code/managed-settings.d/50-sleep-guard.json
+RUN su node -s /bin/sh -c 'cat /etc/claude-code/managed-settings.d/50-sleep-guard.json >/dev/null \
+      && test -x /usr/local/libexec/claude-hooks/sleep-guard.py' \
+ && [ "$(stat -c %a /etc/claude-code)" = 755 ] \
+ && [ "$(stat -c %a /etc/claude-code/managed-settings.d)" = 755 ]
 
 # The messaging gateway (Signal/WhatsApp → headless claude, see gateway/ and
 # README "Messaging surface"). In-repo app baked into this image;

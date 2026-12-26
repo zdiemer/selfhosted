@@ -111,6 +111,12 @@ class SleepGuardTests(unittest.TestCase):
             "wait-guard/50-sleep-guard.json /etc/claude-code/managed-settings.d/",
             dockerfile,
         )
+        # COPY --chmod sets that mode on the parents it creates; v55 shipped a
+        # 0644 /etc/claude-code that no session could read.
+        self.assertLess(
+            dockerfile.index("install -d -m 0755 /etc/claude-code/managed-settings.d"),
+            dockerfile.index("wait-guard/50-sleep-guard.json"),
+        )
 
 
 if __name__ == "__main__":
