@@ -5,7 +5,7 @@
 # would stall Talaria's text enrichment.
 #
 # In-cluster only: no ingress, so no basic-auth gate and no public host. The
-# chart's NetworkPolicy already admits Talaria's general-worker, which runs
+# chart's NetworkPolicy already admits Talaria's enrich-worker, which runs
 # tasks.read_lot_photos.
 
 ollama:
