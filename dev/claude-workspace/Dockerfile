@@ -258,6 +258,14 @@ COPY happy-steer/patch-happy-steer.py /tmp/patch-happy-steer.py
 RUN python3 /tmp/patch-happy-steer.py /usr/local/lib/node_modules/happy \
  && rm /tmp/patch-happy-steer.py
 
+# Sleep guard (wait-guard/): a managed-settings drop-in with a PreToolUse hook
+# that refuses a foreground `sleep` used to wait, and tells the agent what to
+# wait on instead. Baked into the read-only rootfs so every Claude session in
+# the pod gets it (term, Happy, the gateway's headless runs) and none can edit
+# it. Claude Code merges managed-settings.d/*.json alongside managed-settings.json.
+COPY --chmod=0755 wait-guard/sleep-guard.py /usr/local/libexec/claude-hooks/sleep-guard.py
+COPY --chmod=0644 wait-guard/50-sleep-guard.json /etc/claude-code/managed-settings.d/50-sleep-guard.json
+
 # The messaging gateway (Signal/WhatsApp → headless claude, see gateway/ and
 # README "Messaging surface"). In-repo app baked into this image;
 # deps resolve at build time so the pod never runs a package install. Owned by
