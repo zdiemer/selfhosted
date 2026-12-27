@@ -121,8 +121,10 @@ resources:
   # cores average since start. At 10Gi/2 cores the scheduler saw ~3Gi free on
   # zachd-ubuntu-4 that this pod was holding, beside buildkit's 8Gi (whose
   # comment explains why that node's committed total must be honest). 13Gi is
-  # the steady footprint and still fits the node without preempting anything;
-  # the 16Gi limit covers the load peak.
+  # the steady footprint; the 16Gi limit covers the load peak. Booking it
+  # preempted one batch-worker Talaria browser-syncer off the node on deploy
+  # (2026-12-27), which rescheduled elsewhere within seconds: that slack was
+  # memory this pod was already using.
   requests:
     cpu: "4"
     memory: 13Gi
