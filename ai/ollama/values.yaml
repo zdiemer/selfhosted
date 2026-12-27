@@ -116,8 +116,15 @@ resources:
   # No CPU limit. Decode wants every core it can get, the node is otherwise
   # CPU-idle, and a limit here would turn burst throttling into visibly slower
   # tokens for zero protection anyone needs.
+  #
+  # Measured 2026-12-27: 11.9Gi working set, 14Gi peak (all anonymous), 4
+  # cores average since start. At 10Gi/2 cores the scheduler saw ~3Gi free on
+  # zachd-ubuntu-4 that this pod was holding, beside buildkit's 8Gi (whose
+  # comment explains why that node's committed total must be honest). 13Gi is
+  # the steady footprint and still fits the node without preempting anything;
+  # the 16Gi limit covers the load peak.
   requests:
-    cpu: "2"
-    memory: 10Gi
+    cpu: "4"
+    memory: 13Gi
   limits:
     memory: 16Gi

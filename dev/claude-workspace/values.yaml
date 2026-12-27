@@ -1014,9 +1014,12 @@ resources:
   term:
     requests:
       cpu: 50m
-      # ~2.9Gi resident with a session live, against a 128Mi request — the
-      # scheduler was booking this pod at 4% of what it actually holds.
-      memory: 2560Mi
+      # ~2.9Gi resident with a session live (2026-10), but sessions now run
+      # under happyDaemon: 26Mi peak over 34h on 2026-12-27. The pod's total
+      # request is what the scheduler books, so the 2Gi moved to happyDaemon,
+      # where the memory actually is; an interactive /term session bursts
+      # into the 4Gi limit.
+      memory: 512Mi
     limits:
       # 2.9Gi steady against a 3Gi ceiling left nothing for a second session;
       # 4Gi restores headroom rather than waiting for the OOM kill.
@@ -1035,16 +1038,21 @@ resources:
       memory: 256Mi
   happyDaemon:
     requests:
-      cpu: 50m
+      # ~0.93 cores averaged over 34h (2026-12-27), against 50m, on
+      # zachd-ubuntu-1, whose 3.8 cores are the cluster's only CPU-bound
+      # requests. Half a core is what fits there today.
+      cpu: 500m
       # Every Happy session (this is where agents run, phone or desktop) is a
       # child of this container. On 2026-12-24, with ~7 sessions live, it held
       # 3.7Gi anonymous plus 2.2Gi page cache and had reached its 8Gi limit in
       # 3.5h (cache reclaim, no OOM kill), all against a 128Mi request. The
       # scheduler booked the pod as almost nothing here, which is how
       # zachd-ubuntu-3 ended up overcommitted beside Talaria's 20Gi Postgres
-      # and hit a node-level OOM that day. 4Gi covers the steady anonymous
-      # footprint; the 8Gi limit is the burst room.
-      memory: 4Gi
+      # and hit a node-level OOM that day. On 2026-12-27 it held 5.7Gi
+      # anonymous (6.3Gi working set) and had again reached the 8Gi limit, so
+      # 4Gi no longer covered the steady footprint. 6Gi does; the 8Gi limit
+      # is the burst room.
+      memory: 6Gi
     limits:
       # 3Gi was OOM-killed three times on 2026-10-17 under phone sessions;
       # the node (61Gi allocatable) has room for 8Gi.

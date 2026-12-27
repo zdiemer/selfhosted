@@ -137,8 +137,10 @@ gotenberg:
   resources:
     requests:
       cpu: 50m
-      # Chromium-backed renderer idles at ~285Mi, over twice the old request.
-      memory: 320Mi
+      # Gotenberg 8 starts Chromium on first use and stops it when idle: 11Mi
+      # working set, 17Mi peak over 23 days (2026-12-27). A conversion bursts
+      # into the limit.
+      memory: 128Mi
     limits:
       memory: 1Gi
 

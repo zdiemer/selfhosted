@@ -69,12 +69,15 @@ alloy:
   # Raised from 256Mi when this went from one scrape job to nine. Eight extra
   # jobs plus their relabel pipelines on a 256Mi limit is an OOMKill loop on a
   # DaemonSet, which looks like a flapping cluster rather than a tight limit.
+  # Measured 2026-12-27: 120-350Mi working set per node and peaks AT the 512Mi
+  # limit, with one OOMKill in the last two weeks; the busy nodes (Traefik,
+  # Talaria logs) are the ones near the top.
   resources:
     requests:
       cpu: 50m
-      memory: 192Mi
+      memory: 384Mi
     limits:
-      memory: 512Mi
+      memory: 768Mi
 
   configMap:
     content: |-

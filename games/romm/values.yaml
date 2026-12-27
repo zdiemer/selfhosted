@@ -409,7 +409,11 @@ streaming:
   resources:
     requests:
       cpu: '2'
-      memory: 4Gi
+      # Idle between sessions: 231Mi working set, 547Mi peak over 23 days
+      # (2026-12-27). 4Gi held zachd-ubuntu-6 at 77% booked while it ran at
+      # 24% used. A play session grows into the 8Gi limit; the node has the
+      # real room for that.
+      memory: 1Gi
     limits:
       memory: 8Gi
   platforms:
