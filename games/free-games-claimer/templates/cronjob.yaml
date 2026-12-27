@@ -89,6 +89,16 @@ spec:
                     echo "==> patch: epic login redirect (target line gone, not needed)"
                   fi
                   {{- end }}
+                  {{- if .Values.patches.epicConfirmAccount }}
+                  f=/fgc/epic-games.js
+                  if grep -qF "      page.click('button:has-text(\"Yes, buy now\")').catch(_ => { });" "$f" \
+                     && ! grep -qF 'id/login/switch-account' "$f"; then
+                    sed -i "s|^      page.click('button:has-text(\"Yes, buy now\")').catch(_ => { });|&\n      page.waitForURL('**/id/login/switch-account**').then(async () => { console.log('  Confirm account'); await page.getByText(user, { exact: true }).first().click(); }).catch(_ => { });|" "$f"
+                    echo "==> patch: epic confirm account (applied)"
+                  else
+                    echo "==> patch: epic confirm account (target line gone, not needed)"
+                  fi
+                  {{- end }}
                   {{- if .Values.patches.gogMenuV3 }}
                   f=/fgc/gog.js
                   if grep -qF 'a:has-text("Sign in")' "$f"; then
