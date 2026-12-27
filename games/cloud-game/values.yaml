@@ -335,9 +335,10 @@ resources:
     # One N64 session at 60fps with a software vp8 encode is ~2-3 cores. The
     # 8/16-bit cores are nearly free. Requests reflect idle; the limit is what
     # a full room gets.
+    # Idle measured 2026-12-27: 26Mi peak over 10 days.
     requests:
       cpu: 500m
-      memory: 512Mi
+      memory: 128Mi
     limits:
       cpu: "4"
       memory: 4Gi

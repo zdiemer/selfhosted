@@ -64,11 +64,13 @@ persistence:
   shmSize: 2Gi
 
 resources:
-  # ubuntu-6 sits at ~76% memory requested, so the request is what fits, not
-  # what a game needs. The limit is the real budget.
+  # The request is the idle footprint, not what a game needs; the limit is the
+  # real budget. Measured 2026-12-27: 447Mi working set, 1.4Gi peak over 23
+  # days. ubuntu-6 was 77% booked at 24% used, mostly by this and RomM's
+  # webstation reserving 4Gi each for sessions that rarely run.
   requests:
     cpu: "1"
-    memory: 4Gi
+    memory: 1536Mi
   limits:
     memory: 16Gi
 

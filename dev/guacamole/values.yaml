@@ -148,8 +148,9 @@ ingress:
 resources:
   # Tomcat + the Guacamole webapp. The JVM is the floor here; guacd (above) is
   # what actually scales with use.
+  # Measured 2026-12-27: 165Mi working set, 181Mi peak over 23 days.
   requests:
     cpu: 100m
-    memory: 512Mi
+    memory: 256Mi
   limits:
     memory: 1Gi

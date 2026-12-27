@@ -70,3 +70,34 @@ container. Provision these prerequisites before deploying Talaria on new nodes.
 Legacy `talaria.io/memory-tier` labels can remain during migration; consumers now
 use the shared key. Outage alerts belong to Grafana and the cluster dashboard
 belongs to `infra/cluster-status`.
+
+## Kubelet reservations (not managed by apply.py)
+
+The kubelet's reservations are `--kubelet-arg` flags in each host's
+`/etc/systemd/system/k3s.service` (servers) or `k3s-agent.service` (agents),
+not anything this script writes. Command-line flags beat a
+`kubelet.conf.d` drop-in, so edit the unit. Current values:
+
+| Nodes | `kube-reserved` | `system-reserved` | `eviction-hard` / `-soft` |
+|---|---|---|---|
+| agents | `cpu=200m,memory=768Mi` | `cpu=200m,memory=1Gi` | `memory.available<512Mi` / `<768Mi` |
+| servers (`zachd-ubuntu`, `-3`, `-5`) | `cpu=200m,memory=2560Mi` | `cpu=200m,memory=1Gi` | same |
+
+Servers reserve more because `k3s.service` there runs the API server, etcd and
+the controllers as well as the kubelet and containerd. On 2026-12-27 it held
+2.1-2.9 GiB anonymous plus ~1 GiB of hot etcd/file pages, against agents'
+~0.5 GiB anonymous. At 768Mi the scheduler and the `kubepods` cgroup ceiling
+treated ~2 GiB of the server's memory as free for pods. On zachd-ubuntu-3,
+beside Talaria's Postgres primary, that ended in daily 2-8% MemAvailable dips
+and a node-level OOM that killed dbus (2026-12-24). With the honest
+reservation, an overrun hits the `kubepods` cgroup's own OOM killer (a pod
+restarts) before it can freeze the node's etcd member.
+
+To change one: edit the flag on the host, `systemctl daemon-reload`, restart
+k3s, and poll `127.0.0.1:10248/healthz` with an automatic revert, one server at
+a time, checking `/readyz?verbose` etcd between servers (see the
+node-host-rollout procedure: `kubectl debug node/<n> -n kube-system
+--profile=sysadmin`, then `nsenter -t 1 ... systemd-run`). Before lowering
+allocatable, check that the node's current requests still fit under it:
+the kubelet re-admits running pods when it restarts. Verify with
+`kubectl get --raw /api/v1/nodes/<n>/proxy/configz`.
