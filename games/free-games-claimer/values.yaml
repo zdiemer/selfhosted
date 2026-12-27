@@ -60,6 +60,13 @@ patches:
   # sits out its whole loginTimeoutSeconds. This accepts any free-games path
   # on the store host.
   epicLoginRedirect: true
+  # Since 2026-12-26, Epic's "Get" can land on a "Confirm Your Account" /
+  # "Welcome back" page (/id/login/switch-account) before checkout, listing
+  # the signed-in account. epic-games.js only waits for the checkout iframe,
+  # so it times out after 60s and claims nothing. This clicks the account
+  # row (matched by the display name the script already read) and lets the
+  # normal checkout continue.
+  epicConfirmAccount: true
   # gog.js decides whether you are signed in with two instant isVisible()
   # checks ("Sign in" link, #menuUsername). If the page has rendered neither
   # yet, it skips the login loop and then waits 60s for a user name that
