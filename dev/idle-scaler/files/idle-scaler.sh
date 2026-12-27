@@ -17,6 +17,26 @@ ips=$(kubectl -n "$TRAEFIK_NAMESPACE" get endpointslices \
 
 state() { kubectl -n "$SELF_NAMESPACE" get configmap "$STATE" -o "jsonpath={.data.$1}"; }
 
+# Suspend every CronJob not already suspended, and delete the Jobs it has
+# running: with the database at zero they can only wait. Input lines are
+# "<name> <spec.suspend> <our marker>".
+suspend_cronjobs() {
+  printf '%s\n' "$2" | awk 'NF && $2 != "true" { print $1 }' | while read -r cj; do
+    active=$(kubectl -n "$1" get "cronjob/$cj" -o jsonpath='{.status.active[*].name}')
+    if [ "$DRY_RUN" = 1 ]; then
+      echo "  would suspend cronjob/$cj${active:+ and delete job(s) $active}"
+      continue
+    fi
+    kubectl -n "$1" annotate "cronjob/$cj" --overwrite idle-scaler.zachd.dev/suspended=true >/dev/null
+    kubectl -n "$1" patch "cronjob/$cj" --type merge -p '{"spec":{"suspend":true}}' >/dev/null
+    echo "  suspended cronjob/$cj"
+    for job in $active; do
+      kubectl -n "$1" delete "job/$job" --wait=false >/dev/null
+      echo "  deleted job/$job"
+    done
+  done
+}
+
 while read -r ns prefix hours; do
   [ -n "${ns:-}" ] || continue
   key=$(printf '%s' "$ns" | tr -c 'a-zA-Z0-9' '_')
@@ -63,6 +83,12 @@ while read -r ns prefix hours; do
     -o jsonpath='{range .items[*]}{.metadata.name}{" "}{.spec.scaleTargetRef.name}{" "}{.metadata.annotations.idle-scaler\.zachd\.dev/paused}{"\n"}{end}' 2>/dev/null || true)
   keda_targets=$(printf '%s\n' "$scaled_objects" | awk 'NF { print $2 }')
 
+  # CronJobs would keep firing into a sleeping namespace, and their Jobs hang
+  # forever on an init container waiting for a database that is scaled to 0.
+  # Suspend them on the way down, marked so only the ones we suspended resume.
+  cronjobs=$(kubectl -n "$ns" get cronjobs \
+    -o jsonpath='{range .items[*]}{.metadata.name}{" "}{.spec.suspend}{" "}{.metadata.annotations.idle-scaler\.zachd\.dev/suspended}{"\n"}{end}' 2>/dev/null || true)
+
   running=$(kubectl -n "$ns" get deployments,statefulsets \
     -o jsonpath='{range .items[*]}{.kind}{" "}{.metadata.name}{" "}{.spec.replicas}{"\n"}{end}' \
     | awk -v keda="$(printf '%s' "$keda_targets" | tr '\n' ' ')" \
@@ -80,10 +106,18 @@ while read -r ns prefix hours; do
         autoscaling.keda.sh/paused-replicas- idle-scaler.zachd.dev/paused- >/dev/null
       echo "$ns: resumed scaledobject/$so"
     done
+    printf '%s\n' "$cronjobs" | awk '$3 == "true" { print $1 }' | while read -r cj; do
+      [ -n "$cj" ] || continue
+      if [ "$DRY_RUN" = 1 ]; then echo "  would resume cronjob/$cj"; continue; fi
+      kubectl -n "$ns" patch "cronjob/$cj" --type merge -p '{"spec":{"suspend":false}}' >/dev/null
+      kubectl -n "$ns" annotate "cronjob/$cj" idle-scaler.zachd.dev/suspended- >/dev/null
+      echo "$ns: resumed cronjob/$cj"
+    done
   fi
 
   if [ -z "$running" ]; then
     echo "$ns: already scaled to zero (idle ${idle}m)"
+    suspend_cronjobs "$ns" "$cronjobs"
     continue
   fi
   if [ $((now - last)) -lt $((hours * 3600)) ]; then
@@ -92,6 +126,7 @@ while read -r ns prefix hours; do
   fi
 
   echo "$ns: idle ${idle}m (>= ${hours}h); scaling to zero"
+  suspend_cronjobs "$ns" "$cronjobs"
   printf '%s\n' "$scaled_objects" | awk 'NF && $3 != "true" { print $1 " " $2 }' | while read -r so target; do
     if [ "$DRY_RUN" = 1 ]; then echo "  would pause scaledobject/$so ($target) at 0"; continue; fi
     kubectl -n "$ns" annotate "scaledobject.keda.sh/$so" --overwrite \

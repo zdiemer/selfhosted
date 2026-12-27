@@ -23,7 +23,12 @@ and StatefulSet with replicas above zero is annotated
 `idle-scaler.zachd.dev/replicas=<n>` and scaled to 0. Workloads owned by a KEDA
 ScaledObject (talaria-dev's five Celery workers) are not scaled directly, since
 KEDA would undo it: their ScaledObject gets `autoscaling.keda.sh/paused-replicas: "0"`
-plus an `idle-scaler.zachd.dev/paused` marker instead. PVCs stay; Postgres and
+plus an `idle-scaler.zachd.dev/paused` marker instead. CronJobs are suspended
+and marked `idle-scaler.zachd.dev/suspended`, and any Job they have running is
+deleted: talaria-dev's `db-refresh` and `es-reindex` otherwise kept firing and
+hung for days on an init container waiting for the sleeping Postgres
+(2026-12-27). A namespace that is already at zero still gets its CronJobs
+suspended on the next run. PVCs stay; Postgres and
 Elasticsearch come back with their data. Nothing else in the namespace changes.
 State lives in the `idle-scaler-state` ConfigMap.
 
@@ -31,7 +36,7 @@ State lives in the `idle-scaler-state` ConfigMap.
 
 - `tilt up` from the talaria checkout. Applying the manifests resets replicas;
   the next run (within 15 minutes) sees the workloads back and lifts the KEDA
-  pauses it placed, so the workers follow.
+  pauses and CronJob suspensions it placed, so the workers and schedules follow.
 - `dev/idle-scaler/wake.sh talaria-dev` restores the recorded counts without
   Tilt.
 
@@ -53,4 +58,5 @@ A dry run reports without scaling or writing state: create a Job from the
 CronJob and set `DRY_RUN=1` on its container.
 
 To add a target, append to `targets` in `values.yaml`. Its RBAC (list pods;
-get/patch/scale Deployments and StatefulSets) is created in that namespace only.
+get/patch/scale Deployments and StatefulSets; get/patch ScaledObjects and
+CronJobs; delete Jobs) is created in that namespace only.
