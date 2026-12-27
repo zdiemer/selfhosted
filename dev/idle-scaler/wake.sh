@@ -21,4 +21,12 @@ while read -r so paused; do
   [[ "${paused:-}" == true ]] || continue
   kubectl -n "$NS" annotate "scaledobject.keda.sh/$so" autoscaling.keda.sh/paused-replicas- idle-scaler.zachd.dev/paused-
 done
+# CronJobs were suspended so they would not fire into a sleeping namespace.
+kubectl -n "$NS" get cronjobs \
+  -o jsonpath='{range .items[*]}{.metadata.name} {.metadata.annotations.idle-scaler\.zachd\.dev/suspended}{"\n"}{end}' |
+while read -r cj suspended; do
+  [[ "${suspended:-}" == true ]] || continue
+  kubectl -n "$NS" patch "cronjob/$cj" --type merge -p '{"spec":{"suspend":false}}'
+  kubectl -n "$NS" annotate "cronjob/$cj" idle-scaler.zachd.dev/suspended-
+done
 kubectl -n "$NS" get pods
