@@ -81,7 +81,8 @@ not anything this script writes. Command-line flags beat a
 | Nodes | `kube-reserved` | `system-reserved` | `eviction-hard` / `-soft` |
 |---|---|---|---|
 | agents | `cpu=200m,memory=768Mi` | `cpu=200m,memory=1Gi` | `memory.available<512Mi` / `<768Mi` |
-| servers (`zachd-ubuntu`, `-3`, `-5`) | `cpu=200m,memory=2560Mi` | `cpu=200m,memory=1Gi` | same |
+| servers `zachd-ubuntu-3`, `-5` | `cpu=200m,memory=2560Mi` | `cpu=200m,memory=1Gi` | same |
+| server `zachd-ubuntu` (older unit) | `cpu=100m,memory=2560Mi` | `cpu=100m,memory=256Mi` | `<256Mi` / none |
 
 Servers reserve more because `k3s.service` there runs the API server, etcd and
 the controllers as well as the kubelet and containerd. On 2026-12-27 it held
