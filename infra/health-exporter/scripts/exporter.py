@@ -31,8 +31,27 @@ def backup_metrics(schedules, backups, now):
         lines.append(f'home_backup_age_seconds{{namespace="{ns}"}} {now-latest.get(ns, 0)}')
     return lines
 
-def collect():
+def credential_metrics(entries):
+    """Expiry of credentials whose provider will not report it to us.
+
+    Dates come from values (not secrets). An entry that does not parse is
+    exported as already expired, so a typo pages instead of going silent.
+    """
     lines = []
+    for e in entries:
+        name = ''.join(c for c in str(e.get('name', '')) if c.isalnum() or c in '-_.') or 'unnamed'
+        try:
+            ts = datetime.datetime.fromisoformat(str(e['expires']).replace('Z', '+00:00'))
+            if ts.tzinfo is None:
+                ts = ts.replace(tzinfo=datetime.timezone.utc)
+            value = ts.timestamp()
+        except (KeyError, ValueError):
+            value = 0
+        lines.append(f'home_credential_expiry_timestamp_seconds{{credential="{name}"}} {value}')
+    return lines
+
+def collect():
+    lines = credential_metrics(json.loads(os.environ.get('CREDENTIAL_EXPIRIES', '[]')))
     try:
         lines += backup_metrics(get('/apis/k8up.io/v1/schedules'), get('/apis/k8up.io/v1/backups'), time.time())
         lines.append('home_backup_collection_success 1')

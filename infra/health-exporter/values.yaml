@@ -15,4 +15,16 @@ backupNamespaces:
 - talaria
 - web
 - whatnow
+# Credentials that expire on a date their provider won't report to us. Each
+# becomes home_credential_expiry_timestamp_seconds, and the Grafana rule
+# sh-credential-expiring pages daily inside 14 days. Update `expires` whenever
+# the credential is replaced, along with its 1Password item. A credential
+# with no expiry (provider-iac-cloudflare, cloudflare-whatnow-ops) is not listed.
+credentialExpiries:
+  - name: provider-iac-tailscale
+    # Tailscale API keys last at most 90 days. Admin console > Settings > Keys.
+    expires: "2027-03-28T21:49:54Z"
+  - name: provider-iac-digitalocean
+    # One-year custom-scoped token, created 2026-12-28. API > Tokens.
+    expires: "2027-12-28T21:40:00Z"
 image: python:3.15-alpine
