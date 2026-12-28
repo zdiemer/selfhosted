@@ -40,6 +40,16 @@ class PlanSafety(unittest.TestCase):
         check_plan(change('digitalocean_droplet', ['update'], before,
                           dict(before, backup_policy=[{'plan': 'daily'}])), 'digitalocean')
 
+    def test_import_may_set_graceful_shutdown_false_only(self):
+        before = {'backups': True, 'backup_policy': [{'plan': 'daily'}], 'resize_disk': True, 'size': 's-1vcpu-1gb'}
+        ok = dict(before, resize_disk=False, graceful_shutdown=False)
+        check_plan(change('digitalocean_droplet', ['update'], before, ok), 'digitalocean')
+        for bad in [dict(ok, graceful_shutdown=True), dict(ok, graceful_shutdown=None, size='s-2vcpu-4gb')]:
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                check_plan(change('digitalocean_droplet', ['update'], before, bad), 'digitalocean')
+        with self.assertRaises(ValueError):  # a set value may not be flipped either
+            check_plan(change('digitalocean_droplet', ['update'], dict(before, graceful_shutdown=True), ok), 'digitalocean')
+
     def test_backups_may_stay_off_but_never_be_turned_off(self):
         off = {'backups': False, 'backup_policy': [], 'resize_disk': False, 'size': 's-1vcpu-512mb-10gb'}
         check_plan(change('digitalocean_droplet', ['update'], dict(off, resize_disk=None), off), 'digitalocean')
