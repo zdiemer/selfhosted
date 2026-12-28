@@ -123,6 +123,34 @@
         enabled: true
         state: started
 
+    # Operator SSH arrives over the tailnet, so the DigitalOcean firewall can
+    # close public port 22. Enrollment is a one-time step (README "Tailnet");
+    # the tag:whatnow policy lets members reach this host and nothing else.
+    - name: Install Tailscale signing key
+      ansible.builtin.copy:
+        src: tailscale.gpg
+        dest: /etc/apt/keyrings/tailscale.gpg
+        mode: '0644'
+
+    - name: Configure Tailscale package repository
+      ansible.builtin.copy:
+        content: "deb [signed-by=/etc/apt/keyrings/tailscale.gpg] https://pkgs.tailscale.com/stable/ubuntu noble main\n"
+        dest: /etc/apt/sources.list.d/tailscale.list
+        mode: '0644'
+      register: tailscale_repo
+
+    - name: Install Tailscale
+      ansible.builtin.apt:
+        name: tailscale
+        state: present
+        update_cache: '{{ tailscale_repo.changed }}'
+
+    - name: Start Tailscale without cloning another machine's identity
+      ansible.builtin.systemd_service:
+        name: tailscaled
+        enabled: true
+        state: started
+
     - name: Ensure data directory ownership without walking existing data
       ansible.builtin.file:
         path: /opt/whatnowgg/data
