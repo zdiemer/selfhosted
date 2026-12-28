@@ -311,8 +311,43 @@ talariaAtomicBackup:
   # The dump outgrew 50Gi on 2026-11-16 (database at 353GB; weekly
   # auction_item_logs partitions run 17-40GB). truenas-iscsi expands online.
   scratchSize: 200Gi
+  # The 2026-12-28 run hit the old 6h deadline: the dump read the primary at
+  # ~7 MB/s while it served the scrapers (previous runs took 2-3h). It now
+  # reads the replica, which has nothing else to do, so a long deadline costs
+  # nothing but a late page.
+  deadlineSeconds: 43200
+  # Tried in order. A replica further behind than this is skipped.
+  dumpHosts: [talaria-postgres-replica, talaria-postgres]
+  maxReplicaLagSeconds: 300
   postgresImage: postgres:15.20-alpine
   resticImage: restic/restic:0.20.0
+  # Daily: the whole schema, and the data of every table except the listing,
+  # log and derived tables below (all rebuilt by scraping or nightly jobs).
+  # Leaves accounts, watches, follows, settings and alert history, ~7 MB.
+  # An exclusion list, not an inclusion list, so a new user table is covered
+  # without anyone remembering to add it.
+  userTables:
+    enabled: true
+    schedule: '30 4 * * *'
+    deadlineSeconds: 3600
+    scratchSize: 5Gi
+    excludeTableData:
+      - public.auction_items
+      - public.auction_item_logs*
+      - public.auction_snapshots*
+      - public.listing_enrichments
+      - public.listing_sync_state
+      - public.listing_game_matches
+      - public.listing_platform_matches
+      - public.listing_accessory_matches
+      - public.listing_vision
+      - public.lot_photo_reads
+      - public.insights_*
+      - public.scraper_state
+      - public.task_logs
+      - public.traffic_logs
+      - public.error_logs
+      - public.worker_kill_events
 
 # Backup traffic is distinct from application and monitoring traffic.
 networkPolicy:

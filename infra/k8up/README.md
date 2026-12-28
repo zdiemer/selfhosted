@@ -172,9 +172,41 @@ Do not rely on that snapshot for a full recovery.
 runs `pg_restore --file=/dev/null` across the complete archive. Only a successful
 init container permits Restic to publish `/dump/talaria-dump.pgdump`, tagged
 `validated-postgres`. Dump/validation and snapshot errors fail the Job. The
-weekly schedule runs Monday 07:00 UTC; existing CronJob/job monitoring covers it.
+weekly schedule runs Monday 07:00 UTC with a 12-hour deadline.
 The repository password is mounted only in the snapshot container, and database
 credentials only in the dump container. The pod has no Kubernetes API token.
+
+Both Talaria dumps read the streaming replica (`talaria-postgres-replica`) and
+fall back to the primary only when the replica is unreachable or more than
+`maxReplicaLagSeconds` behind; the log says which host it used. Until
+2026-12-28 they read the primary, where the 4-5 hour read competed with the
+scrapers' writes: that week's run hit its old 6-hour deadline and the
+scrapers' due-listing queries timed out while it ran. Talaria's chart admits
+`app.kubernetes.io/name: talaria-postgres-backup` on the replica's policy. A
+long dump on the standby can still be cancelled by a replayed exclusive lock
+(a dropped log partition) held past `max_standby_streaming_delay` (15 min); the
+Job then fails and the alert below catches it.
+
+`talaria-user-tables-backup` runs daily at 04:30 UTC: the whole schema plus the
+data of every table except the listing, log and derived ones listed in
+`talariaAtomicBackup.userTables.excludeTableData` — accounts, watches, follows,
+settings, sign-in tokens and alert history, about 7 MB. It is published as
+`/dump/talaria-user-tables.pgdump`, tagged `talaria-user-tables`, so the weekly
+dump bounds listing data loss and this bounds user data loss to a day. To put
+users back into a database restored from an older full dump:
+
+```sh
+restic restore SNAPSHOT_ID --target /scratch --include /dump/talaria-user-tables.pgdump
+pg_restore --list /scratch/dump/talaria-user-tables.pgdump   # TABLE DATA rows are what it holds
+pg_restore --data-only --disable-triggers --table=users --table=watched_terms ... \
+  -d auction_watcher /scratch/dump/talaria-user-tables.pgdump
+```
+
+Truncate those tables first; `listing_follows` rows reference listings, so
+restore it after `auction_items`. Grafana's `sh-talaria-db-backup-overdue` pages
+when either CronJob goes past its allowance (8 days full, 26 hours user tables).
+K8up's `sh-backup-freshness` does not cover these: it reads K8up Backup objects,
+and the generic "Job failed" rule does not page.
 
 Run an isolated restore with an explicit full snapshot ID:
 

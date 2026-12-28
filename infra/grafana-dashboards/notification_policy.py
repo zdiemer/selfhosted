@@ -15,6 +15,7 @@ PAGE = {
     'sh-pvc-full',                 # volume filling; local-path cannot grow
     'sh-postgres-ssd-disk',        # Talaria's database disk filling
     'sh-backup-freshness',         # weekly backup overdue
+    'sh-talaria-db-backup-overdue',  # Talaria's pg_dump overdue
     'sh-node-nvme-temperature',    # hardware overheating
     'sh-cert-expiring',            # TLS deadline
 }
