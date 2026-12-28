@@ -1,8 +1,8 @@
 # claude-workspace
 
 Always-on Claude Code workspace on the cluster, replacing ephemeral SSH
-sessions from the iOS terminal app. One pod, one `$HOME` on a PVC, four ways
-in sharing that home:
+sessions from the iOS terminal app. One pod, one `$HOME` on a PVC, several
+ways in sharing that home:
 
 - **`/term`** — [ttyd](https://github.com/tsl0922/ttyd) running
   `tmux new -A -s main`: the real Claude Code TUI. Every browser connection
@@ -27,6 +27,12 @@ in sharing that home:
   messages. The low-bandwidth surface: airline free-messaging wifi and
   slow data pass Signal/WhatsApp text when nothing else moves. See
   [Messaging surface](#messaging-surface).
+- **[Rex](https://www.superlogical.com/rex/)** (Mac, iOS, Windows beta). The
+  `rex` sidecar runs a Rex server, and the Rex apps attach to it as a remote
+  host over its own tailnet device. Each Rex pane is a real terminal in this
+  pod, so `claude` runs with the full harness, the same as in `/term`. Sessions
+  survive closing the app, and Claude Code panes come back as
+  `claude --resume` after a pod restart. See [Rex surface](#rex-surface).
 
 ## What persists, what doesn't
 
@@ -402,6 +408,86 @@ not; that one needs `claude --resume`.
 
 Image-only refresh (tag unchanged): `kubectl -n claude rollout restart
 deploy/claude-workspace` — same session-death caveat.
+
+## Rex surface
+
+[Rex](https://www.superlogical.com/rex/docs/) is a terminal built around a
+server that owns the sessions, plus clients that attach to it. The server runs
+in the `rex` container (`rex server run`). Clients are Rex for Mac, Rex for
+iOS, Rex for Windows (beta, through the Rex Discord), and the `rex` CLI. There
+is no Linux client yet. The binary is pinned by version, commit and sha256 in
+the Dockerfile (`REX_*` ARGs), because upstream's `install.sh` wants apt and
+systemd.
+
+**How clients reach it.** With `--tailscale`, the server joins the tailnet as
+its own device, `rex-workspace` (`rex.tailscale.hostname`). That device is
+separate from the `tailscaled` container: that one is userspace networking, so
+no other process can listen on its address. The address is
+`https://rex-workspace.taila58f7e.ts.net`. The server admits only the Tailscale
+user who signed its device in. That gate is tailnet membership plus your own
+Tailscale identity, the same trust model as `tailscale ssh`, and there is no
+Authelia in front of it. Rex has no login of its own yet. Upstream says it
+"trusts a caller based only on how they connect", so do not add
+`--allow-anonymous` or a plain `http` listener. Either one would put a
+cluster-admin shell on the network with no gate at all.
+
+**Where things live.**
+
+| What | Where |
+| --- | --- |
+| Sessions, snapshot, tailnet login | `~/.local/state/rex` (home PVC) |
+| Config | `~/.config/rex/init.lua` (home PVC; `rex config check`) |
+| Server socket | `/tmp/rex` (pod-shared emptyDir; `REX_RUNTIME_DIR`) |
+
+`REX_AUTOSTART=0` is set image-wide. A `rex` typed in `/term` or a Happy
+session therefore talks to the sidecar's server instead of starting its own
+private one in that container.
+
+### One-time setup
+
+1. Sign the server's tailnet device in. The link is in the log:
+   `kubectl -n claude logs deploy/claude-workspace -c rex | grep -i login`
+   (or `rex server status` from `/term`). Sign in as yourself, not as a tagged
+   device: a tagged device has no owner, and the owner-only check would then
+   need `--tailscale-allow-tailnet-members`.
+2. Install the Claude Code integration from `/term`:
+   `rex skill setup --agent claude`. It adds `~/.claude/skills/rex` and a
+   startup hook in `~/.claude/settings.json`. The hook is what reports
+   `claude --resume <uuid>`, so it is what makes a restart bring Claude back
+   instead of a bare shell.
+3. On each client device, sign it in to the same tailnet as the same user, then
+   add the host:
+   - **Mac / iOS / Windows app:** Settings > Remote Hosts, or Settings >
+     Tailscale to use the app's built-in Tailscale instead of the system
+     Tailscale app. Point it at `https://rex-workspace.taila58f7e.ts.net`.
+     On iOS, `rex server tailscale pair` in `/term` shows the address as a
+     QR code.
+   - **CLI on any OS:** `rex hosts add workspace https://rex-workspace.taila58f7e.ts.net`,
+     then `rex -S workspace ls`.
+
+### Restarts
+
+A pod restart or deploy ends every program in every Rex pane, as it does for
+tmux. The difference is what comes back. On SIGTERM the server saves its
+sessions, and on start it restores sessions, windows, panes and working
+directories. Panes running Claude Code come back as `claude --resume <uuid>`
+under Rex's built-in resume rule. A flag the rule does not trust, such as
+`--dangerously-skip-permissions`, is not carried into the resumed command. See
+`rex config check` and the
+[resume rules](https://www.superlogical.com/rex/docs/customize/resume-rules).
+Other panes come back as a shell in the same directory.
+
+### Bumping Rex
+
+```sh
+curl -fsSL https://blob.superlogical.com/api/releases/rex/stable
+```
+
+Copy `version`, `commit` and the `linux`/`amd64` `.tar.gz` artifact's
+`sha256` into the Dockerfile's `REX_*` ARGs. The build checks the sha256 and
+that `rex version` matches. `rex version` also prints the API revisions the
+server accepts (1.0.1: "revision 31 (supports 0 to 31)"). The Mac and iOS apps
+update themselves, so bump the server when an app starts warning about it.
 
 ## Journal surface
 

@@ -62,6 +62,16 @@ ARG SOPS_VERSION=v3.13.3
 # renovate: datasource=github-releases depName=tilt-dev/tilt extractVersion=^v(?<version>.+)$
 ARG TILT_VERSION=0.38.0
 ARG TILT_SHA256=678bb3fbe9fe4ce6a62f67fd7c560cdc661b324a72e82cfd57e2e9b20ff03261
+# Rex (Superlogical): server + CLI in one static binary. The `rex` sidecar runs
+# `rex server run`, and the Mac/iOS/Windows Rex apps attach to it over Rex's
+# built-in Tailscale node (README "Rex"). Upstream's install.sh adds an apt repo
+# and wants systemd. Neither fits a read-only rootfs, so pin the release tarball
+# like tilt. Download URLs are keyed by COMMIT, not version. To bump:
+#   curl -fsSL https://blob.superlogical.com/api/releases/rex/stable
+# and copy .version, .commit and the linux/amd64 .tar.gz artifact's .sha256.
+ARG REX_VERSION=1.0.1
+ARG REX_COMMIT=fd6318a2a8b1aeb29f554dc25d55aaaa8febbdb0
+ARG REX_SHA256=5edbd023e837b88cc376b547ac0c8408091930ba61cb941e5b429da1e22a19ac
 # GitHub CLI — create repos, open PRs, and push from the workspace (Claude
 # scaffolds new app repos here). Auth is a one-time `gh auth login` persisted on
 # the home PVC under ~/.config/gh (see README "Cluster powers"), same shape as
@@ -220,6 +230,14 @@ RUN curl -fsSL -o /tmp/tilt.tgz \
  && chmod 0755 /usr/local/bin/tilt \
  && rm -f /tmp/tilt.tgz
 
+RUN curl -fsSL -o /tmp/rex.tgz \
+        "https://blob.superlogical.com/download/rex/stable/${REX_COMMIT}/rex-linux-amd64.tar.gz" \
+ && echo "${REX_SHA256}  /tmp/rex.tgz" | sha256sum -c - \
+ && tar xzf /tmp/rex.tgz -C /usr/local/bin rex \
+ && chmod 0755 /usr/local/bin/rex \
+ && rm -f /tmp/rex.tgz \
+ && REX_AUTOSTART=0 /usr/local/bin/rex version | grep -qx "rex ${REX_VERSION}"
+
 # Muse itself. The checksum is verified rather than trusted: this comes off a
 # lookaside CDN with no signature, and the manifest that publishes the digest is
 # a different request from the one that serves the bytes.
@@ -338,10 +356,16 @@ RUN cd /opt/journal-viewer \
 # hand-installed CLIs land (gh, cmake, ninja live there today). Before this
 # it was on no PATH at all, which is why "uv: command not found" was the
 # commonest error in agent transcripts (64 times) though uv was installed.
+# REX_RUNTIME_DIR puts the Rex server's socket on the pod-shared /tmp. Every
+# container's `rex` CLI then reaches the one server in the `rex` sidecar, just as
+# the tailscale wrapper reaches tailscaled. REX_AUTOSTART=0 stops a `rex` typed in
+# /term from quietly starting a second, private server in the term container.
 ENV HOME=/home/node \
     PATH=/home/node/.local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \
     LANG=C.UTF-8 \
-    BUILDKIT_HOST=tcp://buildkitd.buildkit.svc.cluster.local:1234
+    BUILDKIT_HOST=tcp://buildkitd.buildkit.svc.cluster.local:1234 \
+    REX_RUNTIME_DIR=/tmp/rex \
+    REX_AUTOSTART=0
 
 # UID 1000 = the base image's `node` user; matches the pod securityContext.
 # /home/node itself is replaced by the PVC mount at runtime.
