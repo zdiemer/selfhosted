@@ -71,23 +71,29 @@ def attached_firewalls(droplet, firewalls):
             set(droplet['tags']) & set(f.get('tags', []))]
 
 
-def do_inventory(api, ssh):
+def do_inventory(api, ssh, no_backups=()):
     selected = select_droplets(api.pages('/v2/droplets', 'droplets'))
     firewalls = api.pages('/v2/firewalls', 'firewalls')
     inventory = {'droplets': {}, 'firewall_ids': {}, 'ssh_source_cidrs': ssh}
     for key, d in selected.items():
-        if 'backups' not in d['features']:
-            raise ValueError('Backups are disabled for ' + key + '; review enabling cost/schedule explicitly')
-        response = api.get(f'/v2/droplets/{d["id"]}/backups/policy')['policy']
-        if response.get('droplet_id') != d['id'] or response.get('backup_enabled') is not True:
-            raise ValueError('Backup policy identity/enabled state mismatch for ' + key)
-        policy = response['backup_policy']
-        if policy.get('plan') not in ['daily', 'weekly'] or policy.get('hour') is None:
-            raise ValueError('Unsupported or incomplete backup policy for ' + key)
+        backed_up = 'backups' in d['features']
+        if key in no_backups:
+            if backed_up:
+                raise ValueError(key + ' has backups enabled; do not pass --no-backups for it')
+            backup_policy = None
+        else:
+            if not backed_up:
+                raise ValueError('Backups are disabled for ' + key + '; review enabling cost/schedule explicitly')
+            response = api.get(f'/v2/droplets/{d["id"]}/backups/policy')['policy']
+            if response.get('droplet_id') != d['id'] or response.get('backup_enabled') is not True:
+                raise ValueError('Backup policy identity/enabled state mismatch for ' + key)
+            policy = response['backup_policy']
+            if policy.get('plan') not in ['daily', 'weekly'] or policy.get('hour') is None:
+                raise ValueError('Unsupported or incomplete backup policy for ' + key)
+            backup_policy = {k: policy[k] for k in ['plan', 'weekday', 'hour'] if policy.get(k) is not None}
         inventory['droplets'][key] = dict(id=str(d['id']), name=d['name'], image=str(d['image']['id']),
             region=d['region']['slug'], size=d['size_slug'], ipv4=EXPECTED[key], ipv6='ipv6' in d['features'],
-            vpc_uuid=d['vpc_uuid'], tags=d['tags'], volume_ids=d['volume_ids'],
-            backup_policy={k: policy[k] for k in ['plan', 'weekday', 'hour'] if policy.get(k) is not None})
+            vpc_uuid=d['vpc_uuid'], tags=d['tags'], volume_ids=d['volume_ids'], backup_policy=backup_policy)
         attached = attached_firewalls(d, firewalls)
         if len(attached) > 1 or any(f.get('tags') or set(f.get('droplet_ids', [])) != {d['id']} for f in attached):
             raise ValueError('Shared/tag-based or multiple firewalls apply to ' + key + '; reconcile ownership before adoption')
@@ -123,6 +129,10 @@ def main():
     parser.add_argument('--output', type=Path, required=True, help='New private directory; never overwritten')
     parser.add_argument('--credential-ref')
     parser.add_argument('--ssh-cidr', action='append', default=[])
+    parser.add_argument('--no-public-ssh', action='store_true',
+                        help='Open no public SSH port; operators reach the droplets over the tailnet')
+    parser.add_argument('--no-backups', action='append', default=[], choices=['egress'],
+                        help='Adopt this droplet without provider backups (egress only)')
     parser.add_argument('--zone')
     parser.add_argument('--name', action='append', default=[])
     parser.add_argument('--tailnet', default='-')
@@ -130,13 +140,13 @@ def main():
     os.umask(0o077)
     token = vault_read(args.credential_ref or f'op://homelab/provider-iac-{args.stack}/token')
     if args.stack == 'digitalocean':
-        if not args.ssh_cidr:
-            raise ValueError('Supply verified operator public --ssh-cidr values before generating firewall inputs')
+        if bool(args.ssh_cidr) == args.no_public_ssh:
+            raise ValueError('Choose exactly one: verified operator --ssh-cidr values, or --no-public-ssh')
         for cidr in args.ssh_cidr:
             network = ipaddress.ip_network(cidr, strict=True)
             if network.prefixlen == 0 or not network.network_address.is_global:
                 raise ValueError('SSH source must be a specific public CIDR')
-        data = do_inventory(API('https://api.digitalocean.com', token), args.ssh_cidr)
+        data = do_inventory(API('https://api.digitalocean.com', token), args.ssh_cidr, tuple(args.no_backups))
     elif args.stack == 'cloudflare':
         if not args.zone or not args.name:
             raise ValueError('Specify --zone and selected --name values; never implicitly adopt a zone')

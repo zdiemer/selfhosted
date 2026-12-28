@@ -1,0 +1,35 @@
+{
+  "droplets": {
+    "whatnow": {
+      "id": "587384488",
+      "name": "whatnow-gg",
+      "image": "235153036",
+      "region": "nyc1",
+      "size": "s-1vcpu-1gb",
+      "ipv4": "64.227.0.147",
+      "ipv6": false,
+      "vpc_uuid": "68d2b046-0851-4233-826e-92b9a21ab00f",
+      "tags": [],
+      "volume_ids": [],
+      "backup_policy": {
+        "plan": "daily",
+        "hour": 0
+      }
+    },
+    "egress": {
+      "id": "590754781",
+      "name": "homelab-sfo3",
+      "image": "235153036",
+      "region": "sfo3",
+      "size": "s-1vcpu-512mb-10gb",
+      "ipv4": "147.182.206.23",
+      "ipv6": false,
+      "vpc_uuid": "13e8d9ff-c0a3-4ca8-ac51-cd1178e66f8f",
+      "tags": [],
+      "volume_ids": [],
+      "backup_policy": null
+    }
+  },
+  "firewall_ids": {},
+  "ssh_source_cidrs": []
+}
