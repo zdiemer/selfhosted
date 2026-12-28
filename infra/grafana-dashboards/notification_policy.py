@@ -17,6 +17,7 @@ PAGE = {
     'sh-backup-freshness',         # weekly backup overdue
     'sh-node-nvme-temperature',    # hardware overheating
     'sh-cert-expiring',            # TLS deadline
+    'sh-credential-expiring',      # provider API token deadline
 }
 # Confirmed ntfy outage goes by email, since ntfy cannot carry it.
 EMAIL = 'sh-ntfy-unreachable'

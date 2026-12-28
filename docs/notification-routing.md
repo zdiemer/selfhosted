@@ -14,7 +14,7 @@ alerts a day, almost all routine.
 |---|---|
 | Node down 10 min; public hostname down 10 min; tunnel down; whole-cluster telemetry gone | Pod, Deployment, StatefulSet, DaemonSet and CronJob churn; OOMs; failed Jobs; 5xx |
 | Disk, volume or Postgres SSD filling; weekly backup overdue; secrets backup failed | Messaging gateway, notification-path and metrics-pipeline health; Arr |
-| TLS, Tailscale key and Claude token deadlines; NVMe overheating | CrowdSec bans of known scanner scenarios (the ban is the response) |
+| TLS, Tailscale key, provider API token and Claude token deadlines; NVMe overheating | CrowdSec bans of known scanner scenarios (the ban is the response) |
 | SMS handset down 15 min (Talaria customer SMS depends on it) | secrets-check, submodules-sync and versions-report failures |
 | Talaria: three or more sources failing at once, or queued work with no worker | Single-source Talaria failures, queue backlogs; recoveries arrive silent (below) |
 
@@ -36,6 +36,7 @@ Subscribe on `https://ntfy.zachd.duckdns.org`.
 | Node outage (ten minutes, per node, including cordoned nodes) | `alerts` | Grafana `sh-node-notready`; replaces Talaria SMS task |
 | Grafana rules on the `PAGE` list | `alerts` | `ntfy-primary` webhook to relay; every other rule is dashboard-only |
 | Claude workspace login expiry (refresh token, seven-day window) | `alerts` | `claude-workspace-token-expiry` CronJob; daily, stateless, silent outside the window |
+| Provider API token expiry (DigitalOcean, Tailscale; 14-day window) | `alerts` | Grafana `sh-credential-expiring` on `home_credential_expiry_timestamp_seconds` from `infra/health-exporter` `credentialExpiries`; daily repeat |
 | whatnow.gg production errors (deduplicated in the app) | `whatnowgg` | The whatnow app on its droplet, via `notify.diemer.codes/whatnowgg` with the scoped `whatnowgg` user |
 | ntfy explicitly unavailable for five minutes | Email | Grafana Cloud `notification-path-email` |
 

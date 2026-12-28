@@ -60,6 +60,8 @@ spec:
           env:
             - name: BACKUP_NAMESPACES
               value: {{ .Values.backupNamespaces | toJson | quote }}
+            - name: CREDENTIAL_EXPIRIES
+              value: {{ .Values.credentialExpiries | toJson | quote }}
           ports: [{name: metrics, containerPort: 9105}]
           resources:
             requests: {cpu: 5m, memory: 24Mi}

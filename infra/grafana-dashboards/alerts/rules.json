@@ -633,6 +633,85 @@
     ]
   },
   {
+    "uid": "sh-credential-expiring",
+    "title": "Provider credential expiring",
+    "condition": "C",
+    "ruleGroup": "selfhosted",
+    "for": "1h",
+    "isPaused": false,
+    "noDataState": "NoData",
+    "execErrState": "Error",
+    "labels": {
+      "severity": "warning",
+      "cluster": "home-k3s"
+    },
+    "annotations": {
+      "summary": "{{ $labels.credential }} expires in under 14 days. Generate a replacement, update its 1Password item, then its date in infra/health-exporter/values.yaml (credentialExpiries)."
+    },
+    "notification_settings": {
+      "receiver": "unwired"
+    },
+    "data": [
+      {
+        "refId": "A",
+        "relativeTimeRange": {
+          "from": 600,
+          "to": 0
+        },
+        "datasourceUid": "__PROM_UID__",
+        "model": {
+          "refId": "A",
+          "expr": "(home_credential_expiry_timestamp_seconds{cluster=\"home-k3s\"} - time()) / 86400",
+          "instant": true,
+          "range": false,
+          "editorMode": "code",
+          "intervalMs": 60000,
+          "maxDataPoints": 43200
+        }
+      },
+      {
+        "refId": "C",
+        "relativeTimeRange": {
+          "from": 600,
+          "to": 0
+        },
+        "datasourceUid": "__expr__",
+        "model": {
+          "refId": "C",
+          "type": "threshold",
+          "datasource": {
+            "type": "__expr__",
+            "uid": "__expr__"
+          },
+          "expression": "A",
+          "conditions": [
+            {
+              "evaluator": {
+                "params": [
+                  14
+                ],
+                "type": "lt"
+              },
+              "operator": {
+                "type": "and"
+              },
+              "query": {
+                "params": [
+                  "C"
+                ]
+              },
+              "reducer": {
+                "params": [],
+                "type": "last"
+              },
+              "type": "query"
+            }
+          ]
+        }
+      }
+    ]
+  },
+  {
     "uid": "sh-probe-down",
     "title": "Public hostname unreachable",
     "condition": "C",

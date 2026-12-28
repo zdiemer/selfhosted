@@ -11,7 +11,11 @@ This checks successful backup completion, not restore integrity or NAS replicati
 
 Alloy scrapes annotated dedicated port 9105 endpoints once per minute:
 
-- This exporter: ntfy health, backup age and collector success.
+- This exporter: ntfy health, backup age and collector success, and the expiry
+  date of each credential in `credentialExpiries` (values, not secrets: the
+  providers will not report these tokens' expiry to the token itself). An
+  unparseable date exports as already expired. Update the date whenever the
+  credential is replaced.
 - SMS relay: oldest queued/sending message, failed messages updated in the last
   hour, and messages switched to SMS fallback created in the last hour. No phone
   numbers, keys, message bodies, or service labels are exposed.
@@ -46,6 +50,7 @@ Rules live in `infra/grafana-dashboards/alerts/rules.json`:
 | Messaging transport disconnected | 5m | ntfy/SMS |
 | Arr health warning | 1h | ntfy/SMS |
 | Arr health error | 15m | ntfy/SMS |
+| Provider credential expiring (`sh-credential-expiring`) | under 14 days, per credential; 1h pending, 24h repeat | ntfy/SMS |
 
 Existing four-hour repeat and recovery notifications apply. Only the dedicated
 ntfy-unreachable rule uses email, after five minutes of explicit unhealthy checks.
