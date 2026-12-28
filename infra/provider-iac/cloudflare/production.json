@@ -1,0 +1,48 @@
+{
+  "records": {
+    "whatnow.gg-A-133efc9348522ad161702d12f78c1958": {
+      "id": "133efc9348522ad161702d12f78c1958",
+      "zone_id": "d541356731e011e7a0f164c92f7e17f1",
+      "name": "whatnow.gg",
+      "type": "A",
+      "content": "64.227.0.147",
+      "ttl": 1,
+      "proxied": true,
+      "comment": null,
+      "tags": []
+    },
+    "www.whatnow.gg-CNAME-d1ffab6f01a262ecfe0dfb8f73aad37f": {
+      "id": "d1ffab6f01a262ecfe0dfb8f73aad37f",
+      "zone_id": "d541356731e011e7a0f164c92f7e17f1",
+      "name": "www.whatnow.gg",
+      "type": "CNAME",
+      "content": "whatnow.gg",
+      "ttl": 1,
+      "proxied": true,
+      "comment": null,
+      "tags": []
+    },
+    "jellyfin.diemer.codes-A-6c95e525405ad3eeb77b674eb2cf0c19": {
+      "id": "6c95e525405ad3eeb77b674eb2cf0c19",
+      "zone_id": "8f3684a1a5722b656180a468cf5efe65",
+      "name": "jellyfin.diemer.codes",
+      "type": "A",
+      "content": "147.182.206.23",
+      "ttl": 1,
+      "proxied": false,
+      "comment": null,
+      "tags": []
+    },
+    "minecraft.diemer.codes-A-a1365fd385b5ae59b7d69718e92693d1": {
+      "id": "a1365fd385b5ae59b7d69718e92693d1",
+      "zone_id": "8f3684a1a5722b656180a468cf5efe65",
+      "name": "minecraft.diemer.codes",
+      "type": "A",
+      "content": "147.182.206.23",
+      "ttl": 1,
+      "proxied": false,
+      "comment": null,
+      "tags": []
+    }
+  }
+}
