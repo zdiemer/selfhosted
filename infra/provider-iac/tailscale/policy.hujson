@@ -6,16 +6,21 @@
 	// },
 
 	// Define the tags which can be applied to devices and by which users.
-	// "tagOwners": {
-	//  	"tag:example": ["autogroup:admin"],
-	// },
+	// A tagged device is not a member's device, so the member grant below
+	// does not cover it: it can start no connections unless a grant names it.
+	"tagOwners": {
+		// The public Whatnow droplet. Members reach it (SSH); it reaches no one.
+		"tag:whatnow": ["autogroup:admin"],
+	},
 
 	// Define grants that govern access for users, groups, autogroups, tags,
 	// Tailscale IP addresses, and subnet ranges.
 	"grants": [
-		// Allow all connections.
-		// Comment this section out if you want to define specific restrictions.
-		{"src": ["*"], "dst": ["*"], "ip": ["*"]},
+		// Members' devices reach everything, as the default "*" did: on
+		// 2026-12-28 all 27 devices were untagged and owned by the one member.
+		// Tagged devices are excluded, so an internet-facing host joined with
+		// a tag cannot open connections into the tailnet.
+		{"src": ["autogroup:member"], "dst": ["*"], "ip": ["*"]},
 
 		// Allow users in "group:example" to access "tag:example", but only from
 		// devices that are running macOS and have enabled Tailscale client auto-updating.
@@ -67,12 +72,17 @@
 		},
 	],
 
-	// Test access rules every time they're saved.
-	// "tests": [
-	//  	{
-	//  		"src": "alice@example.com",
-	//  		"accept": ["tag:example"],
-	//  		"deny": ["100.101.102.103:443"],
-	//  	},
-	// ],
+	// Tailscale refuses to save a policy whose tests fail.
+	"tests": [
+		{
+			// zachd-ubuntu, a member's device: still reaches the droplet and the cluster.
+			"src":    "100.121.136.39",
+			"accept": ["tag:whatnow:22", "100.71.229.116:22", "100.71.229.116:6443", "100.121.204.109:443"],
+		},
+		{
+			// The Whatnow droplet reaches nothing: cluster nodes, their API, egress.
+			"src":  "tag:whatnow",
+			"deny": ["100.121.136.39:22", "100.121.136.39:6443", "100.71.229.116:5432", "100.121.204.109:3129"],
+		},
+	],
 }

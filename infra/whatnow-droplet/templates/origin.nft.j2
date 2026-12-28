@@ -22,6 +22,8 @@ table inet whatnow_origin {
         # Keep same-bridge app/Caddy traffic; prohibit private-network exits.
         iifname "{{ bridge }}" oifname { {% for iface in origin_interfaces %}"{{ iface }}"{{ ', ' if not loop.last else '' }}{% endfor %} } ip daddr @private4 counter drop
         iifname "{{ bridge }}" oifname { {% for iface in origin_interfaces %}"{{ iface }}"{{ ', ' if not loop.last else '' }}{% endfor %} } ip6 daddr @private6 counter drop
+        # The tailnet is for operators reaching the host, never for containers.
+        iifname "{{ bridge }}" oifname "tailscale0" counter drop
 {% endfor %}
     }
     chain container_to_host {

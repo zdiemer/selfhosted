@@ -4,6 +4,39 @@ This directory owns the production host configuration. The application repo owns
 application code and image builds; its old `deploy/provision.sh`, `cf-firewall.sh`
 and manual `.env` instructions are superseded here.
 
+## Tailnet
+
+Operator SSH reaches this host over Tailscale, so the DigitalOcean cloud
+firewall (`infra/provider-iac/digitalocean`) has no public port 22. The playbook
+installs and starts `tailscaled`; enrollment is a one-time step outside Ansible:
+
+```sh
+# A single-use, pre-authorized key tagged tag:whatnow (Tailscale API or admin
+# console), delivered on stdin so it never lands on disk or in argv.
+ssh whatnow 'tailscale up --auth-key=file:/dev/stdin --advertise-tags=tag:whatnow \
+  --hostname=whatnow --accept-dns=false' <<< "$AUTH_KEY"
+```
+
+`tag:whatnow` is defined in `infra/provider-iac/tailscale/policy.hujson`. Members'
+devices reach it; it opens no connection into the tailnet, which the policy's
+own tests assert (Tailscale refuses a policy whose tests fail). Tagged devices
+do not have expiring node keys. `--accept-dns=false` keeps the droplet's
+resolver as it was. The origin firewall also drops container traffic to
+`tailscale0`, so the app cannot use the tailnet even if the policy changed.
+
+The `whatnow` SSH alias points at the tailnet address, with `HostKeyAlias
+64.227.0.147` so the existing pinned host key still verifies:
+
+```
+Host whatnow
+  HostName <tailnet IPv4 of whatnow>
+  HostKeyAlias 64.227.0.147
+  ProxyCommand tailscale nc %h %p   # where the client's tailscaled is userspace
+```
+
+If Tailscale on the droplet is down, use DigitalOcean's Recovery Console.
+Do not reopen public SSH to get in.
+
 ## Apply desired state
 
 Prerequisites: `uv`, Python 3 with PyYAML, 1Password CLI access to the `homelab`
