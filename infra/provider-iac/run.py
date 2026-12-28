@@ -68,6 +68,11 @@ def check_plan(plan, stack, adoption=False):
         if kind == 'digitalocean_droplet':
             before, after = resource['change']['before'], resource['change']['after']
             changed = {key for key in set(before) | set(after) if before.get(key) != after.get(key)}
+            # graceful_shutdown exists only in the provider (how it powers off for
+            # a resize), so an import shows it going from unset to false.
+            if 'graceful_shutdown' in changed and before.get('graceful_shutdown') is None \
+                    and after.get('graceful_shutdown') is False:
+                changed.discard('graceful_shutdown')
             if changed - {'backups', 'backup_policy', 'resize_disk'}:
                 raise ValueError('Only backup policy and non-destructive resize preference may change: ' + address)
             # Backups may stay off where they already are (egress); never turned off.
