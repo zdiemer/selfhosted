@@ -225,7 +225,7 @@ UIs that don't speak OIDC. This chart renders one
 `traefik.ingress.kubernetes.io/router.middlewares`. Charts that want their own
 copy render a `middleware-forwardauth.yaml` of their own. Among others,
 `games/romm`, `games/cloud-game`, `games/steam-headless`, the `web/fsu` site,
-`media/arr`, `docs/stirling-pdf`, `dev/guacamole` and `dev/claude-workspace`
+`media/arr`, `docs/stirling-pdf`, `dev/guacamole` and `dev/agent-workspace`
 are gated this way.
 
 ---

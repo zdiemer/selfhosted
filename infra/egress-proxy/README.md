@@ -211,7 +211,7 @@ Two things to check rather than assume once applied:
 | `infra/cloudflared`, `web/kelsey-green` | QUIC over UDP 7844. HTTP CONNECT does not carry UDP. |
 | `infra/sms-relay` | Send path is a LAN address; its netpol allows RFC1918 deliberately. |
 | `minecraft` | Latency-sensitive, and its inbound LoadBalancer is on the home IP anyway. |
-| `dev/claude-workspace` Tailscale | Needs raw UDP to NAT-random peer ports. |
+| `dev/agent-workspace` Tailscale | Needs raw UDP to NAT-random peer ports. |
 | `infra/buildkit` | Bursty multi-GB registry pulls would dominate the exit's bandwidth for no reputation benefit. |
 | `discord/vocard` | YouTube blocks datacenter ASNs harder than residential ones — proxying makes playback worse. |
 | `infra/alloy` | DaemonSet telemetry from every node; volume without benefit. |

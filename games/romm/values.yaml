@@ -74,7 +74,7 @@ persistence:
     size: 100Gi
     # iSCSI, NOT nfs. 240k cover/screenshot files in ~21G — NFS pays a
     # round-trip per file and would take hours. The claim is ReadWriteOnce, so
-    # RWX was never the reason to put it on nfs. See dev/claude-workspace.
+    # RWX was never the reason to put it on nfs. See dev/agent-workspace.
     storageClass: truenas-iscsi
     accessMode: ReadWriteOnce
   db:

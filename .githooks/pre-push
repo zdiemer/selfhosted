@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Run the CI checks before the push, not after it.
 #
-# CI already catches these. That was never the problem: dev/claude-workspace
+# CI already catches these. That was never the problem: dev/agent-workspace
 # shipped Chart.yaml appVersion v14 against image.tag v15 for three consecutive
 # pushes, check-appversion-drift.sh failed the run every one of those times, on
 # main, and nobody looked. Nothing about pushing to this repo reports back, and

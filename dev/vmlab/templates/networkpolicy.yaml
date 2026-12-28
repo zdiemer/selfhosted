@@ -93,7 +93,7 @@ spec:
     # "The internet, and nothing that lives here."
     #
     # 100.64.0.0/10 is the entry the rest of the repo is missing. It is the
-    # tailnet's CGNAT range, and dev/claude-workspace, infra/egress-proxy,
+    # tailnet's CGNAT range, and dev/agent-workspace, infra/egress-proxy,
     # finance/money and three others all write this same block without it — so
     # those pods can currently reach every tailnet peer. Worth fixing there
     # separately; an untrusted guest is the one place it must not be missing.

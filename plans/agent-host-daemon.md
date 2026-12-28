@@ -48,7 +48,7 @@ The design principles:
   sandbox limits what a command can affect. It does not limit which commands can
   run. Command allowlists fail open: `Bash()` patterns match on prefixes, and a
   compound command walks past them (see the delegated-instance notes in
-  [`dev/claude-workspace`](../dev/claude-workspace/README.md#delegated-instances)).
+  [`dev/agent-workspace`](../dev/agent-workspace/README.md#delegated-instances)).
 - **Enforced on the target.** The daemon makes the decisions. The client, the
   model, the harness's permission mode and the MCP shim are all treated as
   untrusted. A session in `bypassPermissions`, or one that calls the API with
@@ -384,7 +384,7 @@ authority.**
 | Direct message | `send`, `inbox` | Point-to-point, with an id, a TTL (24 h by default) and at-least-once delivery. Recipients deduplicate by id. A message to a session that has ended stays in the mailbox until the TTL runs out, so a resumed session can still read it |
 | Request / reply | `ask` | A message with a correlation id. The caller can block with a timeout or collect the reply later. This is how one session asks "you're on the Mac, run the iOS build and tell me if it passes" |
 | Channels | `post`, `subscribe` | Named topics, for example `deploys`, `selfhosted`, `incidents`, and one per repo. A session posts "deploying gamedex 1.92.20" and others in that repo see it |
-| Claims | `claim`, `release` | Advisory leases on named resources (`repo:selfhosted@workspace:HEAD`, `chart:dev/claude-workspace`, `node:zachd-ubuntu-2`, `pr:selfhosted#212`) with expiry and fencing tokens. Before `git checkout`, `helm upgrade` or node maintenance, the session claims the resource. If someone else holds it, it gets the holder's id and can message them. This is the same lock model the [cluster agent](automated-cluster-agent.md#incident-lifecycle) needs for "work claimed by a person or another agent" |
+| Claims | `claim`, `release` | Advisory leases on named resources (`repo:selfhosted@workspace:HEAD`, `chart:dev/agent-workspace`, `node:zachd-ubuntu-2`, `pr:selfhosted#212`) with expiry and fencing tokens. Before `git checkout`, `helm upgrade` or node maintenance, the session claims the resource. If someone else holds it, it gets the holder's id and can message them. This is the same lock model the [cluster agent](automated-cluster-agent.md#incident-lifecycle) needs for "work claimed by a person or another agent" |
 
 Advisory claims only help if sessions take them. So the workspace ships hooks
 that do it automatically: a `PreToolUse` hook on `Bash` that recognizes
@@ -797,7 +797,7 @@ spikes, which can change the design. If one does, record it here.
 
 ## References
 
-- [claude-workspace: cluster powers, permission relay, delegated instances](../dev/claude-workspace/README.md)
+- [claude-workspace: cluster powers, permission relay, delegated instances](../dev/agent-workspace/README.md)
 - [Automated cluster repair agent plan](automated-cluster-agent.md)
 - [Host infrastructure containment](../infra/host-containment/README.md)
 - [Shared node prerequisites](../infra/node-configuration/README.md)

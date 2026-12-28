@@ -99,7 +99,7 @@ warn_if_bundle_stale() {
   echo "         so discovery here is not what that tree says. Move whichever is older:" >&2
   echo "           ${ROOT}/scripts/build-secrets-cli.sh --install   # rebuild this copy" >&2
   echo "           git -C ${ROOT} pull                              # or catch the tree up" >&2
-  echo "         The pod's copy comes from the image (dev/claude-workspace/build.sh)." >&2
+  echo "         The pod's copy comes from the image (dev/agent-workspace/build.sh)." >&2
 }
 
 # Refuse clearly rather than producing an empty result from an empty tree.

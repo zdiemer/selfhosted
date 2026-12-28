@@ -30,7 +30,7 @@ chart directory.
 password. So they work from anywhere on the tailnet, and they need `tailscale`
 and `kubectl` on your machine, not on the nodes.
 
-That includes the claude-workspace pod (`dev/claude-workspace`): it carries
+That includes the claude-workspace pod (`dev/agent-workspace`): it carries
 kubectl (in-cluster cluster-admin SA) and a userspace tailscaled, so these
 scripts run from `/term` unmodified. One behavioral note: `_common.sh`'s
 local-node shortcut (`is_local_node`) never matches the pod's hostname, so

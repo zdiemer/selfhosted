@@ -323,7 +323,7 @@ immediately after.
 
 > The `internet` egress block excludes `100.64.0.0/10`. That is the tailnet's
 > CGNAT range, and the six charts here that hand-roll
-> `0.0.0.0/0 except RFC1918` (`dev/claude-workspace`, `infra/egress-proxy`,
+> `0.0.0.0/0 except RFC1918` (`dev/agent-workspace`, `infra/egress-proxy`,
 > `finance/money`, …) all omit it — so those pods can currently reach every
 > tailnet peer. Worth fixing there separately.
 

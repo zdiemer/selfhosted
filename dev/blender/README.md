@@ -80,7 +80,7 @@ Bumping Blender is `build.sh` + `upgrade.sh` here, with no new CLI.
 
 The workspace needs no redeploy for chart or image changes. It needs one only
 when `blender-run` itself changes, because the CLI is baked into its image by
-`dev/claude-workspace/build.sh`.
+`dev/agent-workspace/build.sh`.
 
 ## GPU (planned: the RTX 3050 in ubuntu-5)
 

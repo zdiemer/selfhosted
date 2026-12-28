@@ -1,6 +1,14 @@
-# claude-workspace
+# agent-workspace
 
-Always-on Claude Code workspace on the cluster, replacing ephemeral SSH
+Formerly `dev/claude-workspace`. The directory, chart name and vault item
+(`dev-agent-workspace`) were renamed on 2026-12-28. The Kubernetes names were
+not. The helm release, Deployment and Service are still `claude-workspace` in
+namespace `claude`, and so are the PVCs (`claude-workspace-home`,
+`claude-workspace-scratch`), the image (`zdiemer/claude-workspace`) and the
+tailnet device. Renaming those would recreate the PVCs, so they stay. Write
+`kubectl -n claude ... deploy/claude-workspace` as before.
+
+Always-on coding-agent workspace on the cluster, replacing ephemeral SSH
 sessions from the iOS terminal app. One pod, one `$HOME` on a PVC, several
 ways in sharing that home:
 
@@ -554,7 +562,7 @@ only — a phone number cannot admit anyone) says whose account may drive this
 shell, and the **TOTP session unlock** says whether that account's owner is
 holding the phone right now. Anyone past both holds a shell on the cluster, so
 it is your identifiers only, set in values.local.yaml (vault item
-`dev-claude-workspace`). See "Who the gateway believes you are".
+`dev-agent-workspace`). See "Who the gateway believes you are".
 
 The gateway app lives in-repo at `gateway/` and is baked into the image at
 `/opt/messaging-gateway` (small, single-consumer — same documented exception
@@ -574,7 +582,7 @@ signal-cli -a +1<botnumber> verify <sms-code>
 # with the captcha token it produces.
 
 # Then: add the messaging block to the vault item —
-#   scripts/secrets.sh edit dev/claude-workspace
+#   scripts/secrets.sh edit dev/agent-workspace
 # (see values.local.yaml.example for the shape), flip messaging.enabled: true,
 # ./upgrade.sh. There is no publish step any more: the pod resolves from
 # 1Password itself, so the edit is live the moment it lands in the vault.
@@ -1404,7 +1412,7 @@ Helm callers can supply `--set-string happy.modelCatalog.imageDigest=sha256:...`
 leaving it empty preserves the tag's normal pull policy rather than caching a
 potentially stale mutable tag.
 
-Validation: `python3 -m unittest discover -s dev/claude-workspace/tests -v`.
+Validation: `python3 -m unittest discover -s dev/agent-workspace/tests -v`.
 
 ### Login expiry alerts
 
@@ -1433,7 +1441,7 @@ One out-of-band step, once per cluster and again after rotating ntfy's publisher
 password:
 
 ```sh
-python3 dev/claude-workspace/scripts/provision-ntfy-secret.py
+python3 dev/agent-workspace/scripts/provision-ntfy-secret.py
 ```
 
 That copies the write-only `alerts` password from `infra/ntfy`'s seed Secret
@@ -1443,7 +1451,7 @@ this chart's vault item deliberately — the credential belongs to
 Without the Secret the CronJob pods stay `CreateContainerConfigError`; the
 workspace itself is unaffected.
 
-Validation: `python3 -m unittest discover -s dev/claude-workspace/tests -v`, and
+Validation: `python3 -m unittest discover -s dev/agent-workspace/tests -v`, and
 `kubectl -n claude create job --from=cronjob/claude-workspace-token-expiry
 token-expiry-probe` for a live run (it publishes only inside the window; add
 `--dry-run=client -o yaml` and raise `WARN_DAYS` to force a test notification).

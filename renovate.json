@@ -93,18 +93,18 @@
       "groupName": "vocard stack"
     },
     {
-      "description": "buildkit lockstep: infra/buildkit image tag + claude-workspace buildctl ARG must match",
+      "description": "buildkit lockstep: infra/buildkit image tag + agent-workspace buildctl ARG must match",
       "matchPackageNames": [
         "moby/buildkit"
       ],
       "groupName": "buildkit"
     },
     {
-      "description": "claude-workspace tool binaries in one PR",
+      "description": "agent-workspace tool binaries in one PR",
       "matchFileNames": [
-        "dev/claude-workspace/Dockerfile"
+        "dev/agent-workspace/Dockerfile"
       ],
-      "groupName": "claude-workspace tools"
+      "groupName": "agent-workspace tools"
     },
     {
       "description": "minecraft deploys only in player-offline windows; PRs on demand via the dashboard",

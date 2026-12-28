@@ -51,7 +51,7 @@ git push                 # main → GitHub Actions builds ghcr.io/…:sha-<short
 `deploy.sh` is `helm upgrade --reuse-values --set image.tag=…`. It carries the
 previous release's secret values forward untouched, so it needs **no 1Password
 access at all** — which is what lets the delegated workspace
-(`dev/claude-workspace`, `PROFILE=rachel`) ship a change without holding a vault
+(`dev/agent-workspace`, `PROFILE=rachel`) ship a change without holding a vault
 credential. It refuses a tag that isn't in the registry, and refuses to run at
 all if there is no existing release to reuse values from.
 

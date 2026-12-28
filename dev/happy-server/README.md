@@ -2,7 +2,7 @@
 
 Self-hosted [Happy](https://github.com/slopus/happy) relay: the sync backend
 that lets the Happy iOS/Android/web apps remote-control the `claude` sessions
-running in [`dev/claude-workspace`](../claude-workspace/) — full Claude Code
+running in [`dev/agent-workspace`](../claude-workspace/) — full Claude Code
 harness (plan mode, hooks, skills, real permission prompts), phone UI.
 
 One pod, self-contained: embedded PGlite database + blob files on a `/data`
@@ -48,7 +48,7 @@ kubectl -n happy port-forward svc/happy-server 3005:3005
 **No Cloudflare step — this host is deliberately not on the tunnel.** This is
 the one chart in the web tier with no forward-auth (see
 `templates/ingress.yaml`), and it is the control plane for the happy daemon in
-`dev/claude-workspace`, whose sessions are children of a cluster-admin pod.
+`dev/agent-workspace`, whose sessions are children of a cluster-admin pod.
 Public + unauthenticated + that blast radius is not a combination worth
 keeping, and no edge gate fits: Cloudflare Access needs a browser login or a
 service-token header, mTLS needs a client cert, and the Happy app does none of
@@ -58,7 +58,7 @@ the wildcard SAN cert and DuckDNS record already cover it. If a
 
 ## Wiring up the clients
 
-- **CLI (workspace pod)**: `dev/claude-workspace` sets
+- **CLI (workspace pod)**: `dev/agent-workspace` sets
   `HAPPY_SERVER_URL=https://happy.zachd.duckdns.org` on the term container —
   nothing to do there. In tmux, run `happy` instead of `claude`; first run
   prints a QR code.

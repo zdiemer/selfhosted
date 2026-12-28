@@ -18,7 +18,7 @@ image:
   # something would surface at the next unrelated restart rather than at deploy.
   #
   # That is a bad trade for any service. For this one it is the relay that
-  # fronts dev/claude-workspace's session daemon, whose sessions are children of
+  # fronts dev/agent-workspace's session daemon, whose sessions are children of
   # a pod holding cluster-admin — so "whatever got pushed most recently" decides
   # what runs next to the most privileged thing in the cluster.
   #
@@ -90,7 +90,7 @@ ingress:
   # plus "published on the Cloudflare tunnel" meant this server was an
   # unauthenticated public endpoint whose only protection was Happy's own
   # pairing and HANDY_MASTER_SECRET — and it is the control plane for
-  # dev/claude-workspace's happy daemon, whose spawned sessions are child
+  # dev/agent-workspace's happy daemon, whose spawned sessions are child
   # processes of a pod holding cluster-admin. A break in this relay is
   # cluster-admin RCE, not a leaked chat log.
   #

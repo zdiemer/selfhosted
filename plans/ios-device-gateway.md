@@ -47,7 +47,7 @@ execution. Incoming-message banners need no special suppression requirement.
   browser. Evaluate available implementations on the actual device before
   choosing protocols, codecs or building a polished UI.
 - An iMessage adapter integrates with the existing
-  [messaging gateway](../dev/claude-workspace/README.md). Keep session ownership,
+  [messaging gateway](../dev/agent-workspace/README.md). Keep session ownership,
   authorization and retention in the existing gateway rather than creating a
   parallel agent system. Verify the actual policy before implementing the adapter.
 - Device and management access must work through the cluster's Tailscale path;

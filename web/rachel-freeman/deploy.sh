@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Roll rachel-freeman onto a new image tag. No 1Password, no vault, no secrets.
 #
-# This is the entry point the delegated workspace uses (dev/claude-workspace,
+# This is the entry point the delegated workspace uses (dev/agent-workspace,
 # PROFILE=rachel). upgrade.sh is the one for a full deploy from a seat that has
 # vault access; the difference is deliberate:
 #

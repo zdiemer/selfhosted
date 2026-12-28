@@ -18,7 +18,7 @@ with no external calls; the terminal image has no network features at all. The
 first one that grows a dependency should get an explicit rule, not a hole.
 
 Kubelet probes are NOT blocked by this — probes originate on the node, outside
-the pod network policy path. dev/claude-workspace has run with the same ingress
+the pod network policy path. dev/agent-workspace has run with the same ingress
 shape and working probes for months, which is the proof rather than the theory.
 */}}
 {{- if .Values.terminal.enabled }}

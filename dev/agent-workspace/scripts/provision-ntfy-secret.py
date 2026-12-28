@@ -3,7 +3,7 @@
 
 The token-expiry CronJob needs the publisher credential, and a secretKeyRef
 cannot cross namespaces. The alternative — adding the password to
-op://homelab/dev-claude-workspace so ./upgrade.sh resolves it like every other
+op://homelab/dev-agent-workspace so ./upgrade.sh resolves it like every other
 value here — would put one credential in two vault items, and the copy nobody
 remembers is the one that breaks on the next rotation. infra/ntfy already seeds
 the authoritative row into the cluster from its own item on every ntfy start, so

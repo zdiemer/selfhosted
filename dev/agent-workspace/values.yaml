@@ -10,7 +10,7 @@ image:
   # v2: adds kubectl/helm/buildctl/tailscale for cluster ops (see README
   # "Cluster powers").
   # v21: two changesets landed under this one tag — see the note in
-  #      dev/claude-workspace/README.md. Identity hardening: only cryptographic
+  #      dev/agent-workspace/README.md. Identity hardening: only cryptographic
   #      identifiers authenticate — a Signal ACI, or the WhatsApp JID the
   #      session is with; phone numbers and the server's LID↔number alias
   #      fields no longer admit anyone. Adds the TOTP session unlock
