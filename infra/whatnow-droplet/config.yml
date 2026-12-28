@@ -35,8 +35,8 @@ cloudflare_ipv6:
 # art_public_base (https://art.whatnow.gg) only once the backfill has filled
 # the bucket's popular end: before that, every miss is an extra round trip.
 art_public_base: ""
-r2_endpoint: ""
-r2_bucket: ""
+r2_endpoint: "https://adaa45106c7918cc304b48868bd01dcb.r2.cloudflarestorage.com"
+r2_bucket: "whatnow-art"
 
 # The weekly "More like this" build (whatnowgg deploy/SEO.md): the /g/ pages'
 # similar section and the drawer's all-of-Steam row. It runs inside the app
