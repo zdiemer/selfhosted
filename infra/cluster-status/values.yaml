@@ -527,7 +527,7 @@ catalog:
       category: Sites
       namespace: web
       service: diemer-codes
-      note: tailnet until launch
+      note: public at zach.diemer.codes
     - name: old.diemer.codes
       category: Sites
       namespace: web
