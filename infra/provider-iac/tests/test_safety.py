@@ -40,6 +40,21 @@ class PlanSafety(unittest.TestCase):
         check_plan(change('digitalocean_droplet', ['update'], before,
                           dict(before, backup_policy=[{'plan': 'daily'}])), 'digitalocean')
 
+    def test_acl_import_may_only_set_its_provider_local_settings(self):
+        acl = '{"grants": []}'
+        before = {'acl': acl, 'id': 'acl'}
+        ok = dict(before, overwrite_existing_content=False, reset_acl_on_destroy=False)
+        check_plan(change('tailscale_acl', ['update'], before, ok, 'tailscale_acl.managed'), 'tailscale', adoption=True)
+        refused = [dict(ok, acl='{"grants": [{"src": ["*"]}]}'),       # policy text changes
+                   dict(ok, overwrite_existing_content=True),            # would overwrite blindly
+                   dict(ok, reset_acl_on_destroy=True),                  # would reset on destroy
+                   dict(before)]                                         # update with nothing local
+        for after in refused:
+            with self.subTest(after=after), self.assertRaises(ValueError):
+                check_plan(change('tailscale_acl', ['update'], before, after, 'tailscale_acl.managed'), 'tailscale', adoption=True)
+        with self.assertRaises(ValueError):  # only tailscale_acl gets the exemption
+            check_plan(change('cloudflare_dns_record', ['update'], {}, {'overwrite_existing_content': False}), 'cloudflare', adoption=True)
+
     def test_adoption_has_no_mutations(self):
         check_plan(change('tailscale_acl', ['no-op']), 'tailscale', adoption=True)
         with self.assertRaises(ValueError):
