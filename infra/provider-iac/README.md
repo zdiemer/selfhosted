@@ -1,10 +1,24 @@
 # Provider infrastructure as code
 
-Status 2026-10-22: **implemented and locally validated; not adopted or deployed**.
-No DigitalOcean, Cloudflare account API, or Tailscale policy API credential was
-found in the accessible homelab/Personal vault item inventories. Tunnel connector
-tokens, Tailscale device sign-in and mounted 1Password credentials do not grant
-these provider permissions. No live provider plan or inventory is claimed.
+Status 2026-12-28: **all three stacks adopted and converged** (re-plan shows no
+changes), operated from the workspace pod, where the encrypted state lives under
+`~/.local/state/selfhosted-provider-iac/`. That is the home PVC, which K8up backs up
+weekly to the NAS restic repository.
+
+| Stack | Owns | Notes |
+|---|---|---|
+| `cloudflare` | `whatnow.gg` A, `www.whatnow.gg` CNAME, `jellyfin`/`minecraft.diemer.codes` A | Tunnel CNAMEs (owned by the tunnel's public hostnames), mail and TXT records stay out |
+| `tailscale` | The whole tailnet policy (`tailscale/policy.hujson`) | `src` narrowed to `autogroup:member`; `tag:whatnow` reaches no one; policy tests enforced on save |
+| `digitalocean` | Both droplets, plus `selfhosted-whatnow` and `selfhosted-egress` firewalls | **No public SSH** (operators use the tailnet); whatnow 80/443 from Cloudflare only; egress has no provider backups by decision (state is in its vault recovery document) |
+
+Credentials: `provider-iac-{cloudflare,digitalocean,tailscale}` / `token` and
+`provider-iac-state` / `passphrase` in the homelab vault. The DigitalOcean
+(2027-12-28) and Tailscale (2027-03-28) tokens expire; `infra/health-exporter`
+`credentialExpiries` pages 14 days ahead, so update that date when you rotate one.
+
+Still open: a restore-and-decrypt check of a backed-up state copy; narrowing
+egress-sfo3 with its own tag, as was done for whatnow (it is still a member's
+device with full reach); and recurring drift checks.
 
 Start with [the completion checklist](../../plans/provider-iac-adoption.md) for the owner's one-time
 credential setup and the agent's inventory, deployment and verification steps.
