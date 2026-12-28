@@ -115,6 +115,9 @@ metricAllowlist:
   - kube_cronjob_status_last_successful_time
   - kube_cronjob_status_last_schedule_time
   - kube_cronjob_next_schedule_time
+  # When a CronJob that has never succeeded started being overdue
+  # (sh-talaria-db-backup-overdue).
+  - kube_cronjob_created
 
   # Terminal state and recovery joins for Job alerts. Failed pod attempts alone
   # also count retries in successful Jobs. Owner/start/completion distinguish

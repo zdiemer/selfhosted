@@ -1,49 +1,17 @@
-{{- if .Values.talariaAtomicBackup.enabled }}
-apiVersion: v1
-kind: PersistentVolumeClaim
-metadata:
-  name: talaria-postgres-backup-staging
-  namespace: talaria
-  annotations:
-    k8up.io/backup: 'false'
-spec:
-  accessModes: [ReadWriteOnce]
-  storageClassName: truenas-iscsi
-  resources:
-    requests:
-      storage: {{ .Values.talariaAtomicBackup.scratchSize }}
----
-apiVersion: networking.k8s.io/v1
-kind: NetworkPolicy
-metadata:
-  name: talaria-postgres-backup
-  namespace: talaria
-spec:
-  podSelector:
-    matchLabels: {app.kubernetes.io/name: talaria-postgres-backup}
-  policyTypes: [Ingress, Egress]
-  ingress: []
-  egress:
-    - to:
-        - namespaceSelector:
-            matchLabels: {kubernetes.io/metadata.name: kube-system}
-          podSelector:
-            matchLabels: {k8s-app: kube-dns}
-      ports: [{port: 53, protocol: UDP}, {port: 53, protocol: TCP}]
-    - to:
-        - podSelector:
-            matchLabels:
-              app.kubernetes.io/name: talaria
-              app.kubernetes.io/component: postgres
-      ports: [{port: 5432, protocol: TCP}]
----
+{{- /*
+One Talaria pg_dump CronJob: dump in an init container, validate the whole
+archive, then let restic publish it. Used for the weekly full dump and the
+daily user-table dump, which differ in what they dump and how long they take.
+*/ -}}
+{{- define "k8up.talariaDumpCronJob" -}}
+{{- $v := .root.Values.talariaAtomicBackup -}}
 apiVersion: batch/v1
 kind: CronJob
 metadata:
-  name: talaria-postgres-backup
+  name: {{ .name }}
   namespace: talaria
 spec:
-  schedule: {{ .Values.talariaAtomicBackup.schedule | quote }}
+  schedule: {{ .schedule | quote }}
   timeZone: Etc/UTC
   concurrencyPolicy: Forbid
   startingDeadlineSeconds: 3600
@@ -51,12 +19,13 @@ spec:
   failedJobsHistoryLimit: 3
   jobTemplate:
     spec:
-      activeDeadlineSeconds: 21600
+      activeDeadlineSeconds: {{ .deadlineSeconds }}
       backoffLimit: 0
       template:
         metadata:
           labels:
             app.kubernetes.io/name: talaria-postgres-backup
+            app.kubernetes.io/component: {{ .component }}
             k8up.io/backupCommandPod: 'true'
         spec:
           automountServiceAccountToken: false
@@ -65,26 +34,45 @@ spec:
             seccompProfile: {type: RuntimeDefault}
           initContainers:
             - name: dump
-              image: {{ .Values.talariaAtomicBackup.postgresImage }}
+              image: {{ $v.postgresImage }}
               command:
                 - sh
                 - -ec
                 - |
+                  set -f
                   umask 077
-                  rm -f /dump/talaria-dump.pgdump /dump/talaria-dump.partial
-                  # kube-router may need a policy sync before this new pod can connect.
-                  i=0
-                  until pg_isready -q; do
-                    i=$((i + 1)); [ "$i" -lt 30 ] || exit 1
-                    sleep 5
+                  out=/dump/{{ .file }}
+                  rm -f "$out" "$out.partial"
+                  # The replica first, so an hours-long read does not compete
+                  # with the primary's writers; the primary only when the replica
+                  # is unreachable or behind. Each host gets its own wait, since
+                  # kube-router may need a policy sync before this pod can connect.
+                  host=
+                  for candidate in $DUMP_HOSTS; do
+                    i=0
+                    until pg_isready -q -h "$candidate"; do
+                      i=$((i + 1)); [ "$i" -lt 30 ] || break
+                      sleep 5
+                    done
+                    if [ "$i" -ge 30 ]; then echo "$candidate: unreachable"; continue; fi
+                    lag=$(psql -h "$candidate" -XAtc "select coalesce(extract(epoch from now() - pg_last_xact_replay_timestamp()), 0)::int") || lag=
+                    if [ -n "$lag" ] && [ "$lag" -le "$MAX_LAG_SECONDS" ]; then
+                      host=$candidate
+                      break
+                    fi
+                    echo "$candidate: ${lag:-unknown}s behind the primary"
                   done
-                  pg_dump --format=custom --compress=3 --file=/dump/talaria-dump.partial
+                  [ -n "$host" ] || { echo "no database host to dump from"; exit 1; }
+                  echo "dumping from $host"
+                  pg_dump -h "$host" --format=custom --compress=3 $DUMP_ARGS --file="$out.partial"
                   # --list only checks the TOC. Read every payload to detect truncation.
-                  pg_restore --file=/dev/null /dump/talaria-dump.partial
-                  mv /dump/talaria-dump.partial /dump/talaria-dump.pgdump
+                  pg_restore --file=/dev/null "$out.partial"
+                  mv "$out.partial" "$out"
                   echo DUMP_VALIDATED
               env:
-                - {name: PGHOST, value: talaria-postgres}
+                - {name: DUMP_HOSTS, value: {{ join " " $v.dumpHosts | quote }}}
+                - {name: MAX_LAG_SECONDS, value: {{ $v.maxReplicaLagSeconds | quote }}}
+                - {name: DUMP_ARGS, value: {{ join " " .dumpArgs | quote }}}
                 - name: PGUSER
                   valueFrom: {secretKeyRef: {name: talaria-secrets, key: POSTGRES_USER}}
                 - name: PGDATABASE
@@ -97,14 +85,14 @@ spec:
                 capabilities: {drop: [ALL]}
               resources:
                 requests: {cpu: 250m, memory: 256Mi}
-                limits: {cpu: '1', memory: 1Gi}
+                limits: {cpu: '2', memory: 1Gi}
               volumeMounts:
                 - {name: dump, mountPath: /dump}
                 - {name: tmp, mountPath: /tmp}
           containers:
             - name: snapshot
-              image: {{ .Values.talariaAtomicBackup.resticImage }}
-              command: [restic, backup, /dump/talaria-dump.pgdump, --host, talaria, --tag, validated-postgres, --json]
+              image: {{ $v.resticImage }}
+              command: [restic, backup, /dump/{{ .file }}, --host, talaria, --tag, {{ .tag }}, --json]
               env:
                 - {name: RESTIC_REPOSITORY, value: /restic-repo}
                 - {name: RESTIC_CACHE_DIR, value: /tmp/cache}
@@ -123,11 +111,85 @@ spec:
                 - {name: tmp, mountPath: /tmp}
           volumes:
             - name: dump
-              persistentVolumeClaim: {claimName: talaria-postgres-backup-staging}
+              {{- toYaml .dumpVolume | nindent 14 }}
             - name: repo
               persistentVolumeClaim: {claimName: k8up-restic-repo}
             - name: password
               secret: {secretName: k8up-restic-password, defaultMode: 0400}
             - name: tmp
               emptyDir: {sizeLimit: 1Gi}
+{{- end }}
+{{- if .Values.talariaAtomicBackup.enabled }}
+{{- $v := .Values.talariaAtomicBackup }}
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: talaria-postgres-backup-staging
+  namespace: talaria
+  annotations:
+    k8up.io/backup: 'false'
+spec:
+  accessModes: [ReadWriteOnce]
+  storageClassName: truenas-iscsi
+  resources:
+    requests:
+      storage: {{ $v.scratchSize }}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: talaria-postgres-backup
+  namespace: talaria
+spec:
+  podSelector:
+    matchLabels: {app.kubernetes.io/name: talaria-postgres-backup}
+  policyTypes: [Ingress, Egress]
+  ingress: []
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels: {kubernetes.io/metadata.name: kube-system}
+          podSelector:
+            matchLabels: {k8s-app: kube-dns}
+      ports: [{port: 53, protocol: UDP}, {port: 53, protocol: TCP}]
+    # Talaria's chart must admit these pods too: the primary's policy matches
+    # k8up.io/backupCommandPod, the replica's app.kubernetes.io/name.
+    - to:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: talaria
+              app.kubernetes.io/component: postgres
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: talaria
+              app.kubernetes.io/component: postgres-replica
+      ports: [{port: 5432, protocol: TCP}]
+---
+{{ include "k8up.talariaDumpCronJob" (dict
+  "root" .
+  "name" "talaria-postgres-backup"
+  "component" "full"
+  "schedule" $v.schedule
+  "deadlineSeconds" $v.deadlineSeconds
+  "file" "talaria-dump.pgdump"
+  "tag" "validated-postgres"
+  "dumpArgs" (list)
+  "dumpVolume" (dict "persistentVolumeClaim" (dict "claimName" "talaria-postgres-backup-staging"))) }}
+{{- if $v.userTables.enabled }}
+{{- $excluded := list }}
+{{- range $v.userTables.excludeTableData }}
+{{- $excluded = append $excluded (printf "--exclude-table-data=%s" .) }}
+{{- end }}
+---
+{{ include "k8up.talariaDumpCronJob" (dict
+  "root" .
+  "name" "talaria-user-tables-backup"
+  "component" "user-tables"
+  "schedule" $v.userTables.schedule
+  "deadlineSeconds" $v.userTables.deadlineSeconds
+  "file" "talaria-user-tables.pgdump"
+  "tag" "talaria-user-tables"
+  "dumpArgs" $excluded
+  "dumpVolume" (dict "emptyDir" (dict "sizeLimit" $v.userTables.scratchSize))) }}
+{{- end }}
 {{- end }}

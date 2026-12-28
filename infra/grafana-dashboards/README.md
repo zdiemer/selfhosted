@@ -105,6 +105,7 @@ do not fall through to the default notification policy. See
 | Volume above 85% full | `local-path` volumes cannot be expanded — that one needs a migration, not a resize |
 | CronJob overdue | a schedule stopped advancing (see below) |
 | Job failed | a run happened and failed |
+| Talaria database backup is overdue | a Talaria pg_dump CronJob has not succeeded in 8 days (weekly full) or 26 hours (daily user tables); pages |
 | CrowdSec overflow spike | >20 threshold crossings in 15m |
 | CrowdSec parser failing | elevated unparsed Traefik input; investigate access-log failures and mixed-in service warnings |
 | TLS certificate expiring | under 14 days |
@@ -265,7 +266,8 @@ reminds daily, and silently rearms after 15 minutes of sampled health.
 
 `notification_policy.PAGE` is now an allowlist: only outages (node, public
 hostname, tunnel, whole-cluster telemetry), filling disks and volumes, an
-overdue backup, NVMe temperature and TLS expiry reach `ntfy-primary`. Every
+overdue backup (the K8up namespace backups and, since 2026-12-28, Talaria's
+pg_dump CronJobs), NVMe temperature and TLS expiry reach `ntfy-primary`. Every
 other rule routes to `unwired` and stays on the dashboards, including workload
 churn, OOMs, Job/CronJob trouble, 5xx, the messaging gateway and notification
 delivery, which together sent most of the ~7 pushes a day before this change.

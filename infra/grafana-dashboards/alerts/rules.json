@@ -1426,6 +1426,86 @@
     ]
   },
   {
+    "uid": "sh-talaria-db-backup-overdue",
+    "title": "Talaria database backup is overdue",
+    "condition": "C",
+    "ruleGroup": "selfhosted",
+    "for": "15m",
+    "isPaused": false,
+    "noDataState": "NoData",
+    "execErrState": "Error",
+    "labels": {
+      "severity": "critical",
+      "cluster": "home-k3s"
+    },
+    "annotations": {
+      "summary": "A Talaria pg_dump CronJob has not succeeded within its allowance: 8 days for the weekly full dump, 26 hours for the daily user-table dump. The value is the fraction of the allowance used. Talaria's database is not in the K8up namespace backups, so sh-backup-freshness cannot see it; inspect `kubectl -n talaria get jobs -l app.kubernetes.io/name=talaria-postgres-backup`.",
+      "description": "A CronJob that has never succeeded counts from its creation."
+    },
+    "notification_settings": {
+      "receiver": "unwired"
+    },
+    "data": [
+      {
+        "refId": "A",
+        "relativeTimeRange": {
+          "from": 600,
+          "to": 0
+        },
+        "datasourceUid": "__PROM_UID__",
+        "model": {
+          "refId": "A",
+          "expr": "(time() - max by (cronjob) (kube_cronjob_status_last_successful_time{cluster=\"home-k3s\",namespace=\"talaria\",cronjob=~\"talaria-postgres-backup|talaria-user-tables-backup\"} or kube_cronjob_created{cluster=\"home-k3s\",namespace=\"talaria\",cronjob=~\"talaria-postgres-backup|talaria-user-tables-backup\"})) / on (cronjob) group_left() (label_replace(vector(691200), \"cronjob\", \"talaria-postgres-backup\", \"\", \"\") or label_replace(vector(93600), \"cronjob\", \"talaria-user-tables-backup\", \"\", \"\"))",
+          "instant": true,
+          "range": false,
+          "editorMode": "code",
+          "intervalMs": 60000,
+          "maxDataPoints": 43200
+        }
+      },
+      {
+        "refId": "C",
+        "relativeTimeRange": {
+          "from": 600,
+          "to": 0
+        },
+        "datasourceUid": "__expr__",
+        "model": {
+          "refId": "C",
+          "type": "threshold",
+          "datasource": {
+            "type": "__expr__",
+            "uid": "__expr__"
+          },
+          "expression": "A",
+          "conditions": [
+            {
+              "evaluator": {
+                "params": [
+                  1
+                ],
+                "type": "gt"
+              },
+              "operator": {
+                "type": "and"
+              },
+              "query": {
+                "params": [
+                  "C"
+                ]
+              },
+              "reducer": {
+                "params": [],
+                "type": "last"
+              },
+              "type": "query"
+            }
+          ]
+        }
+      }
+    ]
+  },
+  {
     "uid": "sh-backup-observer",
     "title": "Backup status collection failed",
     "condition": "C",
