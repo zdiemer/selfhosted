@@ -216,7 +216,9 @@ image:
   #      foreground `sleep` used to wait and names the native ways to wait.
   # v56: v55 shipped /etc/claude-code as 0644, so no session could read the
   #      sleep guard; the directories are now 0755 and the build checks it.
-  tag: "v56"
+  # v57: Rex 1.0.1 (server + CLI) for the `rex` sidecar; REX_RUNTIME_DIR and
+  #      REX_AUTOSTART=0 so every container's CLI shares the one server.
+  tag: "v57"
   # Static tag, so always re-pull on pod (re)start to pick up rebuilds.
   pullPolicy: Always
 
@@ -304,6 +306,23 @@ tailscale:
   # pod. State lives on the home PVC; auth is a one-time interactive
   # `tailscale up` from the web terminal — see README.
   enabled: true
+
+rex:
+  # Rex server sidecar (README "Rex"): the Rex apps on Mac, iOS and Windows
+  # attach to it, and its panes run in this pod with the same $HOME, vault
+  # access and managed settings as /term and Happy. The server and its
+  # sessions live in the `rex` container. Its state (sessions, snapshot,
+  # tailnet login) is under ~/.local/state/rex on the home PVC.
+  enabled: true
+  tailscale:
+    # Rex's built-in Tailscale: the server joins the tailnet as its own
+    # device, https://<hostname>.<tailnet>.ts.net, and admits only the
+    # Tailscale user who signed it in. Needs MagicDNS and HTTPS certificates
+    # on the tailnet (both on). One-time sign-in: the link is in
+    # `kubectl -n claude logs deploy/claude-workspace -c rex` or `rex server status`.
+    # Off = the server listens only on its socket, for the `rex` CLI in the pod.
+    enabled: true
+    hostname: rex-workspace
 
 networkPolicy:
   enabled: true
@@ -1056,6 +1075,16 @@ resources:
     limits:
       # 3Gi was OOM-killed three times on 2026-10-17 under phone sessions;
       # the node (61Gi allocatable) has room for 8Gi.
+      memory: 8Gi
+  # Same shape as happyDaemon: the server is small, but every program in every
+  # Rex pane is its child, and these are the interactive desktop sessions that
+  # replace VS Code on a node. The 2Gi request is a starting guess (2026-12-28).
+  # Re-measure once sessions have moved here, as was done for happyDaemon.
+  rex:
+    requests:
+      cpu: 250m
+      memory: 2Gi
+    limits:
       memory: 8Gi
   # The gateway process is tiny, but claude runs are its CHILDREN (same shape
   # as happyDaemon) — claude-sized ceiling, idle-sized request. The gateway

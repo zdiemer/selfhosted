@@ -508,6 +508,101 @@ spec:
           resources:
             {{- toYaml .Values.resources.happyDaemon | nindent 12 }}
         {{- end }}
+        {{- if .Values.rex.enabled }}
+        # Rex server (README "Rex"). The Rex apps (Mac, iOS, Windows) attach
+        # here, and so does the `rex` CLI in every other container, over the
+        # socket in /tmp/rex (REX_RUNTIME_DIR, set in the image). Every pane
+        # it opens is a CHILD of this container, so it is a full seat. It needs
+        # the same env, vault mount, managed settings and claude-sized
+        # resources as term and happy-daemon. Wire a new seat-wide thing into
+        # all of them.
+        #
+        # --tailscale makes the server its own tailnet device, separate from
+        # the tailscaled container (that one is userspace networking, so no
+        # other process can listen on its 100.x address). It admits only the
+        # Tailscale user who signed the device in. Its login is kept under
+        # --state-dir on the PVC, so the one-time sign-in survives restarts.
+        # On SIGTERM the server saves its sessions. On the next start it
+        # restores them, and programs that reported a resume command (Claude
+        # Code, via `rex skill setup`) come back as `claude --resume <uuid>`.
+        - name: rex
+          image: "{{ .Values.image.repository }}:{{ .Values.image.tag }}"
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: {{ .Values.security.readOnlyRootFilesystem }}
+            capabilities:
+              drop: ["ALL"]
+          command:
+            - rex
+            - server
+            - run
+            - --state-dir
+            - /home/node/.local/state/rex
+            - --log-format
+            - text
+            {{- if .Values.rex.tailscale.enabled }}
+            - --tailscale
+            - --tailscale-hostname
+            - {{ .Values.rex.tailscale.hostname | quote }}
+            {{- end }}
+          workingDir: /home/node/code
+          # A self-deploy started from a Rex pane runs under this container.
+          lifecycle:
+            preStop:
+              exec:
+                command:
+                  - /bin/sh
+                  - -c
+                  - {{ include "claude-workspace.selfUpgradeWait" . | quote }}
+          env:
+            - name: HOME
+              value: /home/node
+            {{- if .Values.persistence.scratch.enabled }}
+            - name: WORKSPACE_SCRATCH
+              value: {{ .Values.persistence.scratch.mountPath | quote }}
+            {{- end }}
+            # Same as term: scripts/k3s ssh to nodes as root.
+            - name: SSH_USER
+              value: root
+            - name: HAPPY_SERVER_URL
+              value: {{ .Values.happy.serverUrl | quote }}
+            - name: WORKSPACE_CONTAINER
+              value: "rex"
+            {{- if .Values.secrets.onePassword.enabled }}
+            - name: OP_ACCOUNT_FILE
+              value: /var/run/op-credentials/op-account
+            - name: OP_SECRET_KEY_FILE
+              value: /var/run/op-credentials/op-secret-key
+            - name: OP_PASSWORD_FILE
+              value: /var/run/op-credentials/op-password
+            {{- end }}
+          # No probes: same stance as tailscaled. The server is up while its
+          # tailnet device waits for the one-time sign-in, and a probe that
+          # restarted it would also end every program in every pane.
+          volumeMounts:
+            - name: home
+              mountPath: /home/node
+            {{- if .Values.persistence.scratch.enabled }}
+            - name: scratch
+              mountPath: {{ .Values.persistence.scratch.mountPath }}
+            {{- end }}
+            - name: tmp
+              mountPath: /tmp
+            {{- if .Values.secrets.onePassword.enabled }}
+            - name: op-credentials
+              mountPath: /var/run/op-credentials
+              readOnly: true
+            {{- end }}
+            {{- if .Values.managedSettings.enabled }}
+            - name: managed-settings
+              mountPath: /etc/claude-code/managed-settings.json
+              subPath: managed-settings.json
+              readOnly: true
+            {{- end }}
+          resources:
+            {{- toYaml .Values.resources.rex | nindent 12 }}
+        {{- end }}
         {{- if .Values.janitor.enabled }}
         # Deletes regenerable bulk — idle scratch, idle clean linked worktrees,
         # idle git-ignored build dirs — before it fills a disk. Its own container
