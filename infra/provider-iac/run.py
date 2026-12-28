@@ -12,7 +12,11 @@ import time
 
 ROOT = Path(__file__).resolve().parent
 PROVIDERS = {'digitalocean': 'DIGITALOCEAN_TOKEN', 'cloudflare': 'CLOUDFLARE_API_TOKEN',
-             'tailscale': 'TAILSCALE_API_KEY'}
+             'cloudflare-rules': 'CLOUDFLARE_API_TOKEN', 'tailscale': 'TAILSCALE_API_KEY'}
+# Default credential is op://homelab/provider-iac-<stack>/token. Zone rules use
+# the whatnow.gg-only token (Cache Rules and WAF edit), so the DNS token stays
+# unable to change them and this one unable to touch DNS.
+CREDENTIALS = {'cloudflare-rules': 'op://homelab/cloudflare-whatnow-ops/token'}
 
 
 def encryption(passphrase):
@@ -58,7 +62,8 @@ def check_plan(plan, stack, adoption=False):
             raise ValueError('Deletion/replacement/unsupported action refused: ' + address)
         kind = resource['type']
         allowed = {'digitalocean': {'digitalocean_droplet', 'digitalocean_firewall'},
-                   'cloudflare': {'cloudflare_dns_record'}, 'tailscale': {'tailscale_acl'}}
+                   'cloudflare': {'cloudflare_dns_record'}, 'cloudflare-rules': {'cloudflare_ruleset'},
+                   'tailscale': {'tailscale_acl'}}
         if kind not in allowed[stack]:
             raise ValueError('Unexpected resource type: ' + address)
         if action == ['create'] and not (stack == 'digitalocean' and kind == 'digitalocean_firewall'
@@ -120,7 +125,8 @@ def main():
             raise ValueError('State encryption passphrase must contain at least 32 characters')
         env['TF_ENCRYPTION'] = encryption(key)
         if args.action != 'validate':
-            reference = args.credential_ref or f'op://homelab/provider-iac-{args.stack}/token'
+            reference = (args.credential_ref or CREDENTIALS.get(args.stack)
+                         or f'op://homelab/provider-iac-{args.stack}/token')
             for name in PROVIDERS.values():
                 env.pop(name, None)
             if args.stack == 'tailscale':

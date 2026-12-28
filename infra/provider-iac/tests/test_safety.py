@@ -30,6 +30,17 @@ class PlanSafety(unittest.TestCase):
         with self.assertRaises(ValueError):
             check_plan(change('digitalocean_firewall', ['create'], address='digitalocean_firewall.unexpected'), 'digitalocean')
 
+    def test_zone_rules_may_change_but_never_be_created_deleted_or_cross_stacks(self):
+        rules = 'cloudflare_ruleset.ratelimit'
+        check_plan(change('cloudflare_ruleset', ['update'], {'rules': [1]}, {'rules': [2]}, rules), 'cloudflare-rules')
+        for actions in [['create'], ['delete'], ['delete', 'create']]:
+            with self.subTest(actions=actions), self.assertRaises(ValueError):
+                check_plan(change('cloudflare_ruleset', actions, address=rules), 'cloudflare-rules')
+        with self.assertRaises(ValueError):   # the DNS stack's token cannot own rules
+            check_plan(change('cloudflare_ruleset', ['update'], {}, {}, rules), 'cloudflare')
+        with self.assertRaises(ValueError):   # nor the rules stack DNS
+            check_plan(change('cloudflare_dns_record', ['update'], {}, {}), 'cloudflare-rules')
+
     def test_droplet_resize_volume_and_backup_disabling_refused(self):
         before = {'backups': True, 'backup_policy': [{'plan': 'weekly'}], 'resize_disk': False,
                   'size': 's-1vcpu-1gb', 'volume_ids': ['retained']}
