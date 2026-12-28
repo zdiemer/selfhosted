@@ -139,17 +139,21 @@
         mode: '0644'
       register: tailscale_repo
 
+    # A dry run never adds the repository, so on a fresh host there is no
+    # package to find or service to start yet.
     - name: Install Tailscale
       ansible.builtin.apt:
         name: tailscale
         state: present
         update_cache: '{{ tailscale_repo.changed }}'
+      when: not (ansible_check_mode and tailscale_repo.changed)
 
     - name: Start Tailscale without cloning another machine's identity
       ansible.builtin.systemd_service:
         name: tailscaled
         enabled: true
         state: started
+      when: not (ansible_check_mode and tailscale_repo.changed)
 
     - name: Ensure data directory ownership without walking existing data
       ansible.builtin.file:

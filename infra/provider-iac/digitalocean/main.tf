@@ -11,26 +11,31 @@ variable "droplets" {
     vpc_uuid      = string
     tags          = set(string)
     volume_ids    = set(string)
-    backup_policy = object({ plan = string, weekday = optional(string), hour = number })
+    # null only for egress: rebuildable by Ansible, and its state (CrowdSec,
+    # Caddy ACME) is in the vault recovery document, not in a provider backup.
+    backup_policy = optional(object({ plan = string, weekday = optional(string), hour = number }))
   }))
   validation {
     condition     = toset(keys(var.droplets)) == toset(["whatnow", "egress"])
     error_message = "Inventory must contain exactly whatnow and egress."
   }
   validation {
-    condition     = alltrue([for d in var.droplets : contains(["daily", "weekly"], d.backup_policy.plan)])
-    error_message = "Explicitly preserve the existing daily/weekly backup policy."
+    condition = alltrue([for k, d in var.droplets :
+      d.backup_policy == null ? k == "egress" : contains(["daily", "weekly"], d.backup_policy.plan)
+    ])
+    error_message = "Explicitly preserve the existing daily/weekly backup policy; only egress may have none."
   }
 }
 
 variable "ssh_source_cidrs" {
   type        = set(string)
-  description = "Verified operator public addresses; Tailscale CGNAT addresses do not belong here."
+  description = "Verified operator public addresses, or empty for no public SSH (operators use the tailnet). Tailscale CGNAT addresses do not belong here."
+  default     = []
   validation {
-    condition = length(var.ssh_source_cidrs) > 0 && alltrue([
+    condition = alltrue([
       for cidr in var.ssh_source_cidrs : can(cidrhost(cidr, 0)) && !contains(["0.0.0.0/0", "::/0"], cidr)
     ])
-    error_message = "Supply nonempty reviewed SSH source CIDRs, never a global allow rule."
+    error_message = "SSH source CIDRs must be reviewed, specific addresses, never a global allow rule."
   }
 }
 
@@ -48,22 +53,23 @@ locals {
   whatnow    = yamldecode(file("${path.module}/../../whatnow-droplet/config.yml"))
   cloudflare = concat(local.whatnow.cloudflare_ipv4, local.whatnow.cloudflare_ipv6)
   internet   = ["0.0.0.0/0", "::/0"]
+  # No rule at all when there are no sources: DigitalOcean rejects an empty
+  # source list, and "no public SSH" must mean the port is simply not open.
+  ssh = length(var.ssh_source_cidrs) > 0 ? [{ protocol = "tcp", ports = "22", sources = var.ssh_source_cidrs }] : []
   ingress = {
-    whatnow = [
-      { protocol = "tcp", ports = "22", sources = var.ssh_source_cidrs },
+    whatnow = concat(local.ssh, [
       { protocol = "tcp", ports = "80", sources = local.cloudflare },
       { protocol = "tcp", ports = "443", sources = local.cloudflare },
       { protocol = "icmp", ports = null, sources = local.internet }
-    ]
-    egress = [
-      { protocol = "tcp", ports = "22", sources = var.ssh_source_cidrs },
+    ])
+    egress = concat(local.ssh, [
       { protocol = "tcp", ports = "80", sources = local.internet },
       { protocol = "tcp", ports = "443", sources = local.internet },
       { protocol = "tcp", ports = "25565", sources = local.internet },
       { protocol = "udp", ports = "3478", sources = local.internet },
       { protocol = "udp", ports = "49152-49500", sources = local.internet },
       { protocol = "icmp", ports = null, sources = local.internet }
-    ]
+    ])
   }
 }
 
@@ -79,11 +85,14 @@ resource "digitalocean_droplet" "managed" {
   tags        = each.value.tags
   volume_ids  = each.value.volume_ids
   resize_disk = false
-  backups     = true
-  backup_policy {
-    plan    = each.value.backup_policy.plan
-    weekday = each.value.backup_policy.weekday
-    hour    = each.value.backup_policy.hour
+  backups     = each.value.backup_policy != null
+  dynamic "backup_policy" {
+    for_each = each.value.backup_policy == null ? [] : [each.value.backup_policy]
+    content {
+      plan    = backup_policy.value.plan
+      weekday = backup_policy.value.weekday
+      hour    = backup_policy.value.hour
+    }
   }
   lifecycle {
     prevent_destroy = true

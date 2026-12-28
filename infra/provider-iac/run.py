@@ -68,8 +68,11 @@ def check_plan(plan, stack, adoption=False):
         if kind == 'digitalocean_droplet':
             before, after = resource['change']['before'], resource['change']['after']
             changed = {key for key in set(before) | set(after) if before.get(key) != after.get(key)}
-            if changed - {'backups', 'backup_policy', 'resize_disk'} or after.get('backups') is not True:
+            if changed - {'backups', 'backup_policy', 'resize_disk'}:
                 raise ValueError('Only backup policy and non-destructive resize preference may change: ' + address)
+            # Backups may stay off where they already are (egress); never turned off.
+            if before.get('backups') is not False and after.get('backups') is not True:
+                raise ValueError('Backups must not be disabled: ' + address)
             if after.get('resize_disk') is not False:
                 raise ValueError('Permanent disk resize must stay disabled: ' + address)
     return True

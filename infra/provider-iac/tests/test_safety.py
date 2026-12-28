@@ -40,6 +40,14 @@ class PlanSafety(unittest.TestCase):
         check_plan(change('digitalocean_droplet', ['update'], before,
                           dict(before, backup_policy=[{'plan': 'daily'}])), 'digitalocean')
 
+    def test_backups_may_stay_off_but_never_be_turned_off(self):
+        off = {'backups': False, 'backup_policy': [], 'resize_disk': False, 'size': 's-1vcpu-512mb-10gb'}
+        check_plan(change('digitalocean_droplet', ['update'], dict(off, resize_disk=None), off), 'digitalocean')
+        check_plan(change('digitalocean_droplet', ['update'], off, dict(off, backups=True, backup_policy=[{'plan': 'weekly'}])), 'digitalocean')
+        on = dict(off, backups=True, backup_policy=[{'plan': 'weekly'}])
+        with self.assertRaises(ValueError):
+            check_plan(change('digitalocean_droplet', ['update'], on, dict(on, backups=False, backup_policy=[])), 'digitalocean')
+
     def test_acl_import_may_only_set_its_provider_local_settings(self):
         acl = '{"grants": []}'
         before = {'acl': acl, 'id': 'acl'}
@@ -107,6 +115,15 @@ class DiscoverySafety(unittest.TestCase):
         with self.assertRaises(ValueError): do_inventory(FakeDO(firewalls=[shared]), ['8.8.8.8/32'])
         ds = droplets(); ds[0]['features'] = []
         with self.assertRaises(ValueError): do_inventory(FakeDO(hosts=ds), ['8.8.8.8/32'])
+
+    def test_egress_alone_may_be_adopted_without_backups(self):
+        ds = droplets(); ds[1]['features'] = []          # egress, backups off
+        result = do_inventory(FakeDO(hosts=ds), [], ('egress',))
+        self.assertIsNone(result['droplets']['egress']['backup_policy'])
+        self.assertEqual(result['droplets']['whatnow']['backup_policy']['hour'], 0)
+        self.assertEqual(result['ssh_source_cidrs'], [])
+        with self.assertRaises(ValueError):                # flag on a backed-up droplet
+            do_inventory(FakeDO(), [], ('egress',))
 
     def test_dns_selection_ignores_unrelated_and_txt_records(self):
         class API:
