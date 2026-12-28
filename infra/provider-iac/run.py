@@ -24,6 +24,21 @@ def encryption(passphrase):
             'plan {\n method = method.aes_gcm.vault\n enforced = true\n}\n')
 
 
+# tailscale_acl's two lifecycle settings live only in the provider; the API
+# cannot report them, so every import shows them going from unset to false.
+ACL_LOCAL_SETTINGS = {'overwrite_existing_content', 'reset_acl_on_destroy'}
+
+
+def acl_import_settings_only(resource):
+    """True only for that artifact: the policy text and everything else unchanged."""
+    if resource['type'] != 'tailscale_acl' or resource['change']['actions'] != ['update']:
+        return False
+    before, after = resource['change']['before'] or {}, resource['change']['after'] or {}
+    changed = {k for k in set(before) | set(after) if before.get(k) != after.get(k)}
+    return bool(changed) and changed <= ACL_LOCAL_SETTINGS and all(
+        before.get(k) is None and after.get(k) is False for k in changed)
+
+
 def check_plan(plan, stack, adoption=False):
     """Reject replacement/deletion and accidental new production resources."""
     if plan.get('errored') or plan.get('complete') is False:
@@ -34,6 +49,8 @@ def check_plan(plan, stack, adoption=False):
         action = resource['change']['actions']
         address = resource['address']
         if action == ['no-op']:
+            continue
+        if adoption and acl_import_settings_only(resource):
             continue
         if adoption:
             raise ValueError('Adoption must be import/no-op only: ' + address)
