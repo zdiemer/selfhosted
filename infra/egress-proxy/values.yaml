@@ -71,7 +71,7 @@ squid:
   stripProxyHeaders: true
 
   # Ports CONNECT is allowed to reach. 443 is the whole story for the scrapers,
-  # but this is a list because real clients need more: dev/claude-workspace and
+  # but this is a list because real clients need more: dev/agent-workspace and
   # web/kelsey-green's git-sync clone over SSH on 22, and auth/authelia sends
   # mail on 587. Adding a service without adding its port here fails as a plain
   # denial, which is at least loud.

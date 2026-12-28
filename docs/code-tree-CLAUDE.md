@@ -100,7 +100,7 @@ it, which is what happened on 2026-11-29.
   idle for 24 hours. Commit and push anything you want to keep. A linked
   worktree's commits are safe there, because they live in the main repo.
 
-The janitor (`dev/claude-workspace/janitor/`) also cleans up `$HOME`. It deletes
+The janitor (`dev/agent-workspace/janitor/`) also cleans up `$HOME`. It deletes
 linked worktrees that are clean and idle (48 hours when nested inside a repo,
 14 days when they sit directly in `~/code`), and git-ignored `dist/`, `build/`,
 `test-results/` and similar folders idle for 24 hours. Above 85% full it waits
@@ -163,7 +163,7 @@ preview shot <name> / -- --mobile
   wires a dev-db in. Never pass a production secret to a preview.
 
 Details: `selfhosted/dev/devdb/README.md`, `selfhosted/dev/preview/README.md`,
-and "shot" in `selfhosted/dev/claude-workspace/README.md`.
+and "shot" in `selfhosted/dev/agent-workspace/README.md`.
 
 ## Windows: `win`, not RDP or raw `virsh`
 
@@ -221,7 +221,7 @@ at an open PR and wait to be asked. The owner set this on 2026-11-29. Exceptions
 - A merge needs a bypass (`--admin`, `--no-verify`, a forced push): stop and ask.
 - A pin-only change in selfhosted (`submodules: record what the cluster is
   running`) has nothing to deploy. It records a deploy that already happened.
-- Redeploying `dev/claude-workspace` restarts the pod your session runs in. Do
+- Redeploying `dev/agent-workspace` restarts the pod your session runs in. Do
   it last, after everything else is merged and reported, and say so first.
 
 Prefer each repo's `./upgrade.sh` over a raw `helm upgrade` — several do real

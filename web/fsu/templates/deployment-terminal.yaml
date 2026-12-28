@@ -1,7 +1,7 @@
 {{- if .Values.terminal.enabled }}
 {{/*
 Three containers from ONE image, differing only in `command:` — the shape
-dev/claude-workspace already uses. ttyd runs exactly one command, so one
+dev/agent-workspace already uses. ttyd runs exactly one command, so one
 container per terminal is the natural split, and it buys separate probes,
 separate limits and separate log streams for free.
 
@@ -93,7 +93,7 @@ spec:
           #     Authelia's X-Forwarded-Uri would read / rather than /cloysta —
           #     quietly breaking any future access-control rule written against
           #     the real path.
-          #  3. dev/claude-workspace already says so in its running chart.
+          #  3. dev/agent-workspace already says so in its running chart.
           #
           # -W because ttyd >= 1.7 is read-only by default. --check-origin
           # rejects a websocket handshake whose Origin does not match Host;
@@ -155,7 +155,7 @@ spec:
           ports:
             - name: cloysta
               containerPort: {{ .Values.terminal.cloysta.port }}
-          # TCP probes, matching dev/claude-workspace: ttyd's HTTP surface under
+          # TCP probes, matching dev/agent-workspace: ttyd's HTTP surface under
           # --base-path is an implementation detail; the listener itself is the
           # health signal.
           readinessProbe:

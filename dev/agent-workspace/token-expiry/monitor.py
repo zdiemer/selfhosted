@@ -54,7 +54,7 @@ def assess(raw, now_ms, warn_days):
         return ('This credentials file carries no refreshTokenExpiresAt, so the '
                 'expiry of the workspace login cannot be checked. The CLI may '
                 'have changed the file format; see '
-                'dev/claude-workspace/token-expiry/monitor.py.',
+                'dev/agent-workspace/token-expiry/monitor.py.',
                 'Claude token expiry unknown', 'default', 'mag')
 
     remaining_ms = expires_at - now_ms

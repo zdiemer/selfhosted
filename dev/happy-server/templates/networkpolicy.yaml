@@ -3,7 +3,7 @@
 Ingress: Traefik (kube-system) for the internet-facing API, plus the claude
 namespace so the workspace pod's happy CLI can skip the public-URL hairpin
 and dial the Service directly if that ever becomes necessary (see
-dev/claude-workspace values: happy.serverUrl).
+dev/agent-workspace values: happy.serverUrl).
 
 Egress: DNS, plus TCP 443 to public IPs only — the server calls out to the
 Expo push API to deliver permission-prompt notifications to the phone.

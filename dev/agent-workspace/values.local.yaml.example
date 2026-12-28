@@ -32,7 +32,7 @@ ingress:
 #
 # The Secret Key is on the same paper sheet as the age backup key (see
 # scripts/systemd/README.md). Anything set here is a real credential: this file
-# is gitignored and the values belong in the vault item dev-claude-workspace.
+# is gitignored and the values belong in the vault item dev-agent-workspace.
 #
 # secrets:
 #   onePassword:

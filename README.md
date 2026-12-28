@@ -297,7 +297,7 @@ the ANSI it prints, and paints it into the window above.
   [`.github/workflows/lint.yml`](.github/workflows/lint.yml) has always run
   `ci-lint-charts.sh`, `check-appversion-drift.sh`, `ci-lint-availability.sh`
   and `ci-lint-dashboards.sh` on every push to `main` — and nothing about this
-  repo reports a red run back to anyone, so `dev/claude-workspace` sat at
+  repo reports a red run back to anyone, so `dev/agent-workspace` sat at
   `appVersion: v14` against `image.tag: v15` through three consecutive failing
   runs. [`.githooks/pre-push`](.githooks/pre-push) runs the same scripts locally
   (~15s, quiet unless something fails). Enable it once per clone — this is also
@@ -318,7 +318,7 @@ the ANSI it prints, and paints it into the window above.
   bundle now carries the sha256 of its sources and warns on stderr when a
   checkout it can see has moved past it. Rebuild with
   `scripts/build-secrets-cli.sh --install`, and rebuild the workspace image
-  (`dev/claude-workspace/build.sh`) for the pod's copy.
+  (`dev/agent-workspace/build.sh`) for the pod's copy.
 
 Production **whatnow.gg droplet configuration** is managed by
 [`infra/whatnow-droplet`](infra/whatnow-droplet/README.md): Ansible desired state,

@@ -4,7 +4,7 @@ import path from "node:path";
 import { marked } from "marked";
 
 // A read-only window onto the trading journal's WORKING COPY — the same files
-// the trading agent reads and rewrites every run (dev/claude-workspace
+// the trading agent reads and rewrites every run (dev/agent-workspace
 // values `journal.dir`, normally /home/node/code/trading).
 //
 // Deliberately not a copy and not a database: the agent commits and pushes on

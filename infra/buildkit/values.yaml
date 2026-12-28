@@ -2,7 +2,7 @@ image:
   repository: moby/buildkit
   # -rootless variant: buildkitd runs as uid 1000 inside a user namespace it
   # creates itself (rootlesskit). Keep the version in lockstep with
-  # BUILDKIT_VERSION in dev/claude-workspace/Dockerfile — client/daemon are
+  # BUILDKIT_VERSION in dev/agent-workspace/Dockerfile — client/daemon are
   # compatible across a range, but pinning them equal removes doubt.
   tag: v0.32.2-rootless
   pullPolicy: IfNotPresent

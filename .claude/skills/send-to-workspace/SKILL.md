@@ -41,7 +41,7 @@ doesn't have.
 - **Never edit the gateway's `state.json`** to point a chat at the migrated
   session. The gateway caches it in-process and clobbers external writes on
   its next save. The printed `!cwd` + `!resume` commands are the supported
-  path (`dev/claude-workspace/gateway/src/router.ts`).
+  path (`dev/agent-workspace/gateway/src/router.ts`).
 - **Never edit the pod's `~/.claude.json`** (e.g. `lastSessionId` so
   `claude -c` works). Claude may be live in the pod, and a concurrent write
   can corrupt it. Explicit `--resume <uuid>` needs none of it.
@@ -62,7 +62,7 @@ without them. Only the transcript and its `subagents/` tree travel.
   freshly-landed file is newest and never seen half-written.
 - **One surface per session.** Driving the same session from here and from
   the workspace at once interleaves jsonl writes
-  (`dev/claude-workspace/README.md`, messaging gotchas). After sending, this
+  (`dev/agent-workspace/README.md`, messaging gotchas). After sending, this
   machine's copy is dead to you unless the handoff failed.
 - **Worktree fallback shifts context.** A session from a worktree that
   doesn't exist in the pod lands at the repo root — different branch state.
@@ -75,7 +75,7 @@ without them. Only the transcript and its `subagents/` tree travel.
 
 ## Related
 
-- `dev/claude-workspace/README.md` — resume surfaces, restarts, the
+- `dev/agent-workspace/README.md` — resume surfaces, restarts, the
   one-surface-at-a-time rule
-- `dev/claude-workspace/gateway/src/claude.ts` — munge rule, `latestSessionId`
-- `dev/claude-workspace/gateway/src/router.ts` — `!cwd` / `!resume` semantics
+- `dev/agent-workspace/gateway/src/claude.ts` — munge rule, `latestSessionId`
+- `dev/agent-workspace/gateway/src/router.ts` — `!cwd` / `!resume` semantics

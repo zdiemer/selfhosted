@@ -26,7 +26,7 @@ jobs:
       - run: python3 -m unittest discover -s media/arr/tests -v
       - run: python3 -m unittest discover -s games/terraria/tests -v
       - run: python3 -m unittest discover -s infra/pod-security/tests -v
-      - run: python3 -m unittest discover -s dev/claude-workspace/tests -v
+      - run: python3 -m unittest discover -s dev/agent-workspace/tests -v
       - run: python3 -m unittest discover -s dev/blender/tests -v
       - run: python3 -m unittest discover -s dev/devdb/tests -v
       - run: python3 -m unittest discover -s dev/preview/tests -v

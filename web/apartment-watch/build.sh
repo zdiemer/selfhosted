@@ -11,7 +11,7 @@
 # Requires: docker login ghcr.io (PAT with write:packages) on a laptop, or —
 # inside the claude-workspace pod, where there is no docker — buildctl + the
 # in-cluster buildkitd (infra/buildkit) + a GHCR PAT in ~/.docker/config.json
-# (see dev/claude-workspace/README.md, "Cluster powers").
+# (see dev/agent-workspace/README.md, "Cluster powers").
 
 set -euo pipefail
 
@@ -39,7 +39,7 @@ elif command -v buildctl >/dev/null; then
   # straight to GHCR. Auth is forwarded per-session from ~/.docker/config.json.
   [[ -f "${HOME}/.docker/config.json" ]] || {
     echo "missing ~/.docker/config.json — create the GHCR PAT file first"
-    echo "(see dev/claude-workspace/README.md, Cluster powers)"; exit 1; }
+    echo "(see dev/agent-workspace/README.md, Cluster powers)"; exit 1; }
 
   echo "==> Building + pushing ${IMAGE} (buildctl → ${BUILDKIT_HOST:-unset})"
   buildctl build \

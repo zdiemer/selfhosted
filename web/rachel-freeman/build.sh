@@ -43,7 +43,7 @@ fi
 if command -v buildctl >/dev/null; then
   [[ -f "${HOME}/.docker/config.json" ]] || {
     echo "missing ~/.docker/config.json — create the GHCR PAT file first"
-    echo "(see dev/claude-workspace/README.md, Cluster powers)"; exit 1; }
+    echo "(see dev/agent-workspace/README.md, Cluster powers)"; exit 1; }
 
   echo "==> Building + pushing ${IMAGE} (buildctl → ${BUILDKIT_HOST:-unset})"
   buildctl build \

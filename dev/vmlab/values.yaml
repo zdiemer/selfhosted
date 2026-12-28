@@ -34,7 +34,7 @@ image:
   # would not work. This image has no reason to exist on the public internet:
   # it is a control plane for creating pods in this one namespace, and every
   # node can pull from here anonymously, so publishing it publicly would buy
-  # nothing and widen what is visible. dev/claude-workspace and
+  # nothing and widen what is visible. dev/agent-workspace and
   # dev/happy-server take the same route; infra/hatch uses GHCR because it is
   # the thing you want pullable when the cluster itself is unhealthy.
   repository: registry.zachd.duckdns.org/zdiemer/vmlab

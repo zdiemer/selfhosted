@@ -7,7 +7,7 @@
 // Real headless Chromium (Playwright's headless shell) with SwiftShader WebGL,
 // so canvas/WebGL pages render too, slowly. Local files and directories are
 // served over http on 127.0.0.1, so module scripts and fetch() work. See
-// dev/claude-workspace/shot/README.md in the selfhosted repo.
+// dev/agent-workspace/shot/README.md in the selfhosted repo.
 
 import { chromium } from 'playwright';
 import fs from 'node:fs';
