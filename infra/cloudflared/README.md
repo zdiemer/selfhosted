@@ -52,12 +52,14 @@ so the only column that actually varies is the hostname:
 | Hostname | Backing ingress | Service |
 |---|---|---|
 | `auth.diemer.codes` | `auth/authelia` | `authelia:9091` |
+| `diemer.codes`, `www.diemer.codes` | `web/diemer-codes` | `diemer-codes:80` (301 to `zach.diemer.codes`) |
 | `games.diemer.codes` | `games/gamedex` | `gamedex:8080` |
 | `old.diemer.codes` | `web/old-diemer-codes` | `old-diemer-codes:80` |
 | `pdf.diemer.codes` | `docs/stirling` | `stirling:8080` |
 | `romm.diemer.codes` | `games/romm` | `romm:8080` |
 | `smite.diemer.codes` | `discord/smitele-bot-web` | `smitele-bot-web:8080` |
 | `sms-gate.diemer.codes` | `infra/sms-gate` (`/api/mobile/` only) | `sms-gate:3000` |
+| `zach.diemer.codes` | `web/diemer-codes` | `diemer-codes:80` |
 | `talaria.deals` | `default/talaria-deals` | `talaria-nginx:80` |
 
 ### Deliberately absent from this table
