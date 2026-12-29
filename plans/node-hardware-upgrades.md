@@ -1,8 +1,9 @@
 # Node RAM and storage upgrades
 
-Status: RAM bought for ubuntu-3 (upgrade 1) and ubuntu-1 (upgrade 4), nothing
-installed yet. No other prices have been researched. Measured read-only on 2026-12-26 with DMI tables, `lsblk`, `df`,
-`kubectl top` and pod memory requests. Node names omit the `zachd-ubuntu`
+Status: bought, nothing installed yet: RAM for ubuntu-3 (RAM upgrade 1) and
+ubuntu-1 (RAM upgrade 4), and ubuntu-1's NVMe (storage upgrade 1). Measured
+read-only on 2026-12-26 with DMI tables, `lsblk`, `df`, `kubectl top` and pod
+memory requests. Node names omit the `zachd-ubuntu`
 prefix; "base" means `zachd-ubuntu` itself.
 
 The goal is to spend only where the cluster will use the extra capacity right
@@ -165,6 +166,18 @@ TrueNAS's pool usage history before setting a date.
    clone the root onto a 500 GB–1 TB SSD, or put an NVMe in the free M.2 slot
    and move `/var/lib/rancher` (container images, local-path) there. The second
    option leaves the OS untouched.
+
+   **Bought 2026-12-29: Patriot P300 1 TB NVMe** (M.2 2280, PCIe 3.0 x4,
+   no DRAM cache), $147 after tax. Going with the second option: the NVMe
+   holds `/var/lib/rancher`, and the WD Green stays the OS disk.
+   - Lenovo's M725 SFF spec lists the SSD slot as 2280 NVMe, PCIe 3.0 x4, so
+     a Gen3 drive loses nothing. The M725s firmware calls slot `U3700` x1.
+     After install, check `lspci -vv` (LnkSta) for the real width.
+   - No DRAM cache means slower long sustained writes. Fine for images and
+     the light Elasticsearch and Traefik local-path volumes here.
+   - Install it in the same visit as the RAM (RAM upgrade 4), so ubuntu-1 is
+     drained and powered off once. Run the SMART check under "Doing the
+     work" before moving data onto it.
 2. **ubuntu-5: a second NVMe, about 2 TB, in a free M.2 slot.** For VM and
    scratch disks that don't belong on the NAS, and to keep the root disk out of
    the way of guest writes.
