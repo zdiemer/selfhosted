@@ -109,7 +109,7 @@ chart's NetworkPolicy. If that trade-off changes, pin
 
 ## Local patches
 
-Four upstream bugs had no upstream fix, so the job edits the image's files
+Several upstream bugs had no upstream fix, so the job edits the image's files
 before the claimers start (`patches` in values.yaml):
 
 - **`patchrightNth`**: Prime failed right after login and GOG failed on every
@@ -120,6 +120,12 @@ before the claimers start (`patches` in values.yaml):
 - **`epicLoginRedirect`**: after an Epic login over noVNC, Epic now lands on
   `/free-games?lang=en-US`, but the script waited for exactly
   `/en-US/free-games`, so it never noticed and sat out the login timeout.
+- **`epicAgeGate`**: since 2026-12-28 Epic's 18+ gate asks for a date of
+  birth in Month/Day/Year comboboxes and keeps "Continue" disabled until they
+  are filled; the old cookie no longer skips it. The script only knew the old
+  form, so it waited on the disabled button and gave up on Epic for the day
+  (Alien: Isolation). The patch enters 01/01/1987, as upstream PR #603 does,
+  then clicks Continue once it is enabled.
 - **`gogLoginRace`**: GOG checked "signed in?" with instant visibility checks
   before the page had rendered either answer, skipped the login, then timed
   out waiting for a user name. The patch waits up to 30s for one to appear.
