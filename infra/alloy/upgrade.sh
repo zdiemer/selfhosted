@@ -6,10 +6,11 @@
 # credentials Secret out of values.local.yaml, because the upstream chart has no
 # way to create one and the token must not end up in a ConfigMap.
 #
-# TWO RELEASES from this one directory, the way infra/democratic-csi does:
+# THREE RELEASES from this one directory, the way infra/democratic-csi does:
 #
 #   alloy        values.yaml        DaemonSet — logs + every pod-local scrape
 #   alloy-probe  values-probe.yaml  Deployment, 1 replica — blackbox probes
+#   alloy-traces values-traces.yaml Deployment, 1 replica — trace sampling
 #
 # The split is not cosmetic: probe targets are static URLs with no node to be
 # local to, so on a DaemonSet all seven pods would probe all sixteen hostnames.
@@ -21,6 +22,7 @@ set -euo pipefail
 
 RELEASE="${RELEASE:-alloy}"
 PROBE_RELEASE="${PROBE_RELEASE:-alloy-probe}"
+TRACES_RELEASE="${TRACES_RELEASE:-alloy-traces}"
 NAMESPACE="${NAMESPACE:-alloy}"
 CHART="${CHART:-grafana/alloy}"
 # Pin the chart — a surprise bump to the cluster-wide log shipper is an outage,
@@ -31,6 +33,11 @@ SECRET="alloy-grafana-cloud"
 HERE="$(cd "$(dirname "$0")" && pwd)"
 VALUES="${HERE}/values.yaml"
 PROBE_VALUES="${HERE}/values-probe.yaml"
+TRACES_VALUES="${HERE}/values-traces.yaml"
+# Not secret: the stack's Tempo address and instance id (Grafana Cloud -> stack
+# -> Tempo -> Details). A third number, distinct from lokiUser and promUser.
+TEMPO_ENDPOINT="${TEMPO_ENDPOINT:-tempo-prod-15-prod-us-west-0.grafana.net:443}"
+TEMPO_USER="${TEMPO_USER:-1709241}"
 # The five Grafana Cloud credentials come from 1Password into memory and never
 # onto a disk. See scripts/lib/secret-values.sh.
 . "${HERE}/../../scripts/lib/secret-values.sh"
@@ -108,6 +115,8 @@ kubectl create secret generic "$SECRET" -n "$NAMESPACE" \
   --from-file="${CRED_DIR}/promUrl" \
   --from-file="${CRED_DIR}/promUser" \
   --from-file="${CRED_DIR}/token" \
+  --from-literal="tempoEndpoint=${TEMPO_ENDPOINT}" \
+  --from-literal="tempoUser=${TEMPO_USER}" \
   --dry-run=client -o yaml | kubectl apply -f - >/dev/null
 
 echo "==> helm repo add grafana"
@@ -187,6 +196,7 @@ echo "==> Validating the rendered Alloy configs"
 start_validator
 validate_config "$RELEASE" "$VALUES"
 validate_config "$PROBE_RELEASE" "$PROBE_VALUES"
+validate_config "$TRACES_RELEASE" "$TRACES_VALUES"
 cleanup_validator
 VALIDATE_STARTED=0
 
@@ -195,6 +205,9 @@ helm upgrade --install "$RELEASE" "$CHART" --version "$CHART_VERSION" -n "$NAMES
 
 echo "==> helm upgrade --install ${PROBE_RELEASE} ${CHART}@${CHART_VERSION} -n ${NAMESPACE}"
 helm upgrade --install "$PROBE_RELEASE" "$CHART" --version "$CHART_VERSION" -n "$NAMESPACE" -f "$PROBE_VALUES" --cleanup-on-fail
+
+echo "==> helm upgrade --install ${TRACES_RELEASE} ${CHART}@${CHART_VERSION} -n ${NAMESPACE}"
+helm upgrade --install "$TRACES_RELEASE" "$CHART" --version "$CHART_VERSION" -n "$NAMESPACE" -f "$TRACES_VALUES" --cleanup-on-fail
 
 # The credentials arrive as env vars from a Secret, and env vars are read once
 # at process start. Rewriting the Secret alone leaves every running pod using
@@ -207,12 +220,14 @@ fi
 if kubectl -n "$NAMESPACE" get deployment "$PROBE_RELEASE" >/dev/null 2>&1; then
   kubectl -n "$NAMESPACE" rollout restart deployment/"$PROBE_RELEASE" >/dev/null
 fi
+kubectl -n "$NAMESPACE" rollout restart deployment/"$TRACES_RELEASE" >/dev/null
 
 # Seven nodes rolled one at a time, each waiting on a readiness probe: the old
 # 300s was tight enough that a healthy deploy timed out one node short and
 # skipped every check below it.
 kubectl -n "$NAMESPACE" rollout status daemonset/"${RELEASE}" --timeout=900s
 kubectl -n "$NAMESPACE" rollout status deployment/"${PROBE_RELEASE}" --timeout=300s
+kubectl -n "$NAMESPACE" rollout status deployment/"${TRACES_RELEASE}" --timeout=300s
 
 # The locality filter in values.yaml is only correct if this DaemonSet actually
 # reaches every node — a pod missing from a node means that node's logs and

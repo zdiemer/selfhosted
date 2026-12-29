@@ -1,0 +1,145 @@
+# alloy-traces — receives request traces and forwards the ones worth keeping.
+#
+# A THIRD RELEASE from this directory, installed by the same upgrade.sh.
+#
+# WHY NOT THE DAEMONSET. Tail sampling decides on a whole trace, so every span
+# of a trace must reach the same Alloy. Talaria's frontend and backend pods sit
+# on different nodes; a per-node receiver would judge each half on its own and
+# keep pieces of traces. One replica sees all of it.
+#
+# When it is down, apps drop spans after a short retry and keep serving.
+
+controller:
+  type: deployment
+  replicas: 1
+
+alloy:
+  listenPort: 12345
+
+  extraPorts:
+    - name: otlp-grpc
+      port: 4317
+      targetPort: 4317
+      protocol: TCP
+    - name: otlp-http
+      port: 4318
+      targetPort: 4318
+      protocol: TCP
+
+  extraEnv:
+    - name: GC_TEMPO_ENDPOINT
+      valueFrom: { secretKeyRef: { name: alloy-grafana-cloud, key: tempoEndpoint } }
+    - name: GC_TEMPO_USER
+      valueFrom: { secretKeyRef: { name: alloy-grafana-cloud, key: tempoUser } }
+    # The same token as logs and metrics; its policy includes traces:write.
+    - name: GC_TOKEN
+      valueFrom: { secretKeyRef: { name: alloy-grafana-cloud, key: token } }
+
+  resources:
+    requests:
+      cpu: 25m
+      memory: 128Mi
+    limits:
+      memory: 512Mi
+
+  configMap:
+    content: |-
+      logging {
+        level  = "info"
+        format = "logfmt"
+      }
+
+      otelcol.receiver.otlp "apps" {
+        grpc {
+          endpoint = "0.0.0.0:4317"
+        }
+        http {
+          endpoint = "0.0.0.0:4318"
+        }
+        output {
+          traces = [otelcol.processor.memory_limiter.default.input]
+        }
+      }
+
+      // Refuses spans before the pod is OOMKilled with every open trace in it.
+      otelcol.processor.memory_limiter "default" {
+        check_interval = "1s"
+        limit          = "400MiB"
+        spike_limit    = "80MiB"
+        output {
+          traces = [otelcol.processor.tail_sampling.default.input]
+        }
+      }
+
+      // A trace is kept if ANY policy says so.
+      //
+      // About 94% of Talaria's requests are workers calling the backend, so
+      // every visitor trace fits the 50 GB/month tier while the rest is
+      // sampled, unless it was slow or failed.
+      otelcol.processor.tail_sampling "default" {
+        // Longer than the 60s at which the edge gives up on a request. A
+        // shorter wait would judge a slow request before its slow query ended,
+        // see only fast spans, and drop exactly the trace someone will want.
+        decision_wait = "75s"
+        num_traces    = 20000
+
+        policy {
+          name = "failed"
+          type = "status_code"
+          status_code {
+            status_codes = ["ERROR"]
+          }
+        }
+        policy {
+          name = "slow"
+          type = "latency"
+          latency {
+            threshold_ms = 1000
+          }
+        }
+        policy {
+          name = "visitor-requests"
+          type = "string_attribute"
+          string_attribute {
+            key    = "talaria.traffic"
+            values = ["visitor"]
+          }
+        }
+        policy {
+          name = "page-renders"
+          type = "string_attribute"
+          string_attribute {
+            key    = "service.name"
+            values = ["talaria-frontend"]
+          }
+        }
+        policy {
+          name = "rest"
+          type = "probabilistic"
+          probabilistic {
+            sampling_percentage = 5
+          }
+        }
+
+        output {
+          traces = [otelcol.processor.batch.default.input]
+        }
+      }
+
+      otelcol.processor.batch "default" {
+        output {
+          traces = [otelcol.exporter.otlp.tempo.input]
+        }
+      }
+
+      otelcol.auth.basic "tempo" {
+        username = sys.env("GC_TEMPO_USER")
+        password = sys.env("GC_TOKEN")
+      }
+
+      otelcol.exporter.otlp "tempo" {
+        client {
+          endpoint = sys.env("GC_TEMPO_ENDPOINT")
+          auth     = otelcol.auth.basic.tempo.handler
+        }
+      }

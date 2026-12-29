@@ -4,13 +4,20 @@ Grafana Alloy shipping the cluster's logs and metrics to Grafana Cloud's free
 tier. Values-only against the upstream `grafana/alloy` chart, the same
 arrangement as [`minecraft/`](../../minecraft).
 
-**Two releases from this one directory**, the way
+**Three releases from this one directory**, the way
 [`infra/democratic-csi`](../democratic-csi) does:
 
 | Release | Values | Shape | Job |
 |---|---|---|---|
 | `alloy` | `values.yaml` | DaemonSet, every node | logs + every pod-local scrape |
 | `alloy-probe` | `values-probe.yaml` | Deployment, 1 replica | blackbox probes of the public hostnames |
+| `alloy-traces` | `values-traces.yaml` | Deployment, 1 replica | OTLP receiver and tail sampling for request traces, to Tempo |
+
+`alloy-traces` listens on `alloy-traces.alloy.svc.cluster.local:4317` (gRPC) and
+`:4318` (HTTP). It keeps every Talaria visitor request and page render, every
+trace that failed or took over a second, and 5% of the rest. To let another app
+send traces, add it to `traceSenders` in `infra/shared-isolation/values.yaml`
+and to `dependencies` in `infra/application-isolation/values.yaml`.
 
 ```
 Traefik access log ─┐
