@@ -121,11 +121,12 @@ data:
     {{- $lanes := include "egress-proxy.clientLanes" (dict "root" $ "client" $client) | fromYamlArray }}
 
     acl {{ $acl }} proxy_auth {{ $client.name }}
+    {{- if not $client.allowedHosts }}{{ fail (printf "missing allowedHosts for %s" $client.name) }}{{ end }}
     {{- with $client.allowedHosts }}
     # dstdomain matches an exact host as written; a leading dot matches the
     # domain and its subdomains. `.tracker.gg` covers api.tracker.gg,
     # `api.tracker.gg` does not cover anything else.
-    acl dst_{{ $acl }} dstdomain {{ join " " . }}
+    acl dst_{{ $acl }} dstdomain -n {{ join " " . }}
     {{- end }}
     {{- /*
       One allow per lane the client may use, and NOTHING else. A client with a

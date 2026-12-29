@@ -1,0 +1,13 @@
+{{- if .Values.crowdsec.enabled }}
+{{- $prefix := printf "files/bouncer/%s/" .Values.crowdsec.version }}
+{{- if not (.Files.Get (printf "%sbouncer.go" $prefix)) }}{{ fail "Vendor the selected CrowdSec version first" }}{{ end }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  namespace: {{ .Values.helmChart.namespace }}
+  name: traefik-bouncer-{{ .Values.crowdsec.version }}
+binaryData:
+  {{- range $path, $_ := .Files.Glob (printf "%s**" $prefix) }}
+  {{ trimPrefix $prefix $path | replace "/" "__" | quote }}: {{ $.Files.Get $path | b64enc | quote }}
+  {{- end }}
+{{- end }}

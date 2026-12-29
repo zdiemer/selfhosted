@@ -6,7 +6,7 @@
 # particular way that matters, it silently leaves from the house instead. So the
 # script does four things before it touches the release:
 #
-#   1. Generates any missing client passwords into values.local.yaml.
+#   1. Checks client passwords resolved from 1Password.
 #   2. Builds the htpasswd Secret, reusing existing salts so it does not churn.
 #   3. Asserts the invariants that make this a blind tunnel and a fail-closed
 #      one, against the rendered config.
@@ -302,85 +302,4 @@ fi
 # ---------------------------------------------------------------------------
 # A listener that accepts connections and refuses every request looks identical
 # to a healthy one from the Deployment's point of view.
-FIRST_CLIENT="$(python3 -c "
-import sys, yaml
-for d in yaml.safe_load_all(sys.stdin):
-    if d and d.get('kind') == 'Secret' and 'username' in (d.get('stringData') or {}):
-        print(d['stringData']['username'], d['stringData']['password'], sep='\t'); break
-" <<<"$RENDERED")"
-
-if [[ -z "$FIRST_CLIENT" ]]; then
-  echo "==> No clients configured yet — skipping the egress smoke test."
-  echo "    Add one under 'clients:' in values.yaml and re-run."
-  exit 0
-fi
-
-# The first client's OWN lane port, not "the Service's port" — there is no such
-# thing any more, and a client is only permitted on its own lane's listener.
-PORT="$(python3 -c "
-import sys, yaml
-for d in yaml.safe_load_all(sys.stdin):
-    if d and d.get('kind') == 'Secret' and 'username' in (d.get('stringData') or {}):
-        print(d['stringData']['port']); break
-" <<<"$RENDERED")"
-
-USER_NAME="${FIRST_CLIENT%%$'\t'*}"
-USER_PASS="${FIRST_CLIENT##*$'\t'}"
-ADDR="${RELEASE}.${NAMESPACE}.svc.cluster.local:${PORT}"
-
-echo "==> Egress smoke test as '${USER_NAME}'"
-SMOKE="egress-smoke-$$"
-# Deliberately not `kubectl run -i`: attaching races the container, and output
-# written before the attach lands is lost — which showed up here as a passing
-# request whose first line had vanished. Run to completion, then read the logs.
-$K delete pod "$SMOKE" --ignore-not-found --wait=true >/dev/null 2>&1 || true
-# The first attempt is retried on purpose. A newly created pod is not
-# immediately reachable through the proxy's NetworkPolicy: kube-router has to
-# resolve its labels into an ipset first, and until it does the connection is
-# refused outright. Measured here at well under two seconds — the request at
-# t=0s fails and the one at t=2s succeeds — but a client that makes exactly one
-# request in its first second would see it. See the README.
-$K run "$SMOKE" --restart=Never --image=curlimages/curl:8.11.1 \
-  --labels="egress.zachd/proxied=true" --command -- \
-  sh -c "echo -n 'AUTHED='; curl -sS --retry 5 --retry-all-errors --retry-delay 2 --max-time 20 -x 'http://${USER_NAME}:${USER_PASS}@${ADDR}' https://api.ipify.org 2>&1 || true;
-         echo; echo -n 'UNAUTHED='; curl -sS --max-time 20 -o /dev/null -x 'http://${ADDR}' https://api.ipify.org 2>&1 || true; echo" >/dev/null
-
-for _ in $(seq 1 40); do
-  sleep 3
-  PH="$($K get pod "$SMOKE" -o jsonpath='{.status.phase}' 2>/dev/null || echo)"
-  [[ "$PH" == "Succeeded" || "$PH" == "Failed" ]] && break
-done
-OUT="$($K logs "$SMOKE" 2>/dev/null || true)"
-$K delete pod "$SMOKE" --ignore-not-found --wait=false >/dev/null 2>&1 || true
-sed 's/^/    /' <<<"$OUT"
-
-# An address came back => the tunnel works end to end on this client's lane.
-# Matched anywhere rather than anchored to AUTHED=, because a retried first
-# attempt prints its error on that line and the address on the next one.
-if ! grep -qE '(^|[^0-9.])[0-9]{1,3}(\.[0-9]{1,3}){3}([^0-9.]|$)' <<<"$OUT"; then
-  echo "    WARN: no address came back. Check: $K logs deploy/${RELEASE}"
-fi
-# A denied CONNECT is a transport failure, not an HTTP status: curl reports
-# "CONNECT tunnel failed, response 407" and exits 56, and %{http_code} would be
-# 000 because no end-to-end response was ever received. Match the 407 itself.
-if ! grep -q '407' <<<"$OUT"; then
-  echo "    WARN: an unauthenticated request was not refused with 407."
-  echo "          Auth may not be enforced — every log line's svc= would be '-'."
-fi
-
-cat <<'EOF'
-
-    The proxy is up. Nothing routes through it until a chart opts in with:
-        egress.proxy.enabled: true
-    and stamps  egress.zachd/proxied: "true"  on its pods (the NetworkPolicy
-    selects on that label, so a pod without it cannot reach the listener).
-
-    This script GENERATES client passwords into values.local.yaml, so it is the
-    one chart whose local file can be newer than 1Password. Push it back, or the
-    next machine materializes the old passwords:
-
-        ../../scripts/secrets.sh push infra/egress-proxy/values.local.yaml
-
-    (Deliberately no auto-materialize block above: step 1 creates the file
-    itself, and racing that against op inject would only confuse things.)
-EOF
+python3 "$HERE/smoke.py" "$VALUES"

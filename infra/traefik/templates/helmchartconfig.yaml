@@ -37,6 +37,18 @@ spec:
       enabled: false
     deployment:
       kind: Deployment
+      {{- if .Values.crowdsec.enabled }}
+      {{- $prefix := printf "files/bouncer/%s/" .Values.crowdsec.version }}
+      additionalVolumes:
+        - name: bouncer-source
+          configMap:
+            name: traefik-bouncer-{{ .Values.crowdsec.version }}
+            items:
+              {{- range $path, $_ := .Files.Glob (printf "%s**" $prefix) }}
+              - key: {{ trimPrefix $prefix $path | replace "/" "__" | quote }}
+                path: {{ trimPrefix $prefix $path | quote }}
+              {{- end }}
+      {{- end }}
       replicas: {{ .Values.replicaCount }}
       terminationGracePeriodSeconds: {{ .Values.terminationGracePeriodSeconds }}
       {{- /*
@@ -147,22 +159,14 @@ spec:
       {{- end }}
     {{- end }}
     {{- if .Values.crowdsec.enabled }}
-    {{- /*
-      STATIC CONFIG. Plugins are registered here and fetched+compiled by Traefik
-      at process start — they cannot be added dynamically, which is precisely
-      why this coupling to plugins.traefik.io exists at all.
-
-      Registering the plugin does NOT put it in the request path. Nothing is
-      enforced until a Middleware referencing it is attached to a router or
-      entrypoint (templates/middleware.yaml). That separation is what makes a
-      staged rollout possible: this block alone proves the fetch works and the
-      pods still come up, before any traffic is subject to it.
-    */}}
     experimental:
-      plugins:
+      abortOnPluginFailure: true
+      localPlugins:
         {{ .Values.crowdsec.pluginName }}:
+          type: localPath
+          volumeName: bouncer-source
+          mountPath: "/plugins-local/src/{{ .Values.crowdsec.moduleName }}"
           moduleName: {{ .Values.crowdsec.moduleName | quote }}
-          version: {{ .Values.crowdsec.version | quote }}
     {{- /*
       The bouncer key, mounted from the Secret this chart renders into
       kube-system. The Traefik chart's `volumes` takes a list of

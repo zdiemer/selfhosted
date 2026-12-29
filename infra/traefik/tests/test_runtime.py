@@ -23,8 +23,10 @@ class RuntimeTests(unittest.TestCase):
 
     def deployment(self, *args):
         return {"spec": {"template": {"spec": {"containers": [
-            {"name": "traefik", "args": list(args)}
-        ]}}}}
+            {"name": "traefik", "args": list(args) + [
+                "--experimental.localPlugins.bouncer.moduleName=github.com/maxlerebourg/crowdsec-bouncer-traefik-plugin",
+                "--experimental.abortonpluginfailure=true"]}
+        ], "volumes": [{"name": "bouncer-source", "configMap": {"name": "traefik-bouncer-v1.8.2"}}]}}}}
 
     def test_default_chain_and_redirect(self):
         hcc = self.render()

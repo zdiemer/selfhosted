@@ -816,6 +816,29 @@ alloy:
         }
       }
 
+      // #280: retain pod working sets only for these four workloads.
+      prometheus.scrape "reservation_review" {
+        targets           = discovery.relabel.kubelet.output
+        forward_to        = [prometheus.relabel.reservation_review.receiver]
+        scrape_interval   = "60s"
+        metrics_path      = "/metrics/resource"
+        scheme            = "https"
+        bearer_token_file = "/var/run/secrets/kubernetes.io/serviceaccount/token"
+        tls_config {
+          ca_file = "/var/run/secrets/kubernetes.io/serviceaccount/ca.crt"
+        }
+      }
+
+      prometheus.relabel "reservation_review" {
+        forward_to = [prometheus.remote_write.grafana_cloud.receiver]
+        rule {
+          source_labels = ["__name__", "namespace", "pod"]
+          separator = "/"
+          regex = "pod_memory_working_set_bytes/(buildkit/buildkit-[a-z0-9]+-[a-z0-9]+|arc-talaria/arc-runner-.+|games/(romm-webstation|steam-headless)-.+)"
+          action = "keep"
+        }
+      }
+
       prometheus.scrape "kubelet" {
         targets           = discovery.relabel.kubelet.output
         forward_to        = [prometheus.relabel.kubelet.receiver]
