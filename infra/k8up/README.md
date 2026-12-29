@@ -173,6 +173,11 @@ runs `pg_restore --file=/dev/null` across the complete archive. Only a successfu
 init container permits Restic to publish `/dump/talaria-dump.pgdump`, tagged
 `validated-postgres`. Dump/validation and snapshot errors fail the Job. The
 weekly schedule runs Monday 07:00 UTC with a 12-hour deadline.
+A dump holds an exclusive `flock` on `/dump/.dump.lock`, so a second dump on the
+same volume fails at once instead of deleting the first one's file. It also fails
+when the archive's inode changes during the dump. That happened on 2026-12-28:
+pg_dump wrote for three hours into an unlinked file, and the run failed only at
+validation.
 The repository password is mounted only in the snapshot container, and database
 credentials only in the dump container. The pod has no Kubernetes API token.
 
