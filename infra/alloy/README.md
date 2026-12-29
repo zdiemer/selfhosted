@@ -391,3 +391,23 @@ Keep only seven service metrics and scrape health. The singleton blackbox
 probe expects HTTP 200 from the ntfy hostname via in-cluster Traefik at /v1/health every four minutes.
 Check `ntfy_subscribers_total` and `probe_success{instance="ntfy"}` in Cloud.
 The existing health-exporter check still drives the independent email fallback.
+
+### Memory reservation review (#280)
+
+The local kubelet resource scrape keeps only pod working sets for BuildKit,
+Talaria runners, ROMM Webstation and Steam Headless. On 2026-12-29 the cluster
+reserved 197.4 GiB of 235.1 GiB allocatable and used 161.6 GiB. No Talaria
+pods were Pending. Earlier changes reduced ROMM from 4 GiB to 1 GiB and
+Steam from 4 GiB to 1.5 GiB plus a 16 MiB helper. Their main containers
+peaked at 422 MiB and 1.86 GiB since Dec 27. Keep BuildKit's 8 GiB request:
+its cgroup peaked at 12.8 GiB since Dec 21. These peaks include cache and
+are not historical working sets. Talaria scales to zero, with 2 GiB requested
+per active runner and at most three runners. A missing runner is idle at zero.
+
+After seven days, compare the following with min_over_time and check sample
+coverage with count_over_time. Run separately per namespace. For concurrent
+runners, sum by namespace before taking a maximum over a one-minute subquery.
+
+```promql
+max_over_time(pod_memory_working_set_bytes{cluster="home-k3s",job="prometheus.scrape.reservation_review"}[7d]) / 1024^2
+```

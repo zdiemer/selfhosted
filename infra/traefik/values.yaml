@@ -259,26 +259,10 @@ rateLimit:
 # home cluster that is a lot of moving parts and a paid plan to do the job this
 # plugin does for nothing.
 #
-# WHY THE ORIGINAL OBJECTION NO LONGER HOLDS. infra/crowdsec's values.yaml
-# rejected this plugin, and was right to at the time: the plugin is fetched from
-# plugins.traefik.io at Traefik start, and with ONE replica on a Recreate
-# rollout a failed fetch turned every restart into a cluster-wide ingress
-# outage. Traefik now runs three replicas, rolling, with maxUnavailable 0. A
-# failed fetch now means a new pod does not become Ready and the old ones keep
-# serving — the rollout stalls instead of the cluster going dark.
-#
-# WHAT THAT LEAVES, stated plainly rather than waved away: you cannot roll
-# Traefik while plugins.traefik.io is unreachable. That is a real coupling to a
-# third party, it is just a much smaller one than "ingress is down". If it ever
-# bites, set enabled: false here and re-run upgrade.sh — that removes both the
-# plugin and the middleware reference together.
+# Compiled from a versioned ConfigMap. Update the archive checksum,
+# source and version together (see vendor-plugin.py).
 crowdsec:
   enabled: true
-
-  # Pinned. Plugins are fetched and compiled at Traefik start, so an unpinned
-  # version means the code running in the ingress path can change under you on
-  # an unrelated restart. Bump deliberately.
-  # renovate: datasource=github-releases depName=maxlerebourg/crowdsec-bouncer-traefik-plugin
   version: "v1.8.2"
   moduleName: "github.com/maxlerebourg/crowdsec-bouncer-traefik-plugin"
 

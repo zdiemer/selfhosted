@@ -11,6 +11,16 @@ def verify(hcc, deployment):
     containers = deployment["spec"]["template"]["spec"]["containers"]
     args = next(c["args"] for c in containers if c["name"] == "traefik")
     actual = dict(arg[2:].split("=", 1) for arg in args if "=" in arg)
+    for plugin, spec in values.get("experimental", {}).get("localPlugins", {}).items():
+        if actual.get(f"experimental.localPlugins.{plugin}.moduleName") != spec["moduleName"]:
+            raise ValueError(f"{plugin}: local plugin registration missing")
+        if actual.get("experimental.abortonpluginfailure") != "true":
+            raise ValueError("plugin startup errors must stop the rollout")
+        volumes = deployment["spec"]["template"]["spec"].get("volumes", [])
+        if values["deployment"]["additionalVolumes"][0]["configMap"]["name"] not in [
+            v.get("configMap", {}).get("name") for v in volumes if v["name"] == spec["volumeName"]
+        ]:
+            raise ValueError("stale plugin volume")
     for port, settings in values.get("ports", {}).items():
         if "middlewares" in settings or "redirections" in settings:
             raise ValueError(f"{port}: HTTP settings must be nested under http")

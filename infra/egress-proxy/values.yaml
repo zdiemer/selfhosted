@@ -384,10 +384,7 @@ ipv6Relay:
 # Secret into each client's namespace holding the ready-made proxy URL, the same
 # way infra/duckdns renders its token into two namespaces from one release.
 #
-# `allowedHosts` empty means "anywhere". Fill it from a real measurement
-# (scripts/egress-audit.sh) rather than from a guess, then tighten. An allowlist
-# written from imagination breaks the service at the worst moment and teaches
-# everyone to widen it back to empty.
+# Require measured destinations per client. See README for collection coverage.
 clients:
   # Both start on `direct`, which changes nothing about where their traffic
   # exits — it makes it attributable and counted. Moving either to `vps` is a
@@ -417,14 +414,77 @@ clients:
   - name: smitele-bot
     namespace: discord
     lane: direct
-    allowedHosts: []
+    # Only the deployment smoke check uses this credential today.
+    allowedHosts: [api.ipify.org]
   # talaria's HTTP scrapers spread a source over every lane listed here, paced
   # per lane (src/scraper/http/egress.py, `egress.sources` in its chart).
   - name: talaria
     namespace: talaria
     lanes: [direct, ipv6, ipv6b, vps, res1, res2, res3, res4, res5,
             dc1, dc2, dc3, dc4, dc5, dc6, dc7, dc8, dc9, dc10]
-    allowedHosts: []
+    allowedHosts:
+      - .craigslist.org
+      - accounts.google.com
+      - analytics.dv.socure.io
+      - android.clients.google.com
+      - api.ipify.org
+      - api.maxsold.com
+      - api64.ipify.org
+      - appleid.cdn-apple.com
+      - aus5.mozilla.org
+      - brunhild.challenges.cloudflare.com
+      - buyerapi.shopgoodwill.com
+      - bwhj2cu1lu-dsn.algolia.net
+      - cdn.quadpay.com
+      - challenges.cloudflare.com
+      - ciscobinary.openh264.org
+      - consent.trustarc.com
+      - content-autofill.googleapis.com
+      - csp-reporting.cloudflare.com
+      - d37qv0n5b4mbzm.cloudfront.net
+      - fonts.gstatic.com
+      - gateway.us.zip.co
+      - hibid-api.io
+      - hibid.com
+      - ingestion.dv.socure.io
+      - ipinfo.io
+      - ipv4.webshare.io
+      - item-api-prod.liveauctioneers.com
+      - k-img.k-bid.com
+      - maestro.lqdt1.com
+      - maxsold.com
+      - maxsold.maxsold.com
+      - mtalk.google.com
+      - municibid.com
+      - network.dv.socure.io
+      - o66889.ingest.sentry.io
+      - offerup.com
+      - p1.liveauctioneers.com
+      - poshmark.com
+      - privacy-policy.truste.com
+      - s3.amazonaws.com
+      - sdk.iad-01.braze.com
+      - search-party-prod.liveauctioneers.com
+      - static.cloudflareinsights.com
+      - u-mercari-images.mercdn.net
+      - u-web-assets.mercdn.net
+      - update.googleapis.com
+      - webapi.depop.com
+      - www.bidrl.com
+      - www.depop.com
+      - www.facebook.com
+      - www.google-analytics.com
+      - www.google.com
+      - www.googletagmanager.com
+      - www.gstatic.com
+      - www.k-bid.com
+      - www.liveauctioneers.com
+      - www.maxsold.com
+      - www.mercari.com
+      - www.pricecharting.com
+      - www.proxibid.com
+      - www.publicsurplus.com
+      - www.vinted.com
 
   # THE `vps` LANE NOW HAS NO CLIENTS. web/apartment-watch was its only one and
   # was deprecated 2026-08-13 (the flat search it fed ended). The lane is left

@@ -227,3 +227,17 @@ Check fresh `cscli bouncers list` polling, then use a temporary ban for a
 reserved test address through a trusted proxy hop. Verify 200 before the ban,
 403 on every replica while an unbanned control still gets 200, and recovery
 after deleting the test decision. Do not ban a real client or proxy for a test.
+
+## Offline CrowdSec startup
+
+The bouncer uses Traefik's localPath plugin support. Helm projects a versioned
+ConfigMap at /plugins-local/src/github.com/maxlerebourg/crowdsec-bouncer-traefik-plugin.
+The bouncer credential stays in its separate Secret. Plugin compilation failure
+stops startup so an unprotected replica cannot enter service.
+
+The v1.8.2 catalog archive (upstream 37ffafe) was identical on all three
+replicas. To update, review the upstream archive and dependency licenses,
+update the pinned SHA-256 and version in vendor-plugin.py, run it with the zip
+path, then update crowdsec.version. Keep the module path and plugin name
+aligned with the middleware. The extractor preserves runtime Go sources,
+module metadata and licenses. Test with the bundled k3s chart before rollout.
