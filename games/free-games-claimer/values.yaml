@@ -87,6 +87,26 @@ patches:
   # .menu-v3__user-header-title. The login iframe itself is unchanged.
   gogMenuV3: true
 
+# Pushes to ntfy when a store fails (non-zero exit, with its first error) and
+# when one stops to wait for a browser login, linking the noVNC page. An
+# exception to the "emergencies only" policy (docs/notification-routing.md)
+# because the owner asked for it on 2026-12-29: a missed claim is gone when the
+# giveaway ends, often within a day.
+ntfy:
+  enabled: true
+  # Cluster-local: no DuckDNS round trip, no TLS to verify. The chart's
+  # networkpolicy-ntfy opens exactly this path through application-isolation.
+  url: "http://ntfy.infra.svc.cluster.local/alerts"
+  # The write-only `alerts` publisher, copied out of infra/ntfy's seed Secret by
+  # provision-ntfy-secret.py (upgrade.sh runs it). Not a second vault copy: the
+  # credential belongs to op://homelab/infra-ntfy, and a copy would drift on the
+  # next rotation. Same arrangement as gamedex, talaria and the workspace. The
+  # pod spec marks it optional: while it is missing, runs claim as usual and
+  # log "not sent" instead of pushing.
+  user: alerts
+  existingSecret: free-games-claimer-ntfy
+  passwordKey: NTFY_PASSWORD
+
 # How long each store waits for a manual login on the noVNC page when its
 # session has expired, before giving up for the day. Upstream's 180s default
 # assumes you are sitting at the machine. Here you see the job running and
