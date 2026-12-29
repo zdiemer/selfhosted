@@ -158,9 +158,23 @@ If manual re-logins become a chore, upstream reads `EG_EMAIL`/`EG_PASSWORD`/
 as `life/laundry`. Do not use `extraEnv`. GOG has no TOTP option, only an
 email code, so GOG never fully automates.
 
-## Notifications (not enabled)
+## Notifications
 
-Upstream sends claims, login-required messages and captcha messages through
-[apprise](https://github.com/caronc/apprise) when `NOTIFY` is set. The
-natural target is a quiet ntfy topic of its own. That needs a publish
-credential in the vault, so it is not configured yet.
+The job pushes to ntfy's `alerts` topic (values.yaml `ntfy`) in two cases:
+
+- **A store is waiting for a login** (priority 4). It links the noVNC page,
+  and the store waits `loginTimeoutSeconds` (20 min) for you.
+- **A store exited non-zero** (priority 3), with the first error from its
+  output and the `kubectl logs` command for the pod.
+
+The publisher is ntfy's write-only `alerts` user. `upgrade.sh` copies its
+password from `infra/ntfy-seed` into `free-games-claimer-ntfy` with
+`provision-ntfy-secret.py` on every deploy. The pod treats that Secret as
+optional, so if it is missing, runs still claim and the log says
+`ntfy: no publisher password, not sent`.
+
+A job killed at `activeDeadlineSeconds` sends nothing, because bash never
+gets to the push. In practice a long hang is a missed login, and that case
+already pushed when the wait began.
+
+Upstream's own apprise `NOTIFY` (claimed-game summaries) stays off.

@@ -35,6 +35,7 @@ Subscribe on `https://ntfy.zachd.duckdns.org`.
 | SMS handset outage | `alerts` | `cluster-status-sms-monitor` CronJob; 15-minute debounce, daily reminders, silent recovery |
 | Node outage (ten minutes, per node, including cordoned nodes) | `alerts` | Grafana `sh-node-notready`; replaces Talaria SMS task |
 | Grafana rules on the `PAGE` list | `alerts` | `ntfy-primary` webhook to relay; every other rule is dashboard-only |
+| free-games-claimer: a store failed, or is waiting for a login (owner asked, 2026-12-29: claims expire) | `alerts` | The CronJob's own wrapper, as the `alerts` publisher; one push per event, no recovery |
 | Claude workspace login expiry (refresh token, seven-day window) | `alerts` | `claude-workspace-token-expiry` CronJob; daily, stateless, silent outside the window |
 | Provider API token expiry (DigitalOcean, Tailscale; 14-day window) | `alerts` | Grafana `sh-credential-expiring` on `home_credential_expiry_timestamp_seconds` from `infra/health-exporter` `credentialExpiries`; daily repeat |
 | whatnow.gg production errors (deduplicated in the app) | `whatnowgg` | The whatnow app on its droplet, via `notify.diemer.codes/whatnowgg` with the scoped `whatnowgg` user |
