@@ -42,6 +42,9 @@ spec:
                   set -f
                   umask 077
                   out=/dump/{{ .file }}
+                  # Held by pg_dump too (it inherits fd 9) until this script ends.
+                  exec 9>/dump/.dump.lock
+                  flock -n 9 || { echo "another dump holds /dump"; exit 1; }
                   rm -f "$out" "$out.partial"
                   # The replica first, so an hours-long read does not compete
                   # with the primary's writers; the primary only when the replica
@@ -64,10 +67,22 @@ spec:
                   done
                   [ -n "$host" ] || { echo "no database host to dump from"; exit 1; }
                   echo "dumping from $host"
+                  # On 2026-12-28 something unlinked and recreated the archive mid-dump:
+                  # pg_dump wrote 3 hours into the deleted inode, and only validating the
+                  # other, truncated file caught it. pg_dump truncates rather than
+                  # replaces the file, so its inode must still be the one made here.
+                  : > "$out.partial"
+                  inode=$(stat -c %i "$out.partial")
+                  same_file() {
+                    [ "$(stat -c %i "$1" 2>/dev/null)" = "$inode" ] && return 0
+                    echo "$1 was replaced while this dump wrote it"; exit 1
+                  }
                   pg_dump -h "$host" --format=custom --compress=3 $DUMP_ARGS --file="$out.partial"
+                  same_file "$out.partial"
                   # --list only checks the TOC. Read every payload to detect truncation.
                   pg_restore --file=/dev/null "$out.partial"
                   mv "$out.partial" "$out"
+                  same_file "$out"
                   echo DUMP_VALIDATED
               env:
                 - {name: DUMP_HOSTS, value: {{ join " " $v.dumpHosts | quote }}}
