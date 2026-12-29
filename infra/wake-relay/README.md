@@ -4,7 +4,11 @@ After a full outage every node is off, so nothing inside the cluster can wake
 anything, and the workspace (Signal, Happy) is down with it. wake-relay runs on
 a box that boots by itself when power returns: the Raspberry Pi 5
 `raspberrypi` (LAN 192.168.4.20, tailnet 100.114.147.87, Debian 13), on
-Ethernet next to the switch. It came back by itself after the 2026-12-03 outage. A Pi has no power button and always boots on
+Ethernet next to the switch. Pull-the-plug test on 2026-12-29: it answered
+on the LAN 36 s after losing power (about 10 s of that unplugged), took
+Tailscale SSH at 54 s, and finished its first wake round 66 s after power-on.
+It has no RTC battery, so its clock is wrong until NTP syncs. Neither WoL nor AMT
+digest auth cares. Security updates are installed by `unattended-upgrades`. A Pi has no power button and always boots on
 power. It reaches the nodes two ways:
 
 - **Wake-on-LAN** to every wired node. The OS side is armed by
@@ -75,3 +79,14 @@ If WoL and AMT both fail for a node, only its button or a switched outlet
 Probes: etcd members are checked on 6443, workers on 443 (the Traefik svclb on
 every node), and TrueNAS on 443. `infra/host-containment` keeps kubelet
 10250 cluster-only, so the relay cannot use it.
+
+## Health on the status page
+
+`wake-relay-health.service` serves `GET http://192.168.4.20:8091/healthz` and
+nothing else. It runs as a DynamicUser with no secrets. It returns 200 when the
+last wake round wrote `/var/lib/wake-relay/heartbeat.json` within 10 minutes,
+or during the first 5 minutes after boot, and 503 otherwise. The JSON body
+names any node the relay sees down. infra/cluster-status probes it once a
+minute as the **Wake relay** check. The health check reads a heartbeat file
+rather than asking systemd, because the Pi's sandboxed services cannot reach
+the system D-Bus.

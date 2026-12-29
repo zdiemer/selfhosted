@@ -172,8 +172,9 @@ publish:
 # shows green in every other section of this page.
 #
 # Checks run with four bounded workers. HTTP checks expect a status code; ssh://
-# reads the server banner without authenticating. Droplet checks run at most once
-# per minute per replica, with checkedAt displayed beside each result.
+# reads the server banner without authenticating. Checks outside the cluster
+# run at most once per minute per replica, with checkedAt displayed beside each
+# result.
 # Targets are published only when publish.serviceCheckUrls is enabled.
 # SMS dependency checks stay in the relay, which holds handset credentials.
 serviceChecks:
@@ -217,17 +218,20 @@ serviceChecks:
     url: http://paperless.docs.svc.cluster.local:8000/
     expectStatus: 200
     timeoutSeconds: 5
-  - name: Whatnow droplet SSH
-    url: ssh://64.227.0.147:22
-    timeoutSeconds: 3
-    intervalSeconds: 60
   - name: Whatnow public health
     url: https://whatnow.gg/healthz
     expectStatus: 200
     timeoutSeconds: 3
     intervalSeconds: 60
-  - name: Egress droplet SSH
-    url: ssh://147.182.206.23:22
+  - name: Wake relay
+    # The Raspberry Pi on the LAN that wakes every node after a power loss
+    # (infra/wake-relay). 200 means its 3-minute wake round ran recently, not
+    # just that the box is up. The body names any node it sees down. It must
+    # be green before an outage to be of any use during one. The droplet SSH
+    # checks that used to sit here went when SSH was disabled on both droplets
+    # (2026-12-29); their HTTP routes below still cover them.
+    url: http://192.168.4.20:8091/healthz
+    expectStatus: 200
     timeoutSeconds: 3
     intervalSeconds: 60
   - name: Egress media route
@@ -677,6 +681,12 @@ catalog:
       category: Infrastructure
       namespace: infra
       service: egress-proxy
+    - name: Wake relay (Raspberry Pi)
+      category: Infrastructure
+      service: wake-relay
+      address: 192.168.4.20
+      check: Wake relay
+      note: wakes the nodes after a power loss
     - name: Grafana Alloy
       category: Infrastructure
       namespace: alloy
@@ -691,26 +701,14 @@ catalog:
       service: renovate
       cronjob: renovate
 
-    # Hosts and application routes are separate signals: SSH is reachability,
-    # not host resource health, and an HTTP failure can be a backend failure.
-    - name: Whatnow droplet
-      category: Droplets
-      service: whatnow-droplet
-      address: 64.227.0.147
-      check: Whatnow droplet SSH
-      note: SSH reachability; no host metrics
+    # SSH is disabled on both droplets, so these application routes are the
+    # only signal for them. An HTTP failure can be the droplet or its backend.
     - name: whatnow.gg production
       category: Droplets
       service: whatnow-production
       url: https://whatnow.gg
       check: Whatnow public health
       note: Cloudflare → droplet → application
-    - name: Egress droplet (homelab-sfo3)
-      category: Droplets
-      service: egress-droplet
-      address: 147.182.206.23
-      check: Egress droplet SSH
-      note: SSH reachability; no host metrics
     - name: Egress media route
       category: Droplets
       service: egress-media

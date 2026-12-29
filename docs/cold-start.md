@@ -27,7 +27,7 @@ the incident record at the end).
   laptop-6 (Wi-Fi only) cannot wake this way.
 - **The sender is the Raspberry Pi `raspberrypi`** (192.168.4.20), running
   [infra/wake-relay](../infra/wake-relay/README.md). It boots by itself on
-  power, and every 3 minutes it sends WoL to every down node and an AMT
+  power (plug-pull tested 2026-12-29: first wake round 66 s after power-on), and every 3 minutes it sends WoL to every down node and an AMT
   power-on to zachd-ubuntu-3/-4 if AMT reports them off. From the phone
   (Tailscale app + Termius): `ssh zachd@raspberrypi`, then `wake-cluster` for
   status and `wake-cluster wake` to force a round.

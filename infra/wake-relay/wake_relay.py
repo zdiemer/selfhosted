@@ -111,6 +111,20 @@ def event(msg):
         pass
 
 
+def write_heartbeat(res):
+    # Read by health.py (an unprivileged DynamicUser): fresh = the timer works.
+    hb = {'at': time.time(), 'up': sum(r['status'] == 'up' for r in res.values()),
+          'down': sorted(k for k, r in res.items() if r['status'] == 'down'), 'total': len(res)}
+    try:
+        STATE_DIR.mkdir(parents=True, exist_ok=True)
+        tmp = STATE_DIR / 'heartbeat.json.tmp'
+        tmp.write_text(json.dumps(hb))
+        tmp.chmod(0o644)
+        tmp.replace(STATE_DIR / 'heartbeat.json')
+    except OSError:
+        pass
+
+
 def tcp_ok(ip, port, timeout=1.5):
     try:
         with socket.create_connection((ip, port), timeout=timeout):
@@ -205,6 +219,7 @@ def do_wake(nodes, targets, honour_holds, verbose=True):
             elif act == 'no-remote-wake' and verbose:
                 print(f'{n["name"]}: down and has no WoL/AMT path (needs a button or AC-restore)')
     save_state(state)
+    write_heartbeat(res)
     if verbose:
         if not acted:
             print('nothing to wake')
