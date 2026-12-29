@@ -11,6 +11,9 @@ check or capacity inventory is not evidence that a restore will work.
 
 - Embedded etcd needs a majority of its members. A three-member control plane
   tolerates one member failure. Confirm membership and healthy API endpoints.
+  If only one server is left, follow
+  [etcd-single-survivor.md](etcd-single-survivor.md). It is not rehearsed yet
+  (#355), and snapshots exist only on each server's own disk (#356).
 - NAS-backed application volumes, registry storage, and restic repositories
   share the TrueNAS failure domain. A backup on the same NAS does not protect
   against losing it. Verify an independent copy before relying on NAS recovery.

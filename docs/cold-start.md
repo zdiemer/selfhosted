@@ -43,6 +43,11 @@ the incident record at the end).
   last, and the UPS cutting its output after shutdown so returning mains
   power-cycles the machines and "restore on AC" boots them.
 
+- **Only one control-plane node came back?** The cluster has no etcd quorum
+  and nothing schedules. Get a second one up first (Pi `wake-cluster`, AMT on
+  -3). Reset only as a last resort, following
+  [etcd-single-survivor.md](etcd-single-survivor.md).
+
 ## 1. Power-on order
 
 1. Router and switch. Wait until DHCP answers; nodes that boot first may not
