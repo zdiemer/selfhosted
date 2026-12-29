@@ -28,17 +28,9 @@ SRC="${SRC:-${HOME}/code/rachelfreeman}"
 REPO="$(awk '/^  repository:/{print $2; exit}' "${HERE}/values.yaml" | tr -d '"')"
 TAG="$(awk -F'"' '/^  tag:/{print $2; exit}' "${HERE}/values.yaml")"
 IMAGE="${REPO}:${TAG}"
-
-[[ -n "$REPO" && -n "$TAG" ]] || { echo "could not read image repository/tag from values.yaml"; exit 1; }
 [[ -d "$SRC" ]] || { echo "source repo not found at ${SRC} — set SRC=/path/to/rachelfreeman"; exit 1; }
 [[ -f "${SRC}/Dockerfile" ]] || { echo "no Dockerfile in ${SRC}"; exit 1; }
-
-# The chart's appVersion is supposed to track image.tag; catch the drift here
-# rather than wondering later which commit is actually running.
-CHART_APPVERSION="$(awk -F'"' '/^appVersion:/{print $2; exit}' "${HERE}/Chart.yaml")"
-if [[ "$CHART_APPVERSION" != "$TAG" ]]; then
-  echo "WARN: Chart.yaml appVersion (${CHART_APPVERSION}) != values.yaml image.tag (${TAG})" >&2
-fi
+python3 "$HERE/../../scripts/check-release.py" "$HERE" "${IMAGE}" "$@"
 
 if command -v buildctl >/dev/null; then
   [[ -f "${HOME}/.docker/config.json" ]] || {

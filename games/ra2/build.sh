@@ -15,6 +15,13 @@ done
 RETAIL_CONTEXT="$(mktemp -d /tmp/ra2-retail-build.XXXXXX)"
 trap 'rm -rf "$RETAIL_CONTEXT"' EXIT
 cp "${CONFIG[2]}/game.exe" "${CONFIG[2]}/gamemd.exe" "$RETAIL_CONTEXT/"
-docker build --build-arg "SOURCE_COMMIT=${CONFIG[0]}" \
-  --build-context "retail=$RETAIL_CONTEXT" -t "${CONFIG[1]}" "$HERE"
-docker push "${CONFIG[1]}"
+python3 "$HERE/../../scripts/check-release.py" "$HERE" "${CONFIG[1]}" "$@"
+if command -v docker >/dev/null && docker info >/dev/null 2>&1; then
+  docker build --build-arg "SOURCE_COMMIT=${CONFIG[0]}" \
+    --build-context "retail=$RETAIL_CONTEXT" -t "${CONFIG[1]}" "$HERE"
+  docker push "${CONFIG[1]}"
+else
+  buildctl build --frontend dockerfile.v0 --local context="$HERE" --local dockerfile="$HERE" \
+    --local retail="$RETAIL_CONTEXT" --opt context:retail=local:retail \
+    --opt "build-arg:SOURCE_COMMIT=${CONFIG[0]}" --output "type=image,name=${CONFIG[1]},push=true"
+fi

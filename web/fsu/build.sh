@@ -17,9 +17,6 @@ set -euo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
 COMPONENTS=(web terminal pybank)
 
-APPVERSION="$(awk -F'"' '/^appVersion:/{print $2; exit}' "${HERE}/Chart.yaml")"
-[[ -n "$APPVERSION" ]] || { echo "FAIL: no appVersion in Chart.yaml"; exit 1; }
-
 # ---------------------------------------------------------------------------
 # The submodules ARE the build context.
 #
@@ -56,64 +53,15 @@ print(v['images']['$1']['$2'])
 "
 }
 
-# Verify the registry over HTTP, using the same credential buildctl forwards.
-# This is the buildctl-path equivalent of \`docker manifest inspect\`: without it
-# a workspace-pod build would silently skip the immutable-tag check, which is
-# the check that matters most (see below).
-manifest_exists() {
-    local repo="$1" tag="$2" host path auth
-    host="${repo%%/*}"
-    path="${repo#*/}"
-    auth="$(python3 -c "
-import json, sys
-try:
-    a = json.load(open('${HOME}/.docker/config.json'))['auths'].get('${host}', {}).get('auth')
-except Exception:
-    a = None
-sys.stdout.write(a or '')
-")"
-    [[ -n "$auth" ]] || return 2   # cannot tell; caller decides
-    local code
-    code="$(curl -s -o /dev/null -w '%{http_code}' -I \
-        -H "Authorization: Basic ${auth}" \
-        -H 'Accept: application/vnd.oci.image.index.v1+json, application/vnd.oci.image.manifest.v1+json, application/vnd.docker.distribution.manifest.list.v2+json, application/vnd.docker.distribution.manifest.v2+json' \
-        "https://${host}/v2/${path}/manifests/${tag}" || echo 000)"
-    [[ "$code" == "200" ]]
-}
-
+images=()
 for c in "${COMPONENTS[@]}"; do
-    REPO="$(values "$c" repository)"
-    TAG="$(values "$c" tag)"
+    images+=("$(values "$c" repository):$(values "$c" tag)")
+done
+python3 "$HERE/../../scripts/check-release.py" "$HERE" "${images[@]}" "$@"
 
-    # HARD FAIL, not infra/hatch's WARN. Three images telling one story: if they
-    # are allowed to disagree, "which one did I forget to bump" becomes a
-    # question somebody has to answer at the worst possible moment.
-    [[ "$TAG" == "$APPVERSION" ]] || {
-        echo "FAIL: images.${c}.tag=${TAG} != Chart.yaml appVersion=${APPVERSION}"
-        exit 1
-    }
-
-    IMAGE="${REPO}:${TAG}"
-
-    # Immutable tags. imagePullPolicy is IfNotPresent, so pushing over an
-    # existing tag does NOT reach any node that already holds it — the cluster
-    # keeps serving the old bytes and the rollout looks like it worked.
-    if [[ "${FSU_ALLOW_TAG_OVERWRITE:-0}" != "1" ]]; then
-        exists=1
-        if command -v docker >/dev/null; then
-            docker manifest inspect "$IMAGE" >/dev/null 2>&1 && exists=0
-        else
-            # 0 = present, 1 = absent, 2 = could not tell.
-            manifest_exists "$REPO" "$TAG" && exists=0 || exists=$?
-        fi
-        case "$exists" in
-            0) echo "FAIL: ${IMAGE} already exists in the registry."
-               echo "      Bump images.*.tag in values.yaml AND version + appVersion in Chart.yaml."
-               exit 1 ;;
-            2) echo "NOTE: could not check whether ${IMAGE} already exists (no registry credential)." ;;
-        esac
-    fi
-
+for i in "${!COMPONENTS[@]}"; do
+    c="${COMPONENTS[i]}"
+    IMAGE="${images[i]}"
     echo "==> Building ${IMAGE} (Dockerfile.${c})"
     if command -v docker >/dev/null && docker info >/dev/null 2>&1; then
         docker build -f "${HERE}/Dockerfile.${c}" -t "$IMAGE" "$HERE"

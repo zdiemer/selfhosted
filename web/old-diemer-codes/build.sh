@@ -15,6 +15,7 @@ HERE="$(cd "$(dirname "$0")" && pwd)"
 REPO="$(awk -F'"' '/^  repository:/{print $0}' "${HERE}/values.yaml" | awk '{print $2}')"
 TAG="$(awk -F'"' '/^  tag:/{print $2; exit}' "${HERE}/values.yaml")"
 IMAGE="${REPO}:${TAG}"
+python3 "$HERE/../../scripts/check-release.py" "$HERE" "${IMAGE}" "$@"
 
 # The source is a submodule, so a `git clone` without --recurse-submodules leaves
 # site/ empty and docker fails with an opaque "COPY site/package.json: not found".

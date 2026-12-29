@@ -21,6 +21,7 @@ HERE="$(cd "$(dirname "$0")" && pwd)"
 REPO="$(awk -F'"' '/^  repository:/{print $0}' "${HERE}/values.yaml" | awk '{print $2}')"
 TAG="$(awk -F'"' '/^  tag:/{print $2; exit}' "${HERE}/values.yaml")"
 IMAGE="${REPO}:${TAG}"
+python3 "$HERE/../../scripts/check-release.py" "$HERE" "${IMAGE}" "$@"
 UPSTREAM="https://github.com/giongto35/cloud-game.git"
 REF="$(awk -F'"' '/^  upstreamRef:/{print $2; exit}' "${HERE}/values.yaml")"
 [[ -n "$REF" ]] || { echo "image.upstreamRef missing in values.yaml"; exit 1; }
