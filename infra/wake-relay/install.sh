@@ -15,7 +15,7 @@ items=$(python3 -c 'import json,sys; print(" ".join(n["amt"]["item"] for n in js
 amt_json=$(for i in $items; do printf '%s\t%s\n' "$i" "$(op item get "$i" --vault homelab --fields password --reveal)"; done \
   | python3 -c 'import json,sys; print(json.dumps(dict(l.rstrip("\n").split("\t",1) for l in sys.stdin if l.strip())))')
 
-tar -C "$HERE" -cf - wake_relay.py amt.py nodes.json wake-relay.service wake-relay.timer \
+tar -C "$HERE" -cf - wake_relay.py amt.py nodes.json wake-relay.service wake-relay.timer pi-home-AGENTS.md \
   | "${SSH[@]}" "$TARGET" 'rm -rf /tmp/wake-relay-src && mkdir /tmp/wake-relay-src && tar -C /tmp/wake-relay-src -xf -'
 
 # amt.json travels on stdin, never on a command line or in a temp file on disk here
@@ -33,6 +33,9 @@ printf '%s' "$amt_json" | "${SSH[@]}" "$TARGET" "sudo bash -euo pipefail -c '
   echo \"%wake-relay ALL=(root) NOPASSWD: /usr/local/bin/wake-cluster\" > /etc/sudoers.d/wake-relay
   chmod 0440 /etc/sudoers.d/wake-relay; visudo -cf /etc/sudoers.d/wake-relay >/dev/null
   command -v ping >/dev/null || apt-get install -y iputils-ping
+  home=\$(getent passwd $USER_ON_PI | cut -d: -f6)
+  for f in CLAUDE.md AGENTS.md; do install -m 0644 -o $USER_ON_PI -g $USER_ON_PI \$src/pi-home-AGENTS.md \$home/\$f; done
+  ln -sfn /opt/wake-relay \$home/wake-relay
   systemctl daemon-reload; systemctl enable --now wake-relay.timer
   rm -rf \$src
 '"
