@@ -6,6 +6,7 @@ sessions.json history into work; that file is only a credential lookup for a
 session recorded by the hook. All launches remain ordinary Happy processes.
 """
 import fcntl
+import hashlib
 import json
 import os
 import pathlib
@@ -112,6 +113,23 @@ def launch_spec(record, saved, token, environ):
     return args, cwd, env
 
 
+def live_file(root, session_id):
+    """The hook's record for a session (happy-hook.mjs names it by sha256)."""
+    return root / "live" / (hashlib.sha256(session_id.encode()).hexdigest() + ".json")
+
+
+def retired(entry, current):
+    """True when the session was deliberately stopped before this restart began.
+
+    A pending entry's record is stamped when the restart is observed (shutdown
+    snapshot or preStop marker). Sessions killed BY that termination write
+    "stopped" afterwards, so only a stop older than the stamp counts: the idle
+    reaper, or someone stopping it from the app, retired it on purpose.
+    """
+    return (current.get("state") == "stopped" and
+            current.get("updatedAt", 0) < entry["record"].get("updatedAt", 0))
+
+
 def candidates(root, container, pod_uid, now, max_age):
     result = []
     for file in (root / "live").glob("*.json"):
@@ -135,6 +153,12 @@ def capture_legacy(root, home, container):
     pending = read(ledger)
     sessions = read(home / ".happy/sessions.json").get("sessions", {})
     for session_id in marker.get("sessions", "").split():
+        # The marker lists every session whose sessions.json metadata says
+        # "running", and a stop (idle reaper, app) never rewrites that. A
+        # session the hook tracks is the live records' business, never this
+        # bridge's: on 2026-12-29 this path resurrected 28 reaped sessions.
+        if live_file(root, session_id).exists():
+            continue
         saved = sessions.get(session_id, {})
         metadata = saved.get("metadata", {})
         if metadata.get("lifecycleState") in ("archived", "archiveRequested"):
@@ -207,6 +231,10 @@ def run():
             # restart, wins. Never launch a competing process for its transcript.
             current = next((read(p) for p in (root / "live").glob("*.json")
                             if read(p).get("sessionId") == session_id), {})
+            if retired(entry, current):
+                del pending[session_id]
+                write(ledger_file, pending)
+                continue
             if alive(current, pod_uid):
                 if current.get("resumeToken") != entry["token"]:
                     del pending[session_id]  # manual takeover wins
