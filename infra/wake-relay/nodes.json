@@ -1,0 +1,18 @@
+{
+  "_comment": "Inventory for wake-relay. ip = DHCP-reserved LAN address; mac = the wired NIC that carries Wake-on-LAN (null = cannot wake that way); amt = Intel AMT in Client Control Mode, password in 1Password homelab/<amt.item>; probe = TCP port that means the node is really up from the relay: 6443 apiserver on etcd members, 443 the Traefik svclb on workers (host-containment keeps kubelet 10250 cluster-only). Order is wake order: storage first, then etcd members, then workers.",
+  "nodes": [
+    {"name": "truenas",               "ip": "192.168.4.36", "mac": "6c:1f:f7:a8:ee:23", "probe": 443,   "role": "storage"},
+    {"name": "zachd-ubuntu",          "ip": "192.168.4.26", "mac": "ec:8e:b5:7c:7b:0a", "probe": 6443,  "role": "control-plane"},
+    {"name": "zachd-ubuntu-3",        "ip": "192.168.4.25", "mac": "b0:0c:d1:66:8b:0e", "probe": 6443,  "role": "control-plane",
+     "amt": {"tls": false, "item": "infra-amt-zachd-ubuntu-3"}},
+    {"name": "zachd-ubuntu-5",        "ip": "192.168.4.21", "mac": "38:05:25:3a:52:04", "probe": 6443,  "role": "control-plane"},
+    {"name": "zachd-ubuntu-1",        "ip": "192.168.4.28", "mac": "00:d8:61:62:00:d1", "probe": 443,   "role": "worker"},
+    {"name": "zachd-ubuntu-2",        "ip": "192.168.4.37", "mac": "f4:34:f0:e4:7a:e1", "probe": 443,   "role": "worker"},
+    {"name": "zachd-ubuntu-4",        "ip": "192.168.4.27", "mac": "38:05:25:3b:30:83", "probe": 443,   "role": "worker",
+     "amt": {"tls": true, "item": "infra-amt-zachd-ubuntu-4"}},
+    {"name": "zachd-ubuntu-6",        "ip": "192.168.4.22", "mac": "84:47:09:81:bc:f4", "probe": 443,   "role": "worker"},
+    {"name": "zachd-ubuntu-laptop",   "ip": "192.168.4.39", "mac": null,                "probe": 443,   "role": "worker"},
+    {"name": "zachd-ubuntu-laptop-2", "ip": "192.168.4.58", "mac": "f8:ca:b8:11:a1:68", "probe": 443,   "role": "worker"},
+    {"name": "zachd-ubuntu-laptop-6", "ip": "192.168.4.31", "mac": null,                "probe": 443,   "role": "worker"}
+  ]
+}

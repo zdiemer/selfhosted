@@ -1,0 +1,17 @@
+[Unit]
+Description=wake-relay: wake cluster nodes that are down (WoL + Intel AMT)
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/bin/wake-cluster auto
+# Runs as root only to read /etc/wake-relay/amt.json; everything else is
+# a UDP broadcast and HTTP(S) to AMT on the LAN.
+ProtectSystem=strict
+ReadWritePaths=/var/lib/wake-relay
+ProtectHome=yes
+PrivateTmp=yes
+NoNewPrivileges=yes
+StateDirectory=wake-relay
+TimeoutStartSec=90

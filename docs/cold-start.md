@@ -23,8 +23,21 @@ the incident record at the end).
 - **Wake-on-LAN as the fallback.** The OS side is armed on every wired node
   (`infra/node-configuration/apply.py --wake-on-lan`). It only helps after a
   power loss if the firmware keeps the NIC powered in S5 and something on the
-  LAN (router, NAS) is up to send the packet. zachd-ubuntu-laptop (USB-C
-  Ethernet) and laptop-6 (Wi-Fi only) cannot wake this way.
+  LAN is up to send the packet. zachd-ubuntu-laptop (USB-C Ethernet) and
+  laptop-6 (Wi-Fi only) cannot wake this way.
+- **The sender is the Raspberry Pi `raspberrypi`** (192.168.4.20), running
+  [infra/wake-relay](../infra/wake-relay/README.md). It boots by itself on
+  power, and every 3 minutes it sends WoL to every down node and an AMT
+  power-on to zachd-ubuntu-3/-4 if AMT reports them off. From the phone
+  (Tailscale app + Termius): `ssh zachd@raspberrypi`, then `wake-cluster` for
+  status and `wake-cluster wake` to force a round.
+- **State on 2026-12-29** (#330): zachd-ubuntu-1 is set to power on after AC
+  loss (set from Linux through `thinklmi`), and WoL woke it from poweroff.
+  zachd-ubuntu-3/-4 have AMT. The HP `hp-bioscfg` interface refuses every
+  write, and -4/-5/-6 are AMI with no OS interface, so they and TrueNAS still
+  need a console visit for AC restore. TrueNAS's NIC shows `Wake-on: g`. The
+  first outage will show which nodes the Pi actually wakes. Check
+  `wake-cluster log` on the Pi afterwards and record it here.
 - **UPS with orderly shutdown** (planned): the router, switch, NAS and the
   battery-less laptops on battery outlets, NUT clients on every node, the NAS
   last, and the UPS cutting its output after shutdown so returning mains
