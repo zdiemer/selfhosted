@@ -20,6 +20,7 @@ jobs:
       - run: scripts/ci-lint-charts.sh
       - run: scripts/check-appversion-drift.sh
       - run: python3 -m unittest discover -s scripts/tests -v
+      - run: python3 -m unittest discover -s infra/node-configuration -v
       - run: python3 -m unittest discover -s infra/cluster-status/tests -v
       - run: python3 -m unittest discover -s infra/traefik/tests -v
       - run: python3 -m unittest discover -s infra/whatnow-droplet/tests -v

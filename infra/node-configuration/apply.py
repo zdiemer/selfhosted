@@ -249,13 +249,30 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--apply', action='store_true', help='write labels and persistent host sysctl')
     parser.add_argument('--node', action='append', help='limit to these nodes (repeatable); default all')
+    parser.add_argument('--hardening', action='store_true', help='only check the host security baseline')
+    parser.add_argument('--rollback', action='store_true', help='restore last hardening snapshot before reboot')
     args = parser.parse_args()
+    if args.rollback and (not args.hardening or args.apply):
+        parser.error('--rollback requires --hardening without --apply')
+    if args.hardening and (args.apply or args.rollback) and len(args.node or []) != 1:
+        parser.error('select exactly one --node for a hardening change')
     nodes = json.loads(subprocess.check_output(['kubectl', 'get', 'nodes', '-o', 'json']))['items']
     if args.node:
         nodes = [n for n in nodes if n['metadata']['name'] in args.node]
         missing = set(args.node) - {n['metadata']['name'] for n in nodes}
         if missing:
             raise SystemExit('unknown node(s): ' + ', '.join(sorted(missing)))
+    if args.hardening:
+        here = Path(__file__).resolve().parent
+        policy = (here / '99-z-k3s-security.conf').read_text()
+        source = (here / 'harden.py').read_text()
+        action = 'rollback' if args.rollback else 'apply' if args.apply else 'check'
+        for node in nodes:
+            name = node['metadata']['name']
+            print(name, action, flush=True)
+            subprocess.run(['onnode', name, '--via', 'pod', '-f', '-', '--',
+                            'python3', '-c', source, action], input=policy, text=True, check=True)
+        return
     drift = []
     for node in nodes:
         name = node['metadata']['name']

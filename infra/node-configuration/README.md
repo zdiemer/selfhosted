@@ -104,3 +104,34 @@ PID 1's namespaces and runs the work under `systemd-run`). Before lowering
 allocatable, check that the node's current requests still fit under it:
 the kubelet re-admits running pods when it restarts. Verify with
 `kubectl get --raw /api/v1/nodes/<n>/proxy/configz`.
+
+## Existing-node security baseline
+
+Run from this directory. This mode uses onnode's pod route and does not run
+the enrollment, DNS configuration or labeling steps. Check first, then apply
+to one Ready node and verify before proceeding. Use a worker first.
+
+```sh
+python3 apply.py --hardening --node zachd-ubuntu-2
+python3 apply.py --hardening --node zachd-ubuntu-2 --apply
+python3 apply.py --hardening --node zachd-ubuntu-2
+kubectl wait --for=condition=Ready node/zachd-ubuntu-2 --timeout=60s
+kubectl get --raw /readyz
+```
+
+Compare workload readiness and DNS with the pre-change state. The sysctl
+file follows k3s-cluster/join-cluster.sh plus laptop-6's core discard rule.
+Disable Apport where present because its startup rewrites both core_pattern
+and suid_dumpable. Existing dump files are left alone. K3s config permissions
+are restricted where the file exists. No network or k3s restart is needed.
+
+An apply failure restores prior settings. Before reboot, the latest change
+can also be undone with `python3 apply.py --hardening --node NODE --rollback`.
+The root-only snapshot in /run records settings, drop-ins and the config mode,
+never the K3s config contents. Interfaces created later inherit restored defaults
+on recreation. A check or unchanged apply preserves the snapshot.
+
+Run `./primary-ssh.sh` separately only on a first rollout. It checks root access
+through Tailscale SSH, arms a three-minute host rollback timer, validates the
+OpenSSH drop-in and reloads sshd, then checks recovery again before disarming.
+If recovery fails, let the timer remove the new drop-in and reload the service.
