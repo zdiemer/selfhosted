@@ -4,7 +4,11 @@ After a full outage every node is off, so nothing inside the cluster can wake
 anything, and the workspace (Signal, Happy) is down with it. wake-relay runs on
 a box that boots by itself when power returns: the Raspberry Pi 5
 `raspberrypi` (LAN 192.168.4.20, tailnet 100.114.147.87, Debian 13), on
-Ethernet next to the switch. It came back by itself after the 2026-12-03 outage. A Pi has no power button and always boots on
+Ethernet next to the switch. Pull-the-plug test on 2026-12-29: it answered
+on the LAN 36 s after losing power (about 10 s of that unplugged), took
+Tailscale SSH at 54 s, and finished its first wake round 66 s after power-on.
+It has no RTC battery, so its clock is wrong until NTP syncs. Neither WoL nor AMT
+digest auth cares. Security updates are installed by `unattended-upgrades`. A Pi has no power button and always boots on
 power. It reaches the nodes two ways:
 
 - **Wake-on-LAN** to every wired node. The OS side is armed by
