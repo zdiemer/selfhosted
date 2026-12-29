@@ -20,6 +20,11 @@ the incident record at the end).
   they have no ride-through and their firmware usually lacks that setting:
   enable "Power on with AC attach" / "Wake on AC" instead. A laptop can also
   lose its boot entry ("no boot device") and need the console.
+- **Wake-on-LAN as the fallback.** The OS side is armed on every wired node
+  (`infra/node-configuration/apply.py --wake-on-lan`). It only helps after a
+  power loss if the firmware keeps the NIC powered in S5 and something on the
+  LAN (router, NAS) is up to send the packet. zachd-ubuntu-laptop (USB-C
+  Ethernet) and laptop-6 (Wi-Fi only) cannot wake this way.
 - **UPS with orderly shutdown** (planned): the router, switch, NAS and the
   battery-less laptops on battery outlets, NUT clients on every node, the NAS
   last, and the UPS cutting its output after shutdown so returning mains
