@@ -32,3 +32,13 @@ class MonitoringTests(unittest.TestCase):
         self.assertIn('prometheus.relabel.ntfy.receiver', alloy)
         probe = config('values-probe.yaml')
         self.assertRegex(probe, r'name\s*= "ntfy"\s+address = "https://ntfy\.zachd\.duckdns\.org/v1/health"\s+module\s+= "http_dependency"')
+
+    def test_ntfy_egress(self):
+        rules = yaml.safe_load((INFRA / 'shared-isolation/values.yaml').read_text())
+        for role, namespace, app, port in [('Collector', 'infra', 'ntfy', 9090),
+                                          ('Probe', 'kube-system', 'traefik', 8443)]:
+            self.assertIn({
+                'to': [{'namespaceSelector': {'matchLabels': {'kubernetes.io/metadata.name': namespace}},
+                        'podSelector': {'matchLabels': {'app.kubernetes.io/name': app}}}],
+                'ports': [{'port': port, 'protocol': 'TCP'}]
+            }, rules[f'alloy{role}Targets'])

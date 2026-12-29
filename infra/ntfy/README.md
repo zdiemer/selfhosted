@@ -165,11 +165,9 @@ cert is stale, or the ACL denies the publisher.
   for that rather than configuring an unreachable Cloud webhook.
 - **`scripts/notify-failure.sh`** currently goes through sms-relay. Most of what
   it reports is the cheap tier.
-- **Metrics.** `enable-metrics` is on at `:9090` on the Service, but
-  [`infra/alloy`](../alloy/) doesn't scrape it yet — that needs a tenth scrape
-  job there, and the series budget checked against
-  [`infra/kube-state-metrics`](../kube-state-metrics/)'s ceiling.
-- **Blackbox probe.** `ntfy.zachd.duckdns.org` isn't in alloy's probe list.
+- **Monitoring.** Alloy scrapes selected service metrics on TCP 9090. The
+  blackbox probe checks HTTPS /v1/health on ntfy.zachd.duckdns.org through
+  cluster DNS and Traefik. It does not test a handset or the tailnet path.
 - **Web push** (browser notifications with the tab closed) needs a VAPID
   keypair in `web-push-*` config. Not wired; the phone apps cover it.
 

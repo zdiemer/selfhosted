@@ -388,6 +388,6 @@ claiming they were self-signed was incorrect for the deployed cluster.
 
 The local Alloy agent scrapes the ntfy pod's named metrics port every minute.
 Keep only seven service metrics and scrape health. The singleton blackbox
-probe expects HTTP 200 from the public /v1/health endpoint every four minutes.
+probe expects HTTP 200 from the ntfy hostname via in-cluster Traefik at /v1/health every four minutes.
 Check `ntfy_subscribers_total` and `probe_success{instance="ntfy"}` in Cloud.
 The existing health-exporter check still drives the independent email fallback.

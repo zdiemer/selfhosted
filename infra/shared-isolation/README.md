@@ -68,7 +68,10 @@ Collectors can reach the API, public HTTPS for Grafana Cloud, exact node IPs
 on 9100/10250, and the listed exporter pods on their individual metrics ports.
 Health exporters include Claude's messaging sidecar and Arr sidecars on 9105;
 this does not grant their application/admin ports. The blackbox instance gets
-public HTTP/HTTPS, the SMS health service, cluster-status and KeeWeb. Its
+public HTTP/HTTPS, the SMS health service, cluster-status and KeeWeb.
+For the ntfy hostname check it can reach Traefik pods on TCP 8443. This
+allows other HTTPS virtual hosts on that entrypoint too. NetworkPolicy
+cannot filter SNI. Collectors reach only ntfy TCP 9090 for metrics. Its
 existing Minecraft TCP relay probe is preserved only to 147.182.206.23:25565;
 validation does not connect to Minecraft or wake the server. Neither role
 gets general LAN, tailnet or metadata access, and the blackbox role cannot
