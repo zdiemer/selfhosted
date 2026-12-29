@@ -37,6 +37,13 @@ local-node shortcut (`is_local_node`) never matches the pod's hostname, so
 from the pod *every* node — including the one hosting the pod — goes over
 tailscale ssh. Expected and fine.
 
+Tailnet SSH runs in check mode. Once the check period lapses, the first session
+stops at a `login.tailscale.com/a/…` link that the owner approves in a browser,
+and until then the script looks hung. Run these scripts in the background and
+watch their output for the link. For one-off commands on a node, use
+[`onnode`](../../dev/onnode/) instead: it goes through a kube-system pod and
+needs no approval.
+
 Anything touching `--all` is slow by nature: it's ten sequential SSH sessions, and
 the drain/uncordon variants wait for pods to move. `debug.sh --all` takes a couple
 of minutes; that's normal.

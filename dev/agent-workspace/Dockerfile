@@ -313,6 +313,10 @@ COPY --chmod=0755 preview-cli /usr/local/bin/preview
 # win: the win11 VM from an agent (dev/win11): PowerShell through the guest
 # agent, file push/pull, screenshots, keyboard and mouse through QEMU.
 COPY --chmod=0755 win-cli /usr/local/bin/win
+# onnode: root on a node's host (dev/onnode). A privileged helper pod in
+# kube-system first; tailscale ssh, with its check-mode link surfaced, only when
+# the node is NotReady or full.
+COPY --chmod=0755 onnode-cli /usr/local/bin/onnode
 
 # shot: real headless Chromium for agents (shot/). "I couldn't check how it
 # looks, this workspace can't run a browser" was the commonest complaint after

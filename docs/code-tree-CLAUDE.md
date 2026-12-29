@@ -186,6 +186,33 @@ win click 640 400 ; win type 'hello' --enter ; win key win+r
   else is using the guest make their commands fail; see
   `selfhosted/dev/win11/README.md` "Driving it from an agent".
 
+## Nodes: `onnode`, not raw `tailscale ssh` or `kubectl debug`
+
+For root on a k3s node's host, use `onnode` (on `$PATH`):
+
+```bash
+onnode ls                                   # Ready, pods/max, and which route each node will use
+onnode zachd-ubuntu-2 'uptime; free -h'     # bash -c as root on the host, real exit code
+onnode zachd-ubuntu-2 -f fix.sh             # a script; `-f -` for stdin
+onnode zachd-ubuntu-2 --unit fix-1 '...'    # detached under systemd-run, survives k3s restarts
+onnode all 'uname -r'                       # every Ready node
+```
+
+- By default it runs through a privileged helper pod in kube-system
+  (`nsenter` into PID 1). That needs no human and takes about a second.
+- It falls back to `tailscale ssh root@<node>` only when the node is
+  NotReady, full (`OutOfpods`), or can't pull the image. Tailnet SSH is in
+  **check mode**: it can stop and wait for the owner to approve a
+  `login.tailscale.com/a/…` link in a browser. **That is not a hang.**
+  `onnode` prints a `NEEDS THE OWNER` banner with the link as soon as it
+  appears, waits up to 15 min, then exits 75.
+- When `onnode ls` shows `ssh (check)` for your node, run it with
+  `run_in_background: true` and give the owner the link from its output
+  right away. Never pipe `tailscale ssh` through `head`/`tail` or
+  `2>/dev/null`, because that hides the prompt.
+- Anything that restarts k3s or the network goes in `--unit`, with its own
+  health check and auto-revert. See `selfhosted/dev/onnode/README.md`.
+
 ## Waiting: wait on the event, don't `sleep`
 
 A foreground `sleep` holds your turn while nothing happens, and the owner's

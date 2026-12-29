@@ -260,6 +260,12 @@ Three capabilities, three mechanisms:
   networking, unprivileged) joins the pod to the tailnet so
   `tailscale ssh root@<node>` works. The `tailscale` CLI in the image is a
   wrapper pointing at the shared socket in `/tmp/tailscale/`.
+- **Root on a node's host: `onnode`** (since v58). It runs through a privileged
+  kube-system helper pod first, and uses `tailscale ssh` only when the node is
+  NotReady or full. Tailnet SSH is in check mode, so the ssh route can stop
+  and wait for the owner to approve a link in a browser. `onnode` prints that
+  link in a `NEEDS THE OWNER` banner instead of looking hung. See
+  [`dev/onnode`](../onnode/).
 - **Look at pages with `shot`** (since v52). See below.
 - **Throwaway databases and branch previews**: `dev-db` and `preview` (since
   v52), documented in [`dev/devdb`](../devdb/) and [`dev/preview`](../preview/).
