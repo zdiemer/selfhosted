@@ -1,0 +1,10 @@
+[Unit]
+Description=Run wake-relay every 3 minutes, starting 1 minute after boot
+
+[Timer]
+OnBootSec=1min
+OnUnitActiveSec=3min
+AccuracySec=15s
+
+[Install]
+WantedBy=timers.target
