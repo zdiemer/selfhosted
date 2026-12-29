@@ -2,8 +2,9 @@
 
 After a full outage every node is off, so nothing inside the cluster can wake
 anything, and the workspace (Signal, Happy) is down with it. wake-relay runs on
-a box that boots by itself when power returns: the Raspberry Pi 5 `pi-relay`,
-on Ethernet next to the switch. A Pi has no power button and always boots on
+a box that boots by itself when power returns: the Raspberry Pi 5
+`raspberrypi` (LAN 192.168.4.20, tailnet 100.114.147.87, Debian 13), on
+Ethernet next to the switch. It came back by itself after the 2026-12-03 outage. A Pi has no power button and always boots on
 power. It reaches the nodes two ways:
 
 - **Wake-on-LAN** to every wired node. The OS side is armed by
@@ -24,11 +25,12 @@ purpose, `wake-cluster hold <node> [hours]` keeps the timer away from it.
 ## From the phone
 
 The phone needs the Tailscale app connected and an SSH client (Termius or
-Blink). Use plain OpenSSH with a key, not Tailscale SSH, because Tailscale
-SSH's browser "check" step breaks iOS Shortcuts.
+Blink). The Pi runs Tailscale SSH (`tailscale set --ssh`). Under the tailnet
+policy's `check` action, a new session prints a login.tailscale.com link about
+every 12 hours. Open it, approve, and the session continues.
 
 ```
-ssh <user>@pi-relay
+ssh zachd@raspberrypi      # or root@; Termius: host raspberrypi, no key needed
 wake-cluster              # status: up / boot.. / DOWN, plus AMT power state
 wake-cluster wake         # wake everything that is down, now
 wake-cluster wake u-5     # just one node (short names: u, u-1 … lap-2, truenas)
@@ -36,15 +38,15 @@ wake-cluster power u-4 reset   # AMT hard reset of a hung node (explicit only)
 wake-cluster log          # what the timer has done
 ```
 
-For a one-tap button, use the iOS Shortcuts action **Run Script Over SSH**
-(host `pi-relay`, the Pi user, the SSH key Shortcuts generates, script
-`wake-cluster wake`). Add that key to the Pi user's `~/.ssh/authorized_keys`.
+An iOS Shortcuts **Run Script Over SSH** one-tap button cannot complete the
+`check` browser step. It needs an `accept` SSH rule for this device in
+`infra/provider-iac/tailscale/policy.hujson` first. That rule is not in place.
 
 ## Install / update
 
 ```bash
 eval "$(~/Code/selfhosted/scripts/op-session.sh ensure)"
-infra/wake-relay/install.sh <user>@pi-relay
+RELAY_USER=zachd infra/wake-relay/install.sh root@raspberrypi   # over tailscale ssh
 ```
 
 The installer copies the code to `/opt/wake-relay` and the inventory to
@@ -58,7 +60,7 @@ Change them there and re-run the installer.
 
 | Node | Self-starts after AC loss | Remote wake |
 |---|---|---|
-| zachd-ubuntu-1 | yes (BIOS "After Power Loss = Power On", set from Linux via `thinklmi`) | WoL, tested 2026-12-29 (159 s to ping) |
+| zachd-ubuntu-1 | yes (BIOS "After Power Loss = Power On", set from Linux via `thinklmi`) | WoL, tested 2026-12-29: woke from poweroff 159 s after the packet; packets from the Pi verified arriving |
 | zachd-ubuntu-3 | needs BIOS visit (`hp-bioscfg` writes are refused) | WoL + AMT |
 | zachd-ubuntu-4 | needs BIOS visit (AMI) | WoL + AMT |
 | zachd-ubuntu, -5, -6 | needs BIOS visit | WoL only |
@@ -69,3 +71,7 @@ Change them there and re-run the installer.
 
 If WoL and AMT both fail for a node, only its button or a switched outlet
 (#334) helps.
+
+Probes: etcd members are checked on 6443, workers on 443 (the Traefik svclb on
+every node), and TrueNAS on 443. `infra/host-containment` keeps kubelet
+10250 cluster-only, so the relay cannot use it.
