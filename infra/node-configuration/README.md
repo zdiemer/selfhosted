@@ -63,7 +63,8 @@ the next `--apply`.
 The maintenance Job pins `nodeName`, bypassing the scheduler, so on a node whose
 CPU requests are fully allocated the kubelet rejects it with `OutOfcpu` and the
 run stops at that node. Free capacity there, or run the step's embedded code
-over `tailscale ssh root@<node> 'python3 -'` (zachd-ubuntu-1, 2026-12-17).
+with `onnode <node> -f step.py -- python3 -` (zachd-ubuntu-1, 2026-12-17). The
+`onnode` helper pod requests no CPU, so `OutOfcpu` does not stop it.
 
 This replaces Talaria's node-labeler CronJob and privileged Elasticsearch init
 container. Provision these prerequisites before deploying Talaria on new nodes.
@@ -97,8 +98,9 @@ restarts) before it can freeze the node's etcd member.
 To change one: edit the flag on the host, `systemctl daemon-reload`, restart
 k3s, and poll `127.0.0.1:10248/healthz` with an automatic revert, one server at
 a time, checking `/readyz?verbose` etcd between servers (see the
-node-host-rollout procedure: `kubectl debug node/<n> -n kube-system
---profile=sysadmin`, then `nsenter -t 1 ... systemd-run`). Before lowering
+node-host-rollout procedure: `onnode <n> --unit <name> '<script>'`
+([`dev/onnode`](../../dev/onnode/), a kube-system helper pod that enters
+PID 1's namespaces and runs the work under `systemd-run`). Before lowering
 allocatable, check that the node's current requests still fit under it:
 the kubelet re-admits running pods when it restarts. Verify with
 `kubectl get --raw /api/v1/nodes/<n>/proxy/configz`.

@@ -37,7 +37,9 @@ cp "${ROOT}/dev/devdb/dev-db" "$DEVDB_CLI"
 cp "${ROOT}/dev/preview/preview" "$PREVIEW_CLI"
 WIN_CLI="${HERE}/win-cli"
 cp "${ROOT}/dev/win11/win" "$WIN_CLI"
-trap 'rm -f "$CLI" "$BLENDER_CLI" "$DEVDB_CLI" "$PREVIEW_CLI" "$WIN_CLI"' EXIT INT TERM
+ONNODE_CLI="${HERE}/onnode-cli"
+cp "${ROOT}/dev/onnode/onnode" "$ONNODE_CLI"
+trap 'rm -f "$CLI" "$BLENDER_CLI" "$DEVDB_CLI" "$PREVIEW_CLI" "$WIN_CLI" "$ONNODE_CLI"' EXIT INT TERM
 
 if command -v docker >/dev/null && docker info >/dev/null 2>&1; then
   echo "==> Building ${IMAGE} (docker)"

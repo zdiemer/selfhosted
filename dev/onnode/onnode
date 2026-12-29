@@ -1,0 +1,570 @@
+#!/usr/bin/env python3
+"""onnode — run a command as root on a k3s node's host, from the workspace.
+
+    onnode ls                                 every node: Ready, pods/max, tailnet, helper pod
+    onnode NODE 'uptime; df -h /'             bash -c on the host as root; real exit code
+    onnode NODE -- systemctl status k3s       argv form, no shell quoting
+    onnode NODE -f fix.sh                     a script file (bash -s), or `-` for stdin
+    onnode NODE -f step.py -- python3 -       a file on the command's stdin
+    onnode NODE --unit fix-1 'long job'       detach under systemd-run; survives pod and k3s restarts
+    onnode NODE                               interactive root shell (needs a terminal)
+    onnode all 'uname -r'                     every Ready node, in parallel, output per node
+    onnode NODE --via ssh '...'               force tailscale ssh (see below)
+    onnode rm [NODE...]                       delete helper pods (they also exit by themselves)
+
+Two ways in, tried in this order:
+
+  pod  A privileged helper pod in kube-system pinned to NODE (hostPID, hostNetwork),
+       entered with nsenter into PID 1's namespaces. Needs nothing from a human.
+       The pod is reused across calls and exits on its own after 15 idle minutes.
+  ssh  `tailscale ssh root@NODE`. Used when the node is NotReady, the kubelet refuses
+       the pod (e.g. OutOfpods), or the image cannot be pulled. Tailnet SSH runs in
+       check mode, so this route may stop and print a login.tailscale.com link that
+       the OWNER must open. That is not a hang: onnode prints the link the moment it
+       appears and waits up to --check-wait for the approval.
+
+If you are an agent and the ssh route might be taken, run onnode in the background,
+read its stderr for "NEEDS THE OWNER", and pass the link on. Approval lasts for the
+tailnet's check period, so later calls go straight through.
+
+See dev/onnode/README.md in the selfhosted repo.
+"""
+
+import json
+import os
+import re
+import shlex
+import subprocess
+import sys
+import threading
+import time
+from shutil import which
+
+NS = os.environ.get("ONNODE_NAMESPACE", "kube-system")
+IMAGE = os.environ.get("ONNODE_IMAGE", "busybox:1.36.1")
+IDLE_SECONDS = int(os.environ.get("ONNODE_IDLE", "900"))
+MAX_LIFE_SECONDS = 12 * 3600
+LABEL = "app.kubernetes.io/name=onnode"
+HOST_PATH = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/snap/bin"
+# Pod admission failures the kubelet reports as phase=Failed with this reason.
+# None of them will clear by waiting, so they send us to the ssh route.
+ADMISSION_REASONS = ("OutOf", "UnexpectedAdmissionError", "NodeAffinity", "NodeName",
+                     "Evicted", "NodeShutdown", "Terminated")
+IMAGE_REASONS = ("ErrImagePull", "ImagePullBackOff", "InvalidImageName", "ErrImageNeverPull")
+LINK_RE = re.compile(r"https://login\.tailscale\.com/a/[A-Za-z0-9_-]+")
+EX_TEMPFAIL = 75
+
+
+class Fallback(Exception):
+    """The pod route cannot work on this node right now; the reason says why."""
+
+
+def say(*parts):
+    print("onnode:", *parts, file=sys.stderr, flush=True)
+
+
+def die(msg, code=2):
+    say(msg)
+    sys.exit(code)
+
+
+def kubectl(*args, input=None, check=True):
+    r = subprocess.run(["kubectl", *args], input=input, capture_output=True, text=True)
+    if check and r.returncode != 0:
+        raise RuntimeError(f"kubectl {' '.join(args[:3])}: {r.stderr.strip() or r.stdout.strip()}")
+    return r
+
+
+def kjson(*args):
+    return json.loads(kubectl(*args, "-o", "json").stdout)
+
+
+# ---------------------------------------------------------------- the helper pod
+
+def pod_name(node):
+    return f"onnode-{node}"[:63].rstrip("-")
+
+
+# Runs as the container's PID 1. Exits once nothing has used the pod for
+# IDLE seconds. Each exec drops /tmp/busy.<pid>; a dead pid's file is swept,
+# so a killed kubectl exec cannot keep the pod alive forever.
+KEEPALIVE = r"""
+touch /tmp/last
+while :; do
+  busy=0
+  for f in /tmp/busy.*; do
+    [ -e "$f" ] || continue
+    if kill -0 "${f#/tmp/busy.}" 2>/dev/null; then busy=1; else rm -f "$f"; fi
+  done
+  [ "$busy" = 1 ] && touch /tmp/last
+  age=$(( $(date +%s) - $(stat -c %Y /tmp/last) ))
+  [ "$age" -ge "$IDLE" ] && exit 0
+  sleep 20
+done
+"""
+
+# Runs inside the pod for each command: "$1" is the host command, "$2" the mode,
+# "$3" the caller's TERM (kubectl exec does not pass it).
+ENTER = r"""
+term="${3:-dumb}"
+touch /tmp/last; : > /tmp/busy.$$
+trap 'rm -f /tmp/busy.$$; touch /tmp/last' EXIT
+case "$2" in
+  shell) set -- -l ;;
+  stdin) set -- -s ;;
+  cmdin) set -- -c "$1" ;;
+  *)     set -- -c "$1" ;;
+esac
+nsenter -t 1 -m -u -i -n -p -- env -i HOME=/root USER=root LOGNAME=root \
+  PATH="$HOST_PATH" LANG=C.UTF-8 TERM="$term" /bin/bash "$@"
+"""
+
+
+def pod_manifest(node, owner=""):
+    return {
+        "apiVersion": "v1",
+        "kind": "Pod",
+        "metadata": {
+            "name": pod_name(node),
+            "namespace": NS,
+            "labels": {"app.kubernetes.io/name": "onnode", "onnode/node": node},
+            "annotations": {"onnode/owner": owner,
+                            "onnode/purpose": "root shell on the host for agents (dev/onnode)"},
+        },
+        "spec": {
+            "nodeName": node,  # bypass the scheduler: cordoned and tainted nodes still work
+            "hostPID": True,
+            "hostNetwork": True,
+            "hostIPC": True,
+            "dnsPolicy": "ClusterFirstWithHostNet",
+            "restartPolicy": "Never",
+            "activeDeadlineSeconds": MAX_LIFE_SECONDS,
+            "terminationGracePeriodSeconds": 0,
+            "enableServiceLinks": False,
+            "automountServiceAccountToken": False,
+            "tolerations": [{"operator": "Exists"}],
+            "containers": [{
+                "name": "host",
+                "image": IMAGE,
+                "imagePullPolicy": "IfNotPresent",
+                "command": ["/bin/sh", "-c", KEEPALIVE],
+                "env": [{"name": "IDLE", "value": str(IDLE_SECONDS)},
+                        {"name": "HOST_PATH", "value": HOST_PATH}],
+                "securityContext": {"privileged": True},
+                # BestEffort on purpose: no cpu/memory request to be refused for.
+            }],
+        },
+    }
+
+
+def classify(pod):
+    """'ready', 'wait', 'gone' (finished, recreate) or raise Fallback."""
+    st = pod.get("status", {})
+    phase = st.get("phase", "Pending")
+    reason = st.get("reason", "") or ""
+    if pod.get("metadata", {}).get("deletionTimestamp"):
+        return "gone"
+    if phase == "Failed" and reason.startswith(ADMISSION_REASONS):
+        raise Fallback(f"kubelet refused the pod: {reason}: {st.get('message', '').strip()}")
+    if phase in ("Succeeded", "Failed"):
+        return "gone"
+    for cs in st.get("containerStatuses", []) or []:
+        waiting = (cs.get("state") or {}).get("waiting") or {}
+        if waiting.get("reason", "") in IMAGE_REASONS:
+            raise Fallback(f"cannot pull {IMAGE}: {waiting.get('reason')}: {waiting.get('message', '')[:200]}")
+        if (cs.get("state") or {}).get("terminated"):
+            return "gone"
+    if phase == "Running" and any(c.get("type") == "Ready" and c.get("status") == "True"
+                                  for c in st.get("conditions", []) or []):
+        return "ready"
+    return "wait"
+
+
+def get_pod(node):
+    r = kubectl("-n", NS, "get", "pod", pod_name(node), "-o", "json", check=False)
+    if r.returncode != 0:
+        if "NotFound" in r.stderr:
+            return None
+        raise RuntimeError(r.stderr.strip())
+    return json.loads(r.stdout)
+
+
+def delete_pod(node, wait=True):
+    kubectl("-n", NS, "delete", "pod", pod_name(node), "--ignore-not-found",
+            "--grace-period=0", f"--wait={'true' if wait else 'false'}", check=False)
+
+
+def ensure_pod(node, timeout):
+    """Return the name of a Ready helper pod on node, creating it if needed."""
+    deadline = time.monotonic() + timeout
+    noted = False
+    while True:
+        pod = get_pod(node)
+        state = "absent" if pod is None else classify(pod)
+        if state == "ready":
+            return pod_name(node)
+        if state == "gone":
+            delete_pod(node)
+            state = "absent"
+        if state == "absent":
+            r = kubectl("create", "-f", "-", input=json.dumps(pod_manifest(node, owner())), check=False)
+            if r.returncode != 0 and "AlreadyExists" not in r.stderr:
+                raise RuntimeError(f"creating the helper pod: {r.stderr.strip()}")
+            if not noted:
+                say(f"starting helper pod {NS}/{pod_name(node)} on {node}…")
+                noted = True
+        if time.monotonic() > deadline:
+            raise Fallback(f"helper pod not Ready after {timeout}s"
+                           f" (phase {pod and pod.get('status', {}).get('phase')})")
+        time.sleep(1.5)
+
+
+def owner():
+    return os.environ.get("HOSTNAME") or os.uname().nodename
+
+
+def exec_argv(pod, mode, cmd, term="dumb"):
+    argv = ["kubectl", "-n", NS, "exec"]
+    if mode == "shell":
+        argv.append("-it")
+    elif mode in ("stdin", "cmdin"):
+        argv.append("-i")
+    return argv + [pod, "--", "/bin/sh", "-c", ENTER, "onnode", cmd or "", mode, term]
+
+
+def run_pod(node, mode, cmd, stdin, start_timeout, tty):
+    pod = ensure_pod(node, start_timeout)
+    term = os.environ.get("TERM", "xterm-256color") if tty else "dumb"
+    r = subprocess.run(exec_argv(pod, mode, cmd, term),
+                       stdin=stdin if mode != "cmd" else subprocess.DEVNULL)
+    return r.returncode
+
+
+# ---------------------------------------------------------------- tailscale ssh
+
+def ssh_argv(node, mode, cmd):
+    argv = ["tailscale", "ssh", f"root@{node}"]
+    if mode in ("cmd", "cmdin"):
+        argv.append(cmd)
+    elif mode == "stdin":
+        argv += ["bash", "-s"]
+    return argv
+
+
+def banner(node, link, wait):
+    lines = [
+        "┌─ NEEDS THE OWNER ─────────────────────────────────────────────",
+        f"│ Tailscale SSH to {node} is waiting for a browser check.",
+        f"│ Give the owner this link to approve: {link}",
+        f"│ This is not a hang. onnode keeps waiting up to {wait}s for the approval;",
+        "│ after that, rerun once the owner says it is approved.",
+        "└───────────────────────────────────────────────────────────────",
+    ]
+    for ln in lines:
+        say(ln)
+
+
+class LinkWatch:
+    """Copies a stream to stderr and notices a check-mode login link in it."""
+
+    def __init__(self, src, dst, node, wait):
+        self.src, self.dst, self.node, self.wait = src, dst, node, wait
+        self.link = None
+        self.seen_at = None
+        self._buf = ""
+
+    def feed(self, chunk):
+        self.dst.write(chunk)
+        self.dst.flush()
+        if self.link:
+            return
+        self._buf = (self._buf + chunk.decode("utf-8", "replace"))[-4096:]
+        m = LINK_RE.search(self._buf)
+        if m and (m.end() < len(self._buf) or self._buf.endswith(("\n", " "))):
+            self.link = m.group(0)
+            self.seen_at = time.monotonic()
+            banner(self.node, self.link, self.wait)
+            state = os.path.join(os.environ.get("WORKSPACE_SCRATCH", "/tmp"), "onnode")
+            try:
+                os.makedirs(state, exist_ok=True)
+                with open(os.path.join(state, f"{self.node}.link"), "w") as f:
+                    f.write(self.link + "\n")
+            except OSError:
+                pass
+
+    def pump(self):
+        while True:
+            chunk = os.read(self.src.fileno(), 4096)
+            if not chunk:
+                return
+            self.feed(chunk)
+
+
+def run_ssh(node, mode, cmd, stdin, check_wait):
+    if not which("tailscale"):
+        die("tailscale is not on PATH, so the ssh route is unavailable here")
+    argv = ssh_argv(node, mode, cmd)
+    if mode == "shell":
+        os.execvp(argv[0], argv)
+    p = subprocess.Popen(argv, stdin=stdin if mode in ("stdin", "cmdin") else subprocess.DEVNULL,
+                         stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    got_output = threading.Event()
+
+    def out_pump():
+        while True:
+            chunk = os.read(p.stdout.fileno(), 4096)
+            if not chunk:
+                return
+            got_output.set()
+            sys.stdout.buffer.write(chunk)
+            sys.stdout.buffer.flush()
+
+    err = LinkWatch(p.stderr, sys.stderr.buffer, node, check_wait)
+    threads = [threading.Thread(target=out_pump, daemon=True),
+               threading.Thread(target=err.pump, daemon=True)]
+    for t in threads:
+        t.start()
+    while p.poll() is None:
+        if err.seen_at and not got_output.is_set() and time.monotonic() - err.seen_at > check_wait:
+            p.terminate()
+            say(f"no approval for {node} within {check_wait}s; gave up. Rerun after the owner approves:")
+            say(f"  {err.link}")
+            for t in threads:
+                t.join(2)
+            return EX_TEMPFAIL
+        time.sleep(0.5)
+    for t in threads:
+        t.join(5)
+    return p.returncode
+
+
+# ---------------------------------------------------------------- nodes
+
+def nodes():
+    return kjson("get", "nodes")["items"]
+
+
+def node_ready(n):
+    return any(c["type"] == "Ready" and c["status"] == "True" for c in n["status"].get("conditions", []))
+
+
+def check_node(name):
+    r = kubectl("get", "node", name, "-o", "json", check=False)
+    if r.returncode != 0:
+        known = ", ".join(sorted(n["metadata"]["name"] for n in nodes()))
+        die(f"no node named {name!r}. Nodes: {known}")
+    return json.loads(r.stdout)
+
+
+def tailnet_online():
+    if not which("tailscale"):
+        return {}
+    r = subprocess.run(["tailscale", "status", "--json"], capture_output=True, text=True)
+    if r.returncode != 0:
+        return {}
+    try:
+        peers = json.loads(r.stdout).get("Peer", {}) or {}
+    except ValueError:
+        return {}
+    return {p.get("HostName"): bool(p.get("Online")) for p in peers.values()}
+
+
+def cmd_ls(_args):
+    items = nodes()
+    pods = kjson("get", "pods", "-A", "--field-selector",
+                 "status.phase!=Succeeded,status.phase!=Failed")["items"]
+    count = {}
+    for p in pods:
+        nn = p["spec"].get("nodeName")
+        if nn:
+            count[nn] = count.get(nn, 0) + 1
+    helpers = {p["metadata"]["labels"].get("onnode/node"): p["status"].get("phase", "?")
+               for p in kjson("-n", NS, "get", "pods", "-l", LABEL)["items"]}
+    online = tailnet_online()
+    rows = [("NODE", "READY", "PODS", "TAILNET", "HELPER", "ROUTE")]
+    for n in sorted(items, key=lambda n: n["metadata"]["name"]):
+        name = n["metadata"]["name"]
+        ready = node_ready(n)
+        maxp = int(n["status"].get("allocatable", {}).get("pods", "0") or 0)
+        used = count.get(name, 0)
+        full = maxp and used >= maxp and name not in helpers
+        tn = {True: "online", False: "offline"}.get(online.get(name), "?")
+        route = "pod" if ready and not full else ("ssh (check)" if tn != "offline" else "none")
+        rows.append((name, "yes" if ready else "NO", f"{used}/{maxp}", tn, helpers.get(name, "-"), route))
+    w = [max(len(r[i]) for r in rows) for i in range(len(rows[0]))]
+    for r in rows:
+        print("  ".join(c.ljust(w[i]) for i, c in enumerate(r)).rstrip())
+    return 0
+
+
+def cmd_rm(args):
+    if args.nodes:
+        for n in args.nodes:
+            delete_pod(n, wait=False)
+    else:
+        kubectl("-n", NS, "delete", "pods", "-l", LABEL, "--grace-period=0", "--wait=false", check=False)
+    return 0
+
+
+# ---------------------------------------------------------------- running
+
+def build_command(args):
+    """(mode, cmd, stdin) from the parsed arguments."""
+    if args.file is not None:
+        if args.unit:
+            die("--unit takes a command string, not -f (put the script on the host first)")
+        stdin = sys.stdin if args.file == "-" else open(args.file, "rb")
+        if args.command:  # `-f data -- python3 -`: the command reads the file on stdin
+            cmd = args.command[0] if len(args.command) == 1 else shlex.join(args.command)
+            return "cmdin", cmd, stdin
+        return "stdin", None, stdin
+    if not args.command:
+        if args.unit:
+            die("--unit needs a command")
+        if not sys.stdin.isatty():
+            die("no command given and stdin is not a terminal. Pass a command, -f FILE, or `-f -`.")
+        return "shell", None, sys.stdin
+    cmd = args.command[0] if len(args.command) == 1 else shlex.join(args.command)
+    if args.unit:
+        cmd = unit_command(args.unit, cmd)
+    return "cmd", cmd, None
+
+
+def unit_command(unit, cmd):
+    if not re.fullmatch(r"[A-Za-z0-9_.@:-]+", unit):
+        die(f"bad unit name {unit!r}")
+    inner = shlex.join(["systemd-run", f"--unit={unit}", "--collect", "--quiet",
+                        f"--setenv=PATH={HOST_PATH}", "/bin/bash", "-c", cmd])
+    return (f"{inner} && echo 'started {unit}.service. Follow it with:' "
+            f"&& echo \"  onnode $(hostname) 'journalctl -u {unit} -f'\"")
+
+
+def run_one(node, args, mode, cmd, stdin):
+    n = check_node(node)
+    via = args.via
+    if via == "auto":
+        if not node_ready(n):
+            say(f"{node} is NotReady, so a pod cannot start there; using tailscale ssh")
+            via = "ssh"
+        else:
+            via = "pod"
+    if via == "pod":
+        try:
+            return run_pod(node, mode, cmd, stdin, args.start_timeout, mode == "shell")
+        except Fallback as e:
+            if args.via == "pod":
+                die(f"{node}: {e}", 1)
+            say(f"{node}: {e}")
+            say("falling back to tailscale ssh")
+            delete_pod(node, wait=False)
+    return run_ssh(node, mode, cmd, stdin, args.check_wait)
+
+
+def cmd_all(args):
+    mode, cmd, stdin = build_command(args)
+    if mode != "cmd":
+        die("`onnode all` takes a command string only")
+    targets = [n["metadata"]["name"] for n in nodes() if node_ready(n)]
+    me = os.path.realpath(sys.argv[0])
+    # Pod route only: a tailscale check link would sit unseen in a buffer until
+    # that node finished. Nodes that need ssh are listed at the end instead.
+    if args.via == "ssh":
+        die("`onnode all` uses the pod route only; run `onnode NODE --via ssh` per node")
+    extra = ["--via", "pod", "--start-timeout", str(args.start_timeout)]
+    procs = {t: subprocess.Popen([sys.executable, me, *extra, t, "--", cmd],
+                                 stdout=subprocess.PIPE, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL)
+             for t in targets}
+    worst = 0
+    for t, p in procs.items():
+        out, _ = p.communicate()
+        rc = p.returncode
+        worst = max(worst, rc)
+        print(f"── {t} (exit {rc})", flush=True)
+        sys.stdout.write(out.decode("utf-8", "replace"))
+        sys.stdout.flush()
+    skipped = sorted(n["metadata"]["name"] for n in nodes() if not node_ready(n))
+    if skipped:
+        print(f"── skipped (NotReady): {', '.join(skipped)}. Try `onnode NODE --via ssh` for each.")
+    return worst
+
+
+OPTIONS = {"-f": "file", "--file": "file", "--unit": "unit", "--via": "via",
+           "--start-timeout": "start_timeout", "--check-wait": "check_wait"}
+
+
+class Args:
+    def __init__(self):
+        self.target = None
+        self.command = []
+        self.file = None
+        self.unit = None
+        self.via = "auto"
+        self.start_timeout = 90
+        self.check_wait = 900
+        self.help = False
+
+
+def parse(argv):
+    """Options go anywhere before the command; the first other word after the
+    target starts the command, and so does `--`. So `onnode n ls -la /` works."""
+    a = Args()
+    i = 0
+    while i < len(argv):
+        tok = argv[i]
+        if tok == "--":
+            a.command = argv[i + 1:]
+            break
+        if tok in ("-h", "--help"):
+            a.help = True
+            return a
+        name, _, inline = tok.partition("=")
+        if name in OPTIONS:
+            if inline == "" and "=" not in tok:
+                if i + 1 >= len(argv):
+                    raise SystemExit(f"onnode: {name} needs a value")
+                i += 1
+                inline = argv[i]
+            setattr(a, OPTIONS[name], inline)
+            i += 1
+            continue
+        if tok.startswith("-") and tok != "-" and a.target is None:
+            raise SystemExit(f"onnode: unknown option {tok} (try --help)")
+        if a.target is None:
+            a.target = tok
+            i += 1
+            continue
+        a.command = argv[i:]
+        break
+    if a.via not in ("auto", "pod", "ssh"):
+        raise SystemExit("onnode: --via is auto, pod or ssh")
+    for k in ("start_timeout", "check_wait"):
+        try:
+            setattr(a, k, int(getattr(a, k)))
+        except ValueError:
+            raise SystemExit(f"onnode: --{k.replace('_', '-')} takes seconds")
+    return a
+
+
+def main(argv=None):
+    args = parse(sys.argv[1:] if argv is None else argv)
+    if args.help or not args.target:
+        print(__doc__.strip())
+        return 0 if args.help else 2
+    try:
+        if args.target == "ls":
+            return cmd_ls(args)
+        if args.target == "rm":
+            args.nodes = args.command
+            return cmd_rm(args)
+        if args.target == "all":
+            return cmd_all(args)
+        mode, cmd, stdin = build_command(args)
+        return run_one(args.target, args, mode, cmd, stdin)
+    except RuntimeError as e:
+        die(str(e), 1)
+    except KeyboardInterrupt:
+        return 130
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -218,7 +218,9 @@ image:
   #      sleep guard; the directories are now 0755 and the build checks it.
   # v57: Rex 1.0.1 (server + CLI) for the `rex` sidecar; REX_RUNTIME_DIR and
   #      REX_AUTOSTART=0 so every container's CLI shares the one server.
-  tag: "v57"
+  # v58: onnode on PATH (dev/onnode): root on a node's host via a kube-system
+  #      helper pod, tailscale ssh fallback that surfaces the check-mode link.
+  tag: "v58"
   # Static tag, so always re-pull on pod (re)start to pick up rebuilds.
   pullPolicy: Always
 

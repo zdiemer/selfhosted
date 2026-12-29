@@ -81,5 +81,6 @@ dev/agent-workspace/blender-run-cli
 dev/agent-workspace/dev-db-cli
 dev/agent-workspace/preview-cli
 dev/agent-workspace/win-cli
+dev/agent-workspace/onnode-cli
 dev/agent-workspace/shot/node_modules
 .dev/worktree/
