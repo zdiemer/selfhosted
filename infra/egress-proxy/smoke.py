@@ -34,7 +34,10 @@ test "$denied" = 403 && test "$anonymous" = 407
                      'command': ['sh', '-c', script]}]}}
     name = kubectl('create', '-f', '-', '-o', 'name', input=json.dumps(pod).encode()).decode().strip()
     try:
-        logs = kubectl('logs', '-f', '--pod-running-timeout=90s', name)
+        # Short tests can go straight from ContainerCreating to Completed.
+        kubectl('wait', '--for=jsonpath={.status.containerStatuses[0].state.terminated.reason}',
+                name, '--timeout=165s')
+        logs = kubectl('logs', name)
         print(client, logs.decode().strip())
         kubectl('wait', '--for=jsonpath={.status.phase}=Succeeded', name, '--timeout=15s')
     finally:
