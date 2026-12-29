@@ -156,3 +156,8 @@ in-game client; the simulated IPC test does not establish those behaviors.
 Upstream: [pinned tModLoader release](https://github.com/tModLoader/tModLoader/releases/tag/v2026.09.3.1),
 [official dedicated server utilities](https://github.com/tModLoader/tModLoader/tree/stable/patches/tModLoader/Terraria/release_extras/DedicatedServerUtils),
 [official Calamity wiki](https://calamitymod.wiki.gg/wiki/Main_Page).
+
+After readiness, upgrade.sh checks the current server log for tModLoader
+errors, Calamity Mod itself (music alone is insufficient), and completed
+startup. Missing or rotated startup logs fail verification. Inspect the
+server log before allowing play. A failed check does not roll back the world.

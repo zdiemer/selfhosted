@@ -53,9 +53,9 @@ Open `http://localhost:8001`. There is no Ingress or Service; a NetworkPolicy
 blocks pod ingress while port-forward supplies private administrative access.
 Traffic goes directly to Archive Team projects, without the shared proxy/VPN.
 
-The image uses upstream's `latest` with `Always` pull policy. This pulls on
-container starts, **not continuously**. To fetch an updated image, or to check
-graceful shutdown while watching logs:
+The image is pinned by digest. Update the digest in values.yaml and
+run `./upgrade.sh` to promote a new build. To check graceful shutdown
+while watching logs:
 
 ```bash
 kubectl -n life logs -f deployment/archiveteam-warrior

@@ -82,7 +82,7 @@ data is a five-minute fix.
 ```
 
 No secrets, no `values.local.yaml`. `upgrade.sh` **fails the deploy** above 5500
-series — a chart bump that re-enables default collectors, or an allowlist typo,
+series after the Alloy pod phase filter — a chart bump that re-enables default collectors, or an allowlist typo,
 both show up there and nowhere else until the stack starts refusing writes.
 
 It also lists allowlist entries that produced no series. Some are legitimately
@@ -94,7 +94,7 @@ to report — and would sit there forever otherwise.
 
 ```bash
 kubectl -n infra port-forward deploy/kube-state-metrics 8080:8080
-curl -s localhost:8080/metrics | grep -cve '^#'      # expect ~2500
+curl -s localhost:8080/metrics | grep -cve '^#'      # raw export
 ```
 
 ```promql
@@ -104,8 +104,12 @@ count(kube_cronjob_info{cluster="home-k3s"})                    # expect ~12+
 kube_pod_container_status_waiting_reason{reason="CrashLoopBackOff"} > 0
 ```
 
-2026-10-19: the fleet has grown to roughly 450 pods. The raw exporter now
-produces about 4.8k series; its guard is 5500. This is distinct from Cloud active
-series: Alloy drops unused pod phases, and rollout overlap temporarily duplicates
-instances. Job owner/start/completion and terminal failure metrics support the
+On 2026-12-29 the raw scrape had 5,738 samples. Alloy dropped 1,467
+Running, Succeeded and Unknown pod phase samples, leaving 4,271 against
+the 5,500 guard. The Grafana Cloud usage datasource reported 8,092
+active series stack-wide (`grafanacloud_instance_active_series`) before
+adding the ntfy scrape. The free allowance is 10,000 and the configured
+active-series limit was 15,000. Rollouts and churn can increase Cloud usage.
+
+Job owner/start/completion and terminal failure metrics support the
 recovery-aware alert. The old failed-pod-attempt family was removed.

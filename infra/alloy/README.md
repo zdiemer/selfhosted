@@ -383,3 +383,11 @@ and debug UI are blocked from other namespaces.
 Kubelet certificate verification is enabled using the cluster CA. All ten
 node certificates and IP SANs were verified on 2026-10-21; the earlier comment
 claiming they were self-signed was incorrect for the deployed cluster.
+
+### ntfy
+
+The local Alloy agent scrapes the ntfy pod's named metrics port every minute.
+Keep only seven service metrics and scrape health. The singleton blackbox
+probe expects HTTP 200 from the public /v1/health endpoint every four minutes.
+Check `ntfy_subscribers_total` and `probe_success{instance="ntfy"}` in Cloud.
+The existing health-exporter check still drives the independent email fallback.
