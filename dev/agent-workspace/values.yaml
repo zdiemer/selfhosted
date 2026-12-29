@@ -220,7 +220,10 @@ image:
   #      REX_AUTOSTART=0 so every container's CLI shares the one server.
   # v58: onnode on PATH (dev/onnode): root on a node's host via a kube-system
   #      helper pod, tailscale ssh fallback that surfaces the check-mode link.
-  tag: "v58"
+  # v59: auto-resume honors a deliberate stop. The legacy preStop-marker
+  #      bridge skips hook-tracked sessions, and a session stopped before the
+  #      restart (idle reaper, app) is dropped from the ledger.
+  tag: "v59"
   # Static tag, so always re-pull on pod (re)start to pick up rebuilds.
   pullPolicy: Always
 

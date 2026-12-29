@@ -112,6 +112,36 @@ class HappyRecoveryTests(unittest.TestCase):
         self.assertEqual(list(recovery.read(self.root / "happy-daemon-pending.json")), ["wanted"])
         self.assertFalse(recovery.read(self.root / "happy-daemon-pending.json")["wanted"]["record"]["busy"])
 
+    def test_live_file_matches_the_hook(self):
+        # happy-hook.mjs: sha256(sessionId) hex + ".json" under live/.
+        self.assertEqual(recovery.live_file(self.root, "abc").name,
+                         "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad.json")
+
+    def test_marker_never_resurrects_a_hook_tracked_session(self):
+        # 2026-12-29: the preStop marker listed 28 sessions the idle reaper had
+        # stopped (sessions.json still said "running"), and this bridge queued
+        # them all although their live records said "stopped".
+        home = self.root / "home"
+        recovery.write(home / ".happy/restart-notice.json", {"at": time.time(), "sessions": "reaped untracked"})
+        recovery.write(home / ".happy/sessions.json", {"sessions": {
+            "reaped": {**self.saved, "metadata": self.record["metadata"]},
+            "untracked": {**self.saved, "metadata": self.record["metadata"]},
+        }})
+        recovery.write(recovery.live_file(self.root, "reaped"),
+                       {**self.record, "sessionId": "reaped", "state": "stopped"})
+        recovery.capture_legacy(self.root, home, "happy-daemon")
+        self.assertEqual(list(recovery.read(self.root / "happy-daemon-pending.json")), ["untracked"])
+
+    def test_stop_before_the_restart_is_honored_stop_during_it_is_not(self):
+        stamp = time.time() * 1000
+        entry = {"record": {**self.record, "state": "restarting", "updatedAt": stamp}}
+        reaped = {**self.record, "state": "stopped", "updatedAt": stamp - 8 * 3600_000}
+        killed_by_restart = {**self.record, "state": "stopped", "updatedAt": stamp + 2000}
+        self.assertTrue(recovery.retired(entry, reaped))
+        self.assertFalse(recovery.retired(entry, killed_by_restart))
+        self.assertFalse(recovery.retired(entry, {**self.record, "updatedAt": stamp - 1}))
+        self.assertFalse(recovery.retired(entry, {}))
+
     def test_patch_is_version_checked_and_idempotent(self):
         (self.root / "dist").mkdir()
         (self.root / "package.json").write_text('{"version":"1.2.5"}')
