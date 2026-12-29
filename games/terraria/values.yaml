@@ -1,10 +1,10 @@
 image:
   repository: registry.zachd.duckdns.org/zdiemer/terraria-server
-  tag: "0.1.1"
+  tag: "0.1.2"
   pullPolicy: IfNotPresent
 bridge:
   enabled: true
-  image: registry.zachd.duckdns.org/zdiemer/terraria-claude:0.1.0
+  image: registry.zachd.duckdns.org/zdiemer/terraria-claude:0.1.2
   model: sonnet
   credentialsHostPath: /home/zachd/.claude
   resources:
