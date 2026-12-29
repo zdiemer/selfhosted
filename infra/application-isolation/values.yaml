@@ -160,6 +160,19 @@ dependencies:
     - to:
       - namespaceSelector:
           matchLabels:
+            kubernetes.io/metadata.name: alloy
+        podSelector:
+          matchLabels:
+            app.kubernetes.io/name: alloy
+            app.kubernetes.io/instance: alloy-traces
+      ports:
+      - port: 4317
+        protocol: TCP
+      - port: 4318
+        protocol: TCP
+    - to:
+      - namespaceSelector:
+          matchLabels:
             kubernetes.io/metadata.name: media
         podSelector:
           matchLabels:

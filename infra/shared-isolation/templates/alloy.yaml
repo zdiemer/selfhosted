@@ -26,7 +26,26 @@ spec:
             matchLabels: {app.kubernetes.io/name: alloy}
       ports:
         - {port: 12345, protocol: TCP}
-{{- range $instance := list "alloy" "alloy-probe" }}
+---
+# Request traces from the apps that send them (infra/alloy/values-traces.yaml).
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: alloy-traces-senders
+  namespace: alloy
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: alloy
+      app.kubernetes.io/instance: alloy-traces
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        {{- toYaml .Values.traceSenders | nindent 8 }}
+      ports:
+        - {port: 4317, protocol: TCP}
+        - {port: 4318, protocol: TCP}
+{{- range $instance := list "alloy" "alloy-probe" "alloy-traces" }}
 ---
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
@@ -65,7 +84,7 @@ spec:
         - {port: 9100, protocol: TCP}
         - {port: 10250, protocol: TCP}
     {{- toYaml $.Values.alloyCollectorTargets | nindent 4 }}
-    {{- else }}
+    {{- else if eq $instance "alloy-probe" }}
     {{- toYaml $.Values.alloyProbeTargets | nindent 4 }}
     # Preserve the existing relay probe; verification must not connect to it
     # because a connection can wake the paused Minecraft server.

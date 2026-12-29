@@ -29,6 +29,15 @@ monitoringNodes:
 - 192.168.4.39/32
 - 192.168.4.31/32
 - 192.168.4.58/32
+# Pods that may send traces to alloy-traces. Each also needs the matching egress
+# in application-isolation's `dependencies`.
+traceSenders:
+- namespaceSelector:
+    matchLabels:
+      kubernetes.io/metadata.name: talaria
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: talaria
 alloyCollectorTargets:
 - to:
   - namespaceSelector:
