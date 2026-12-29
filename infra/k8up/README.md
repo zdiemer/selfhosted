@@ -197,18 +197,25 @@ data of every table except the listing, log and derived ones listed in
 `talariaAtomicBackup.userTables.excludeTableData` — accounts, watches, follows,
 settings, sign-in tokens and alert history, about 7 MB. It is published as
 `/dump/talaria-user-tables.pgdump`, tagged `talaria-user-tables`, so the weekly
-dump bounds listing data loss and this bounds user data loss to a day. To put
-users back into a database restored from an older full dump:
+dump bounds listing data loss and this bounds user data loss to a day.
 
-```sh
-restic restore SNAPSHOT_ID --target /scratch --include /dump/talaria-user-tables.pgdump
-pg_restore --list /scratch/dump/talaria-user-tables.pgdump   # TABLE DATA rows are what it holds
-pg_restore --data-only --disable-triggers --table=users --table=watched_terms ... \
-  -d auction_watcher /scratch/dump/talaria-user-tables.pgdump
-```
+To put users back into a database restored from an older full dump, follow the
+`--user-tables` step of `recovery/talaria-postgres.py`, which the drill below
+rehearses:
 
-Truncate those tables first; `listing_follows` rows reference listings, so
-restore it after `auction_items`. Grafana's `sh-talaria-db-backup-overdue` pages
+1. Find the tables the archive holds data for: its `TABLE DATA` rows in
+   `pg_restore --list`.
+2. Leave out any of them that a table outside the archive references, such as
+   `igdb_*` (listing matches) and `scraper_sources` (`scraper_state`). TRUNCATE
+   refuses to empty them, and the full restore's rows are current enough.
+3. TRUNCATE the rest, then `pg_restore --data-only --disable-triggers -L` a list
+   of just their `TABLE DATA` rows plus every `SEQUENCE SET` row.
+4. Delete rows that point at listings the full restore does not have, such as
+   alerts and follows of listings newer than it, and count them.
+5. Drop and re-add each foreign key that touches the loaded tables, so that every
+   row is checked again.
+
+Grafana's `sh-talaria-db-backup-overdue` pages
 when either CronJob goes past its allowance (8 days full, 26 hours user tables).
 K8up's `sh-backup-freshness` does not cover these: it reads K8up Backup objects,
 and the generic "Job failed" rule does not page.
@@ -220,6 +227,11 @@ python3 infra/k8up/recovery/talaria-postgres.py SNAPSHOT_ID --name postgres-dril
 kubectl -n talaria logs -f job/postgres-drill-YYYYMMDD -c postgres
 ```
 
+Add `--user-tables USER_SNAPSHOT_ID` (a `talaria-user-tables` snapshot newer
+than the full one) to rehearse loading user data over the full restore; it ends
+with `USER_TABLES_VERIFIED` and per-table row counts. The database has grown
+past the defaults (2026-12: 51 GB archive, 61.8M listings), so pass
+`--size 700Gi --hours 12`.
 Use `--archive /talaria-dump.pgdump` only for the older streamed snapshots.
 The drill mounts the repository read-only, has no network access or production
 credentials, starts PostgreSQL on a Unix socket only, and requires `pg_restore
