@@ -34,7 +34,7 @@ for name in paths[:3]:
 assert any('/bouncers/' in name for name in result), 'Bouncer configuration missing'
 print(json.dumps(result))
 '''
-secrets = run(['ssh', '-o', 'BatchMode=yes', 'egress-sfo3', 'python3 -'], input=remote.encode())
+secrets = run(['ssh', '-o', 'BatchMode=yes', 'opsadmin@egress-sfo3', 'sudo -n python3 -'], input=remote.encode())
 json.loads(secrets)
 item = {'title': 'egress-sfo3-production', 'category': 'SECURE_NOTE',
         'fields': [{'id': 'secretsjson', 'label': 'secrets.json',
