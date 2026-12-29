@@ -5,9 +5,9 @@ def run(args,**kw):
 items=json.loads(run(['op','item','list','--vault','homelab','--format=json']))
 if any(i['title']=='whatnow-production' for i in items):
  raise SystemExit('Item already exists; refusing to overwrite')
-env=run(['ssh','whatnow','cat /opt/whatnowgg/.env']).decode()
+env=run(['ssh','opsadmin@whatnow','sudo -n cat /opt/whatnowgg/.env']).decode()
 env=re.sub(r'^WHATNOW_TAG=.*\n?', '',env,flags=re.M)
-config=json.loads(run(['ssh','whatnow','cat /root/.docker/config.json']))
+config=json.loads(run(['ssh','opsadmin@whatnow','sudo -n cat /root/.docker/config.json']))
 config={'auths':{'ghcr.io':config['auths']['ghcr.io']}}
 item={'title':'whatnow-production','category':'SECURE_NOTE','fields':[
  {'id':'appenv','label':'app.env','type':'CONCEALED','value':env},
