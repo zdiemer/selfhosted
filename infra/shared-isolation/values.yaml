@@ -33,6 +33,16 @@ alloyCollectorTargets:
 - to:
   - namespaceSelector:
       matchLabels:
+        kubernetes.io/metadata.name: infra
+    podSelector:
+      matchLabels:
+        app.kubernetes.io/name: ntfy
+  ports:
+  - port: 9090
+    protocol: TCP
+- to:
+  - namespaceSelector:
+      matchLabels:
         kubernetes.io/metadata.name: kube-system
     podSelector:
       matchLabels:
@@ -131,6 +141,16 @@ alloyCollectorTargets:
   - port: 9105
     protocol: TCP
 alloyProbeTargets:
+- to:
+  - namespaceSelector:
+      matchLabels:
+        kubernetes.io/metadata.name: kube-system
+    podSelector:
+      matchLabels:
+        app.kubernetes.io/name: traefik
+  ports:
+  - port: 8443
+    protocol: TCP
 - to:
   - namespaceSelector:
       matchLabels:
