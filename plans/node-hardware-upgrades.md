@@ -58,7 +58,7 @@ below as targets to confirm, not as guarantees.
    ones benefit.
 
    **Bought 2026-12-29: one SK hynix 16 GB DDR4-2133 UDIMM, 2Rx8,
-   HMA82GU6MFR8N-TF** (ShopGoodwill #288296640, $44.50 before shipping).
+   HMA82GU6MFR8N-TF** (ShopGoodwill #288296640, $44.50 bid, $60 with tax and shipping).
    That is one of the two sticks above. Its 2133 MT/s rating costs nothing on
    this machine: `dmidecode -t 17` on 2026-12-29 showed all three current
    sticks (2667-rated Samsung M378A1K43CB2-CTD and 2× G.Skill F4-2666C19-16GIS)
