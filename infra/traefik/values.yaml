@@ -210,6 +210,13 @@ accessLog:
 httpsRedirect:
   enabled: true
 
+# How long Traefik waits to read one whole request, body included, on websecure.
+# Its default of 60s cuts off large uploads: pushing money's 1.5GB browser layer
+# to registry.zachd.duckdns.org needs ~25MB/s to finish in time, and otherwise
+# fails with "499 Client Closed Request". It applies to every host, so keep it
+# finite: it is also what stops a stalled client holding a connection open.
+readTimeout: 10m
+
 # Which upstream hops Traefik believes about X-Forwarded-* / CF-Connecting-IP.
 # Both ingress paths arrive via an internal hop — cloudflared pods (pod CIDR)
 # and klipper-lb SNAT (pod + node CIDRs) — so without this the real client IP

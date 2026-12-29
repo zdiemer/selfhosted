@@ -109,7 +109,7 @@ spec:
           - secretName: {{ . }}
           {{- end }}
         {{- end }}
-    {{- if or .Values.httpsRedirect.enabled .Values.forwardedHeaders.trustedIPs .Values.rateLimit.enabled (and .Values.crowdsec.enabled .Values.crowdsec.entrypoint) }}
+    {{- if or .Values.httpsRedirect.enabled .Values.readTimeout .Values.forwardedHeaders.trustedIPs .Values.rateLimit.enabled (and .Values.crowdsec.enabled .Values.crowdsec.entrypoint) }}
     ports:
       {{- if .Values.httpsRedirect.enabled }}
       web:
@@ -119,8 +119,13 @@ spec:
               to: websecure
               scheme: https
       {{- end }}
-      {{- if or .Values.forwardedHeaders.trustedIPs .Values.rateLimit.enabled (and .Values.crowdsec.enabled .Values.crowdsec.entrypoint) }}
+      {{- if or .Values.readTimeout .Values.forwardedHeaders.trustedIPs .Values.rateLimit.enabled (and .Values.crowdsec.enabled .Values.crowdsec.entrypoint) }}
       websecure:
+        {{- with .Values.readTimeout }}
+        transport:
+          respondingTimeouts:
+            readTimeout: {{ . | quote }}
+        {{- end }}
         {{- with .Values.forwardedHeaders.trustedIPs }}
         {{- /*
           Without this, Traefik discards X-Forwarded-For / CF-Connecting-IP
