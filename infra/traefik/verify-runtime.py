@@ -24,6 +24,11 @@ def verify(hcc, deployment):
     for port, settings in values.get("ports", {}).items():
         if "middlewares" in settings or "redirections" in settings:
             raise ValueError(f"{port}: HTTP settings must be nested under http")
+        timeout = settings.get("transport", {}).get("respondingTimeouts", {}).get("readTimeout")
+        key = f"entryPoints.{port}.transport.respondingTimeouts.readTimeout"
+        if timeout and actual.get(key) != timeout:
+            raise ValueError(f"{port}: expected read timeout {timeout!r}, "
+                             f"found {actual.get(key)!r}")
         http = settings.get("http", {})
         expected = ",".join(http.get("middlewares", []))
         key = f"entryPoints.{port}.http.middlewares"

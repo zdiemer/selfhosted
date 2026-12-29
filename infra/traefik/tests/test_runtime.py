@@ -36,6 +36,7 @@ class RuntimeTests(unittest.TestCase):
                                  "kube-system-edge-ratelimit@kubernetescrd"])
         runtime.verify(hcc, self.deployment(
             "--entryPoints.websecure.http.middlewares=" + ",".join(chain),
+            "--entryPoints.websecure.transport.respondingTimeouts.readTimeout=10m",
             "--entryPoints.web.http.redirections.entryPoint.to=:443",
             "--entryPoints.web.http.redirections.entryPoint.scheme=https",
         ))
@@ -48,7 +49,14 @@ class RuntimeTests(unittest.TestCase):
         hcc = self.render("rateLimit.enabled=false", "httpsRedirect.enabled=false",
                           "forwardedHeaders.trustedIPs=null")
         runtime.verify(hcc, self.deployment(
+            "--entryPoints.websecure.transport.respondingTimeouts.readTimeout=10m",
             "--entryPoints.websecure.http.middlewares=kube-system-crowdsec-bouncer@kubernetescrd"))
+
+    def test_missing_read_timeout_fails(self):
+        with self.assertRaisesRegex(ValueError, "expected read timeout '10m'"):
+            runtime.verify(self.render("httpsRedirect.enabled=false"), self.deployment(
+                "--entryPoints.websecure.http.middlewares=kube-system-crowdsec-bouncer@kubernetescrd,"
+                "kube-system-edge-ratelimit@kubernetescrd"))
 
     def test_legacy_chart_keys_are_rejected(self):
         hcc = {"spec": {"valuesContent": "ports:\n  websecure:\n    middlewares: []\n"}}
