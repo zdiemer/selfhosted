@@ -1,7 +1,7 @@
 # Node RAM and storage upgrades
 
-Status: one stick bought for ubuntu-1 (see upgrade 4), nothing installed.
-No other prices have been researched. Measured read-only on 2026-12-26 with DMI tables, `lsblk`, `df`,
+Status: RAM bought for ubuntu-3 (upgrade 1) and ubuntu-1 (upgrade 4), nothing
+installed yet. No other prices have been researched. Measured read-only on 2026-12-26 with DMI tables, `lsblk`, `df`,
 `kubectl top` and pod memory requests. Node names omit the `zachd-ubuntu`
 prefix; "base" means `zachd-ubuntu` itself.
 
@@ -43,6 +43,27 @@ below as targets to confirm, not as guarantees.
    and it lost its DHCP lease. It is also an etcd member and the Talaria
    Postgres primary. HP's official limit is 32 GB, but these Intel 8th-gen
    chips commonly accept 32 GB sticks. Buy from a seller with easy returns.
+
+   **Bought 2026-12-29 on eBay: Samsung 2× 32 GB DDR4-2666 SODIMM,
+   M471A4G43MB1-CTD** (PC4-21300, non-ECC, 1.2 V), not yet shipped. It is
+   the exact kit above. Checked against `dmidecode` on 2026-12-29:
+   - Today: 2× 16 GB Samsung M471A2K43CB1-CRC (DDR4-2400) in ChannelA/DIMM3
+     and ChannelB/DIMM1, both at 2400 MT/s. The i5-8500T is rated for 2666,
+     so the new kit should run at **2666 MT/s**, a small speed gain on top of
+     the capacity.
+   - DMI says "Maximum Capacity: 32 GB". That is the HP figure this upgrade
+     already expects to beat. The BIOS is Q21 02.33.00 (2026-02-03), recent
+     enough that no update should be needed first. If the node won't boot or
+     shows only 32 GB, try one stick alone, then return the kit.
+   - Expected after: allocatable from 28.9 to about 60 GiB, and the 27.7 GiB
+     reserved drops from 96% to about 46%.
+   - This is the etcd member and Talaria Postgres primary: see "Doing the
+     work" for the etcd check and the Talaria write outage.
+   - The two 16 GB DDR4-2400 sticks it frees are spares. The only node they
+     fit is base (DDR4 SODIMM, one free slot). One there makes base 32 GB
+     and dual-channel at its 2133 MT/s, for free. laptop-6 is not a home for
+     them: its 8 GB reports a blank part number and an 8 GB maximum, which
+     looks onboard. Confirm with the case open before ruling it out.
 2. **ubuntu-4: 2× 48 GB DDR5-5600 SODIMM → 96 GB** (or 2× 32 GB → 64 GB). It is
    95% reserved, yet its 20 threads average about a third busy. It has the most
    CPU per GiB going unused. 96 GB on the MS-01 comes from owner reports, not
