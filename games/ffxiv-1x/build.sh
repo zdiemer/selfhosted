@@ -14,6 +14,7 @@ TAG="$(awk -F'"' '/^  tag:/{print $2; exit}' "${HERE}/values.yaml")"
 REF="$(awk -F'"' '/^  upstreamRef:/{print $2; exit}' "${HERE}/values.yaml")"
 UPSTREAM="https://github.com/swstegall/Garlemald-Server.git"
 IMAGE="${REPO}:${TAG}"
+python3 "$HERE/../../scripts/check-release.py" "$HERE" "${IMAGE}" "$@"
 [[ -n "$REF" ]] || { echo "image.upstreamRef missing in values.yaml"; exit 1; }
 
 # The upstream repo is the build context, but buildkit's dockerfile frontend

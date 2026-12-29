@@ -18,6 +18,8 @@ FROM runtime AS workshop
 COPY --chown=1000:1000 mods.json install-mods.py /opt/
 RUN curl -fsSL https://steamcdn-a.akamaihd.net/client/installer/steamcmd_linux.tar.gz | tar xz -C /opt/steam \
     && python3 /opt/install-mods.py
+COPY mods.lock.json /tmp/expected-mods.json
+RUN python3 -c 'import json,sys; sys.exit(0 if json.load(open("/opt/mods/lock.json")) == json.load(open("/tmp/expected-mods.json")) else "Workshop content changed. Review mods.lock.json and bump the image tags.")'
 
 FROM runtime AS mod-build
 COPY --chown=1000:1000 mod/ClaudeCompanion /tmp/ClaudeCompanion

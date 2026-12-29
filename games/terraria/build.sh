@@ -3,13 +3,16 @@ set -euo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
 TAG=$(awk -F'"' '/^  tag:/{print $2; exit}' "$HERE/values.yaml")
 REGISTRY=registry.zachd.duckdns.org/zdiemer
+python3 "$HERE/../../scripts/check-release.py" "$HERE" "$REGISTRY/terraria-server:$TAG" "$REGISTRY/terraria-claude:$TAG" "$@"
 for target in server bridge; do
   name=terraria-server
   [[ $target != bridge ]] || name=terraria-claude
-  docker build --target "$target" -t "$REGISTRY/$name:$TAG" "$HERE"
-  if [[ $target == server ]]; then
-    docker run --rm --entrypoint cat "$REGISTRY/$name:$TAG" /opt/mods/lock.json | \
-      python3 -c 'import json,sys; actual=json.load(sys.stdin); expected=json.load(open(sys.argv[1])); sys.exit(0 if actual==expected else "Workshop content changed. Review /opt/mods/lock.json in the built image, update mods.lock.json deliberately, and bump the image tags before deploying.")' "$HERE/mods.lock.json"
+  image="$REGISTRY/$name:$TAG"
+  if command -v docker >/dev/null && docker info >/dev/null 2>&1; then
+    docker build --target "$target" -t "$image" "$HERE"
+    docker push "$image"
+  else
+    buildctl build --frontend dockerfile.v0 --local context="$HERE" --local dockerfile="$HERE" \
+      --opt "target=$target" --output "type=image,name=$image,push=true"
   fi
-  docker push "$REGISTRY/$name:$TAG"
 done

@@ -19,6 +19,7 @@ HERE="$(cd "$(dirname "$0")" && pwd)"
 REPO="$(awk -F'"' '/^  repository:/{print $2; exit}' "${HERE}/values.yaml")"
 TAG="$(awk -F'"' '/^  tag:/{print $2; exit}' "${HERE}/values.yaml")"
 IMAGE="${REPO}:${TAG}"
+python3 "$HERE/../../scripts/check-release.py" "$HERE" "${IMAGE}" "$@"
 
 # Monorepo tag (or branch/sha) to build. cli-1.1.10 = June 2026 release.
 HAPPY_REF="${HAPPY_REF:-cli-1.1.10}"

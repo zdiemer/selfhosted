@@ -9,25 +9,7 @@ HERE="$(cd "$(dirname "$0")" && pwd)"
 REPO="$(awk '/^  repository:/{print $2; exit}' "${HERE}/values.yaml" | tr -d '"')"
 TAG="$(awk -F'"' '/^  tag:/{print $2; exit}' "${HERE}/values.yaml")"
 IMAGE="${REPO}:${TAG}"
-[[ -n "$REPO" && -n "$TAG" ]] || { echo "could not read image repository/tag from values.yaml"; exit 1; }
-
-CHART_APPVERSION="$(awk -F'"' '/^appVersion:/{print $2; exit}' "${HERE}/Chart.yaml")"
-if [[ "$CHART_APPVERSION" != "$TAG" ]]; then
-  echo "WARN: Chart.yaml appVersion (${CHART_APPVERSION}) != values.yaml image.tag (${TAG})" >&2
-fi
-
-# Tags must be immutable here, unlike most charts. The Deployment uses
-# imagePullPolicy: IfNotPresent so that vmlab can still start on a node that
-# cannot reach GHCR — which is only safe if a cached layer is guaranteed to be
-# the same image the tag names.
-if [[ "${VMLAB_ALLOW_TAG_OVERWRITE:-0}" != "1" ]]; then
-  if docker manifest inspect "${IMAGE}" >/dev/null 2>&1; then
-    echo "FAIL: ${IMAGE} already exists in the registry."
-    echo "      Bump image.tag in values.yaml and appVersion in Chart.yaml."
-    echo "      (VMLAB_ALLOW_TAG_OVERWRITE=1 to override — see the note above.)"
-    exit 1
-  fi
-fi
+python3 "$HERE/../../scripts/check-release.py" "$HERE" "${IMAGE}" "$@"
 
 if command -v docker >/dev/null && docker info >/dev/null 2>&1; then
   echo "==> Building + pushing ${IMAGE} (docker)"
