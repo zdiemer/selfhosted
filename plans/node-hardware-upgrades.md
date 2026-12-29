@@ -45,8 +45,8 @@ below as targets to confirm, not as guarantees.
    chips commonly accept 32 GB sticks. Buy from a seller with easy returns.
 
    **Bought 2026-12-29 on eBay: Samsung 2× 32 GB DDR4-2666 SODIMM,
-   M471A4G43MB1-CTD** (PC4-21300, non-ECC, 1.2 V), not yet shipped. It is
-   the exact kit above. Checked against `dmidecode` on 2026-12-29:
+   M471A4G43MB1-CTD** (PC4-21300, non-ECC, 1.2 V), $352 after tax, not yet
+   shipped. It is the exact kit above. Checked against `dmidecode` on 2026-12-29:
    - Today: 2× 16 GB Samsung M471A2K43CB1-CRC (DDR4-2400) in ChannelA/DIMM3
      and ChannelB/DIMM1, both at 2400 MT/s. The i5-8500T is rated for 2666,
      so the new kit should run at **2666 MT/s**, a small speed gain on top of
@@ -59,9 +59,8 @@ below as targets to confirm, not as guarantees.
      reserved drops from 96% to about 46%.
    - This is the etcd member and Talaria Postgres primary: see "Doing the
      work" for the etcd check and the Talaria write outage.
-   - The two 16 GB DDR4-2400 sticks it frees are spares. The only node they
-     fit is base (DDR4 SODIMM, one free slot). One there makes base 32 GB
-     and dual-channel at its 2133 MT/s, for free. laptop-6 is not a home for
+   - The two 16 GB DDR4-2400 sticks it frees are spares. One goes into base
+     (upgrade 5); the other stays on the shelf. laptop-6 is not a home for
      them: its 8 GB reports a blank part number and an 8 GB maximum, which
      looks onboard. Confirm with the case open before ruling it out.
 2. **ubuntu-4: 2× 48 GB DDR5-5600 SODIMM → 96 GB** (or 2× 32 GB → 64 GB). It is
@@ -93,11 +92,27 @@ below as targets to confirm, not as guarantees.
      replaces the 8 GB Samsung in channel A / DIMM 0 to reach 64 GB.
    - It is a used, untested thrift-store stick. Run the memtest86+ pass under
      "Doing the work" before uncordoning, and return it if it fails.
+5. **base: one spare 16 GB DDR4-2400 SODIMM from ubuntu-3 → 2× 16 = 32 GB.**
+   Decided 2026-12-29. Free once upgrade 1 is installed, so do it after that,
+   not in the same window: base and ubuntu-3 are both etcd members, and only
+   one may be down at a time. Checked with `dmidecode` on 2026-12-29:
+   - Today: one 16 GB Micron 8ATF2G64HZ-3G2E2 (single-rank) in ChannelA/DIMM3,
+     at 2133 MT/s. **ChannelB/DIMM1 is empty**; the spare goes there.
+   - The i3-6100T tops out at 2133, so the 2400-rated spare runs at 2133 too.
+     Mixing a single-rank and a dual-rank stick across channels is fine.
+   - DMI "Maximum Capacity: 32 GB" matches what this reaches, so no limit is
+     being pushed. BIOS N23 02.58 (2022-07).
+   - Gain: allocatable from 14.8 to about 30 GiB, and dual-channel memory.
+     Base isn't short of memory (5.0 GiB reserved), so this is headroom and
+     bandwidth, not relief. It costs nothing because the stick is already
+     owned.
+   - Memtest it in base before uncordoning, like any new stick. It ran
+     cleanly in ubuntu-3, but it is being moved and reseated.
 
 Not worth buying:
 
-- **base**: not short of memory. A second 16 GB stick would only make it
-  dual-channel.
+- **base**: not short of memory, so not worth buying for. It gets a free
+  spare from ubuntu-3 instead (upgrade 5).
 - **ubuntu-2**: 64 GB works, but it means removing the logic board from the
   node prone to silent lockups.
 - **laptop-2**: an 8 GB DDR3L stick is about $10, but the node barely uses what
