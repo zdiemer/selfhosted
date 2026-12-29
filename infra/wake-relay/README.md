@@ -79,3 +79,14 @@ If WoL and AMT both fail for a node, only its button or a switched outlet
 Probes: etcd members are checked on 6443, workers on 443 (the Traefik svclb on
 every node), and TrueNAS on 443. `infra/host-containment` keeps kubelet
 10250 cluster-only, so the relay cannot use it.
+
+## Health on the status page
+
+`wake-relay-health.service` serves `GET http://192.168.4.20:8091/healthz` and
+nothing else. It runs as a DynamicUser with no secrets. It returns 200 when the
+last wake round wrote `/var/lib/wake-relay/heartbeat.json` within 10 minutes,
+or during the first 5 minutes after boot, and 503 otherwise. The JSON body
+names any node the relay sees down. infra/cluster-status probes it once a
+minute as the **Wake relay** check. The health check reads a heartbeat file
+rather than asking systemd, because the Pi's sandboxed services cannot reach
+the system D-Bus.

@@ -1,0 +1,20 @@
+[Unit]
+Description=wake-relay health endpoint (GET :8091/healthz from the wake-round heartbeat, read-only)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+ExecStart=/usr/bin/python3 /opt/wake-relay/health.py
+DynamicUser=yes
+ProtectSystem=strict
+ProtectHome=yes
+ReadOnlyPaths=/var/lib/wake-relay
+PrivateTmp=yes
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+RestrictAddressFamilies=AF_INET AF_INET6
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target
