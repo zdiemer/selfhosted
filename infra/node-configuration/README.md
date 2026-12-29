@@ -135,3 +135,45 @@ Run `./primary-ssh.sh` separately only on a first rollout. It checks root access
 through Tailscale SSH, arms a three-minute host rollback timer, validates the
 OpenSSH drop-in and reloads sshd, then checks recovery again before disarming.
 If recovery fails, let the timer remove the new drop-in and reload the service.
+
+## Wake-on-LAN
+
+`--wake-on-lan` arms magic-packet wake on each node's default-route interface
+and makes it survive a reboot. It uses the same check, one-node apply and
+rollback flow as the baseline above:
+
+```sh
+python3 apply.py --wake-on-lan --node zachd-ubuntu-6
+python3 apply.py --wake-on-lan --node zachd-ubuntu-6 --apply
+python3 apply.py --wake-on-lan --node zachd-ubuntu-6 --rollback   # before reboot
+```
+
+Netplan writes `wake-on-lan=0` into every NetworkManager profile it renders
+from its own YAML (`netplan-<if>`) unless `wakeonlan` is set, so
+NetworkManager turned WoL off at each boot even where the NIC and firmware
+support it. `wake_on_lan.py` writes two files:
+
+- `/etc/NetworkManager/conf.d/91-selfhosted-wake-on-lan.conf` sets the
+  connection default `ethernet.wake-on-lan=64` (magic). It covers profiles
+  left at "default": NetworkManager's own "Wired connection 1" and
+  NetworkManager-written `90-NM-*.yaml` profiles.
+- `/etc/netplan/60-selfhosted-wake-on-lan.yaml` is written only for a
+  `netplan-<if>` profile. It passes `ethernet.wake-on-lan: "64"` through to
+  that profile. It does not use `wakeonlan: true`, because that also emits a
+  systemd `.link` file with no naming policy, and udev applies only the first
+  `.link` that matches. Before writing the file, the step renders netplan into
+  a scratch root twice, without and with it. It refuses unless the first
+  render reproduces the live `/run` files and the second differs only by that
+  one key.
+
+It then runs `ethtool -s <if> wol g` for the running boot. NetworkManager is
+reloaded (`general reload conf`, `connection reload`), never restarted. Pod
+veths on `cni0` and the default route are checked afterwards, and the change
+is undone if either moved. Interfaces that cannot wake on a magic packet are
+skipped: zachd-ubuntu-laptop's USB-C adapter and laptop-6's Wi-Fi.
+
+The OS side only covers a node that was shut down or suspended. To wake a
+node after a full power loss, its firmware must keep the NIC powered in S5
+("Wake on LAN", "Power On By PCI-E", deep sleep / ErP off). Something on the
+LAN must also be awake to send the packet. For outages, "restore on AC power
+loss" matters more; see [docs/cold-start.md](../../docs/cold-start.md).

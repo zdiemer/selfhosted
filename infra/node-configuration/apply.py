@@ -250,22 +250,28 @@ def main():
     parser.add_argument('--apply', action='store_true', help='write labels and persistent host sysctl')
     parser.add_argument('--node', action='append', help='limit to these nodes (repeatable); default all')
     parser.add_argument('--hardening', action='store_true', help='only check the host security baseline')
-    parser.add_argument('--rollback', action='store_true', help='restore last hardening snapshot before reboot')
+    parser.add_argument('--wake-on-lan', action='store_true',
+                        help='only check Wake-on-LAN on the default-route interface')
+    parser.add_argument('--rollback', action='store_true',
+                        help='undo the last --hardening or --wake-on-lan change before reboot')
     args = parser.parse_args()
-    if args.rollback and (not args.hardening or args.apply):
-        parser.error('--rollback requires --hardening without --apply')
-    if args.hardening and (args.apply or args.rollback) and len(args.node or []) != 1:
-        parser.error('select exactly one --node for a hardening change')
+    if args.hardening and args.wake_on_lan:
+        parser.error('--hardening and --wake-on-lan are separate runs')
+    host_mode = args.hardening or args.wake_on_lan
+    if args.rollback and (not host_mode or args.apply):
+        parser.error('--rollback requires --hardening or --wake-on-lan without --apply')
+    if host_mode and (args.apply or args.rollback) and len(args.node or []) != 1:
+        parser.error('select exactly one --node for a host change')
     nodes = json.loads(subprocess.check_output(['kubectl', 'get', 'nodes', '-o', 'json']))['items']
     if args.node:
         nodes = [n for n in nodes if n['metadata']['name'] in args.node]
         missing = set(args.node) - {n['metadata']['name'] for n in nodes}
         if missing:
             raise SystemExit('unknown node(s): ' + ', '.join(sorted(missing)))
-    if args.hardening:
+    if host_mode:
         here = Path(__file__).resolve().parent
-        policy = (here / '99-z-k3s-security.conf').read_text()
-        source = (here / 'harden.py').read_text()
+        policy = (here / '99-z-k3s-security.conf').read_text() if args.hardening else ''
+        source = (here / ('harden.py' if args.hardening else 'wake_on_lan.py')).read_text()
         action = 'rollback' if args.rollback else 'apply' if args.apply else 'check'
         for node in nodes:
             name = node['metadata']['name']
