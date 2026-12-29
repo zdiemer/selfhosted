@@ -67,6 +67,14 @@ patches:
   # row (matched by the display name the script already read) and lets the
   # normal checkout continue.
   epicConfirmAccount: true
+  # Since 2026-12-28 (Alien: Isolation), Epic's 18+ gate asks for a date of
+  # birth in Month/Day/Year comboboxes ([role=combobox][aria-label=...]) and
+  # keeps "Continue" disabled until they are filled. The HasAcceptedAgeGates
+  # cookie no longer skips it, and epic-games.js only knows the old
+  # [data-testid=AgeSelect] form, so it waited 60s on the disabled button and
+  # gave up on Epic for the day. This fills in 01/01/1987 (the owner's choice,
+  # same as upstream PR #603) and then clicks Continue once it is enabled.
+  epicAgeGate: true
   # gog.js decides whether you are signed in with two instant isVisible()
   # checks ("Sign in" link, #menuUsername). If the page has rendered neither
   # yet, it skips the login loop and then waits 60s for a user name that

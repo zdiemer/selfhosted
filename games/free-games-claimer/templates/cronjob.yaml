@@ -99,6 +99,32 @@ spec:
                     echo "==> patch: epic confirm account (target line gone, not needed)"
                   fi
                   {{- end }}
+                  {{- if .Values.patches.epicAgeGate }}
+                  f=/fgc/epic-games.js
+                  if grep -qF "      await page.click('button:has-text(\"Continue\")', { delay: 111 });" "$f" \
+                     && ! grep -qF 'aria-label="Month"' "$f"; then
+                    node - "$f" <<'EOF'
+                  const fs = require('fs');
+                  const f = process.argv[2];
+                  const old = "      await page.click('button:has-text(\"Continue\")', { delay: 111 });";
+                  const neu = [
+                    "      if (await page.locator('[role=\"combobox\"][aria-label=\"Month\"]').count()) {",
+                    "        console.log('  Age check: entering 01/01/1987');",
+                    "        for (const [label, value] of [['Month', '01'], ['Day', '01'], ['Year', '1987']]) {",
+                    "          await page.locator('[role=\"combobox\"][aria-label=\"' + label + '\"]').click();",
+                    "          await page.getByRole('option', { name: value, exact: true }).click();",
+                    "        }",
+                    "      }",
+                    "      await page.click('button:has-text(\"Continue\"):not([disabled])', { delay: 111, timeout: 10000 }).catch(_ => { });",
+                    "      await page.locator('[role=\"combobox\"][aria-label=\"Month\"]').waitFor({ state: 'detached', timeout: 15000 }).catch(_ => { });",
+                  ].join('\n');
+                  fs.writeFileSync(f, fs.readFileSync(f, 'utf8').replace(old, neu));
+                  EOF
+                    echo "==> patch: epic age gate (applied)"
+                  else
+                    echo "==> patch: epic age gate (target line gone, not needed)"
+                  fi
+                  {{- end }}
                   {{- if .Values.patches.gogMenuV3 }}
                   f=/fgc/gog.js
                   if grep -qF 'a:has-text("Sign in")' "$f"; then
