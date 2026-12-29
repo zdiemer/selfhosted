@@ -77,10 +77,30 @@
     - name: Keep UFW service rules independent of changing Cloudflare ranges
       ansible.builtin.command:
         argv: [ufw, allow, '{{ item }}']
-      loop: [OpenSSH, 80/tcp, 443/tcp]
+      loop: [80/tcp, 443/tcp]
       register: ufw_rule
       changed_when: "'Rules updated' in ufw_rule.stdout or 'Rule added' in ufw_rule.stdout"
       tags: [host_firewall]
+
+    - name: Limit host SSH access to Tailscale
+      tags: [host_firewall, ssh_firewall]
+      block:
+        - name: Require a live tailnet interface before restricting SSH
+          ansible.builtin.command: ip -o -4 addr show dev tailscale0
+          register: tailnet
+          changed_when: false
+          check_mode: false
+          failed_when: tailnet.rc != 0 or ' inet ' not in tailnet.stdout
+
+        - name: Admit SSH on the tailnet interface first
+          ansible.builtin.command: ufw allow in on tailscale0 to any port 22 proto tcp
+          register: tailnet_rule
+          changed_when: "'Skipping' not in tailnet_rule.stdout"
+
+        - name: Retire the unrestricted IPv4 and IPv6 SSH rules
+          ansible.builtin.command: ufw --force delete allow OpenSSH
+          register: public_rule
+          changed_when: "'Rule deleted' in public_rule.stdout"
 
     - name: Inspect host firewall status
       ansible.builtin.command: ufw status
