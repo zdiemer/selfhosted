@@ -1,0 +1,44 @@
+- name: Require a working administrator session before disabling direct root login
+  ansible.builtin.command: id -un
+  become: false
+  changed_when: false
+  register: operator_login
+  failed_when: operator_login.stdout != 'opsadmin'
+
+- name: Harden OpenSSH for administrative access
+  ansible.builtin.copy:
+    dest: /etc/ssh/sshd_config.d/00-operators.conf
+    mode: '0644'
+    owner: root
+    group: root
+    content: |
+      PermitRootLogin no
+      PubkeyAuthentication yes
+      PasswordAuthentication no
+      KbdInteractiveAuthentication no
+      AllowAgentForwarding no
+      X11Forwarding no
+  register: operator_config
+
+- name: Validate sshd and inspect effective settings
+  ansible.builtin.command: /usr/sbin/sshd -T
+  changed_when: false
+  register: effective_ssh
+  when: not ansible_check_mode
+
+- name: Reject conflicting settings before reload
+  ansible.builtin.assert:
+    that:
+      - item in effective_ssh.stdout_lines
+  loop:
+    - permitrootlogin no
+    - pubkeyauthentication yes
+    - passwordauthentication no
+    - kbdinteractiveauthentication no
+    - allowagentforwarding no
+    - x11forwarding no
+  when: not ansible_check_mode
+
+- name: Reload validated OpenSSH settings without terminating sessions
+  ansible.builtin.command: systemctl reload ssh.service
+  when: operator_config.changed and not ansible_check_mode

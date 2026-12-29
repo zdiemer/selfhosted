@@ -2,6 +2,6 @@ all:
   hosts:
     whatnow:
       ansible_host: whatnow
-      ansible_user: root
+      ansible_user: opsadmin
       ansible_python_interpreter: /usr/bin/python3
-      ansible_remote_tmp: /run/whatnow-ansible
+      ansible_remote_tmp: /run/opsadmin-ansible

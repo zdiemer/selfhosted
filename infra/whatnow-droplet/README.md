@@ -13,7 +13,7 @@ installs and starts `tailscaled`; enrollment is a one-time step outside Ansible:
 ```sh
 # A single-use, pre-authorized key tagged tag:whatnow (Tailscale API or admin
 # console), delivered on stdin so it never lands on disk or in argv.
-ssh whatnow 'tailscale up --auth-key=file:/dev/stdin --advertise-tags=tag:whatnow \
+ssh root@whatnow 'tailscale up --auth-key=file:/dev/stdin --advertise-tags=tag:whatnow \
   --hostname=whatnow --accept-dns=false' <<< "$AUTH_KEY"
 ```
 
@@ -40,7 +40,7 @@ Do not reopen public SSH to get in.
 ## Apply desired state
 
 Prerequisites: `uv`, Python 3 with PyYAML, 1Password CLI access to the `homelab`
-vault, and SSH alias `whatnow` with root access. The shared `op-session.sh` helper
+vault, and SSH alias `whatnow` with User opsadmin (see [migration](../droplet-common/README.md)). The shared `op-session.sh` helper
 obtains the existing vault session. SSH host-key checking remains enabled.
 
 ```sh

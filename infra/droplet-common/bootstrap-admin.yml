@@ -1,0 +1,47 @@
+- name: Migrate existing droplet operators before restricting SSH
+  hosts: all
+  become: true
+  gather_facts: false
+  tasks:
+    - name: Create locked-password operator
+      ansible.builtin.user:
+        name: opsadmin
+        shell: /bin/bash
+        password_lock: true
+
+    - name: Create private SSH directory
+      ansible.builtin.file:
+        path: /home/opsadmin/.ssh
+        state: directory
+        owner: opsadmin
+        group: opsadmin
+        mode: '0700'
+
+    - name: Seed only the initial operator keys from current root access
+      ansible.builtin.copy:
+        src: /root/.ssh/authorized_keys
+        remote_src: true
+        dest: /home/opsadmin/.ssh/authorized_keys
+        force: false
+        owner: opsadmin
+        group: opsadmin
+        mode: '0600'
+      no_log: true
+
+    - name: Keep Ansible staging on private tmpfs across reboots
+      ansible.builtin.copy:
+        dest: /etc/tmpfiles.d/opsadmin.conf
+        mode: '0644'
+        content: |
+          d /run/opsadmin-ansible 0700 opsadmin opsadmin -
+    - name: Prepare staging for first connection
+      ansible.builtin.command: systemd-tmpfiles --create /etc/tmpfiles.d/opsadmin.conf
+      changed_when: false
+
+    - name: Retain unattended Ansible administration for existing operators
+      ansible.builtin.copy:
+        dest: /etc/sudoers.d/opsadmin
+        mode: '0440'
+        validate: /usr/sbin/visudo -cf %s
+        content: |
+          opsadmin ALL=(ALL:ALL) NOPASSWD: ALL
