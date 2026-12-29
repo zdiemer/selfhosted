@@ -23,8 +23,8 @@ def run(args, data=None):
 
 
 def ssh(code, data=None):
-    return run(['ssh', '-o', 'BatchMode=yes', '-o', 'ConnectTimeout=10', a.host,
-                'python3 -c ' + shlex.quote(code)], data)
+    return run(['ssh', '-o', 'BatchMode=yes', '-o', 'ConnectTimeout=10', '-l', 'opsadmin', a.host,
+                'sudo -n python3 -c ' + shlex.quote(code)], data)
 
 
 backup_code = '''

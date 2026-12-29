@@ -166,3 +166,16 @@ The workspace's mounted `claude-workspace-op-credentials` Secret provides
 recovery therefore requires the DigitalOcean console or a separately supplied
 vault reference for an appropriately scoped provider credential. Do not paste
 provider tokens into chat or commit them to this repository.
+
+## Operator access
+
+Set `User opsadmin` on the `egress-sfo3` SSH alias. Ansible, import and recovery
+use this account with unattended sudo. For a replacement droplet follow the
+[bootstrap procedure](../droplet-common/README.md) with the egress inventory,
+`/run/egress-ansible` for initial root staging and the egress alias.
+
+The provider firewall blocks public SSH. The `ssh_admin` tag disables root in
+OpenSSH. Verify with `ssh egress-sfo3 'sudo -n sshd -T | grep permitrootlogin'`.
+The tailnet address serves Tailscale SSH independently, so a root login test
+against that address checks tailnet policy. The shared self-device policy
+still permits root after an identity check.
