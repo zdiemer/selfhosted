@@ -113,6 +113,12 @@ alloy:
           module  = "http_dependency"
         }
 
+        target {
+          name    = "ntfy"
+          address = "https://ntfy.zachd.duckdns.org/v1/health"
+          module  = "http_dependency"
+        }
+
         // Production runs on its own droplet, outside the cluster's ingress.
         // Require a healthy app through Cloudflare/Caddy, not an auth/error page.
         target {

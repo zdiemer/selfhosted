@@ -19,10 +19,8 @@ CHART_VERSION="${CHART_VERSION:-8.8.0}"
 HERE="$(cd "$(dirname "$0")" && pwd)"
 VALUES="${HERE}/values.yaml"
 
-# Above this, check the allowlist or fleet growth. The original ~1.5k design
-# target is historical; the current 450-pod fleet exports ~4.8k raw series.
-# Alloy filters phase values before shipping. Keep this raw-export guard at 5500
-# and check total Cloud usage separately; raw series are not billing usage.
+# Count KSM samples after Alloy's pod phase filter. Cloud active series
+# also include other jobs and recent churn. Check that budget separately.
 BUDGET="${BUDGET:-5500}"
 
 command -v helm    >/dev/null || { echo "helm required"; exit 1; }
@@ -43,7 +41,7 @@ kubectl -n "$NAMESPACE" rollout status deployment/"$RELEASE" --timeout=180s
 # THE CHECK THAT MATTERS. A chart bump that re-enables default collectors, or
 # an allowlist typo (KSM silently ignores names it doesn't recognise), both
 # show up here and nowhere else until the stack starts refusing writes.
-echo "==> series count (raw exporter, fails above ${BUDGET})"
+echo "==> series count (after Alloy phase filter, fails above ${BUDGET})"
 kubectl -n "$NAMESPACE" port-forward "deploy/${RELEASE}" 18080:8080 >/dev/null 2>&1 &
 PF=$!
 trap 'kill $PF 2>/dev/null || true' EXIT
@@ -52,13 +50,14 @@ sleep 3
 METRICS="$(curl -sf --max-time 20 localhost:18080/metrics || true)"
 [[ -n "$METRICS" ]] || { echo "ERROR: could not scrape ${RELEASE}"; exit 1; }
 
-COUNT="$(printf '%s\n' "$METRICS" | grep -cve '^#' || true)"
-echo "    ${COUNT} series"
+read -r RAW COUNT < <(awk -f "$HERE/count-series.awk" <<<"$METRICS")
+echo "    $RAW raw series, $COUNT after Alloy phase filter"
+(( COUNT > 0 )) || { echo "ERROR: no retained metrics"; exit 1; }
 printf '%s\n' "$METRICS" | grep -v '^#' | sed 's/[ {].*//' | sort | uniq -c | sort -rn | head -10
 
 if [[ "$COUNT" -gt "$BUDGET" ]]; then
   echo
-  echo "ERROR: ${COUNT} series exceeds the ${BUDGET} budget."
+  echo "ERROR: ${COUNT} retained series exceeds the ${BUDGET} budget."
   echo "       The free tier caps ACTIVE SERIES at 10k across the whole stack."
   echo "       Check collectors/metricAllowlist in values.yaml against the"
   echo "       family counts above before letting Alloy scrape this."

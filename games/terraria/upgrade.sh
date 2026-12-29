@@ -8,3 +8,7 @@ helm lint "$HERE"
 helm upgrade --install "$RELEASE" "$HERE" -n "$NAMESPACE" --create-namespace \
   -f "$HERE/values.yaml" --wait --timeout 35m --cleanup-on-fail
 kubectl -n "$NAMESPACE" get pods -l "app.kubernetes.io/instance=$RELEASE"
+kubectl -n "$NAMESPACE" rollout status "deployment/$RELEASE" --timeout=35m
+# tModLoader can listen successfully after falling back to vanilla.
+kubectl -n "$NAMESPACE" logs "deployment/$RELEASE" -c server --tail=-1 |
+  python3 "$HERE/check-startup.py"

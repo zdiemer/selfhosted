@@ -14,7 +14,7 @@ image:
 # CPU; Xvfb only has to exist so mupen64plus can create a GL context.
 xvfb:
   # renovate: datasource=docker depName=kcollins/xvfb
-  image: kcollins/xvfb:latest
+  image: kcollins/xvfb@sha256:02030846d22343e43848cf09d9c834378009ef8f39800e66485b6d8399f764d8
   display: ":99"
   # The framebuffer is never looked at — the core renders offscreen — so small.
   screen: "320x240x16"
