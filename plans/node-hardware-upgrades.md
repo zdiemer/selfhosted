@@ -1,7 +1,7 @@
 # Node RAM and storage upgrades
 
-Status: plan only. Nothing has been bought or installed, and no prices have been
-researched. Measured read-only on 2026-12-26 with DMI tables, `lsblk`, `df`,
+Status: one stick bought for ubuntu-1 (see upgrade 4), nothing installed.
+No other prices have been researched. Measured read-only on 2026-12-26 with DMI tables, `lsblk`, `df`,
 `kubectl top` and pod memory requests. Node names omit the `zachd-ubuntu`
 prefix; "base" means `zachd-ubuntu` itself.
 
@@ -22,7 +22,7 @@ the kubelet offers after its own reservations.
 | Node | Machine, CPU | Installed | Slots | Reserved / allocatable | In use |
 |---|---|---|---|---:|---:|
 | base | HP ProDesk 400 G2 Mini, i3-6100T (4 threads) | 1× 16 GB DDR4-2133 SODIMM | 1 of 2 free | 5.0 / 14.8 GiB | 6.4 GiB |
-| 1 | Lenovo ThinkCentre M725s, Ryzen 3 PRO 2200G (4 cores) | 8 + 16 + 16 GB DDR4-2667 DIMM | 1 of 4 free | 30.0 / 36.9 GiB | 21.4 GiB |
+| 1 | Lenovo ThinkCentre M725s, Ryzen 3 PRO 2200G (4 cores) | 8 + 16 + 16 GB DDR4-2667 DIMM, running at 1866 | 1 of 4 free | 30.0 / 36.9 GiB | 21.4 GiB |
 | 2 | Mac mini 2018, i7-8700B (12 threads) | 2× 16 GB DDR4-2667 SODIMM | full | 21.7 / 28.9 GiB | 17.8 GiB |
 | 3 | HP EliteDesk 800 G4 DM, i5-8500T (6 cores) | 2× 16 GB DDR4-2400 SODIMM | full | **27.7 / 28.9 GiB** | 25.5 GiB |
 | 4 | Minisforum MS-01, i9-13900H (20 threads) | 2× 16 GB DDR5-5600 SODIMM | full | **27.4 / 28.8 GiB** | 19.0 GiB |
@@ -56,6 +56,22 @@ below as targets to confirm, not as guarantees.
    cheapest upgrade. It is 81% reserved. Today the channels are unbalanced (24
    GB and 16 GB). With 4 cores it can't run many more pods, but memory-heavy
    ones benefit.
+
+   **Bought 2026-12-29: one SK hynix 16 GB DDR4-2133 UDIMM, 2Rx8,
+   HMA82GU6MFR8N-TF** (ShopGoodwill #288296640, $44.50 bid, $60 with tax and shipping).
+   That is one of the two sticks above. Its 2133 MT/s rating costs nothing on
+   this machine: `dmidecode -t 17` on 2026-12-29 showed all three current
+   sticks (2667-rated Samsung M378A1K43CB2-CTD and 2× G.Skill F4-2666C19-16GIS)
+   already configured at 1866 MT/s. That is the Raven Ridge limit for two
+   dual-rank DIMMs on one channel, and it stays 1866 with four sticks.
+   - Put it in the empty slot, **P0 CHANNEL B / DIMM 0**: 8 + 16 + 16 + 16 =
+     56 GB, with channel A at 24 GB and channel B at 32 GB. Allocatable rises
+     from 36.9 to about 52 GiB, and the 30.0 GiB reserved drops from 81% to
+     about 58%.
+   - Later, one more 16 GB DDR4 UDIMM (any speed of 1866 or above, non-ECC)
+     replaces the 8 GB Samsung in channel A / DIMM 0 to reach 64 GB.
+   - It is a used, untested thrift-store stick. Run the memtest86+ pass under
+     "Doing the work" before uncordoning, and return it if it fails.
 
 Not worth buying:
 
