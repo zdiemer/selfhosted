@@ -115,8 +115,10 @@ access credential is installed on the droplet.
 Docker DNAT, so both Docker-published ports and host listeners are covered. On
 `eth0` and `eth1`, TCP 80/443 admits only Cloudflare IPv4/IPv6 ranges. UDP 443 is
 closed; Cloudflare uses TCP to this origin. SSH and other services are unaffected.
-Existing Docker and UFW rules are not flushed. UFW admits SSH and web service
-ports; the earlier nftables hook is the authoritative Cloudflare source filter.
+UFW admits SSH only on `tailscale0`. The `ssh_firewall` tag installs that rule
+before removing the public OpenSSH rules for both address families. Join the
+tailnet and test a fresh SSH connection before applying this tag. UFW admits
+web traffic on ports 80 and 443. The earlier nftables hook filters Cloudflare sources.
 This avoids stale UFW source ranges blocking a future Cloudflare range update.
 
 The table is replaced in one nftables transaction, after syntax validation.
