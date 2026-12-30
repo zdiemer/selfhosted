@@ -91,7 +91,10 @@ down, a runner schedules on a server rather than queueing.
 
 talaria opts out (`preferCiNodes: false`). Its 8Gi limit is above a laptop's
 ~6.4Gi allocatable, so a heavy Frontend Checks run could push the whole laptop
-out of memory. laptop-6 is left out because it is on Wi-Fi and gets unplugged.
+out of memory. Opting out only drops the preference, so it also lists all three
+laptops in `avoidNodes` (a required hostname anti-affinity): at a cap of 5 it
+otherwise spilled onto laptop-6. laptop-6 is left out of the CI nodes because it
+is on Wi-Fi and gets unplugged.
 
 Jobs there run on 2015-16 mobile CPUs, so expect them to be slower than on the
 servers.
