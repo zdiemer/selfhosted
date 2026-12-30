@@ -29,8 +29,10 @@ secrets:
   # Leave empty and keep grafana.enabled=false to skip — everything else works
   # without it, and the query routes 503 with a message saying why.
   #
-  # THIS IS A THIRD, NEW TOKEN. Specifically it is NOT either of the two that
-  # already exist:
+  # The shared Viewer token: copy op://homelab/grafana-api-readonly/credential
+  # (service account agent-readonly, see infra/grafana). Tokens are per role,
+  # not per service; a rotation of that one means updating this item too.
+  # It is NOT either of these:
   #   * op://homelab/infra-alloy         glc_ access policy, logs:write +
   #                                      metrics:write. It CANNOT run a query.
   #   * op://homelab/infra-grafana-dashboards
@@ -38,12 +40,6 @@ secrets:
   #                                      can rewrite every dashboard and alert
   #                                      rule in the stack. Do not put it in
   #                                      the cluster behind an HTTP endpoint.
-  #
-  # Make this one:
-  #   1. https://maroonmulberry1632.grafana.net
-  #   2. Administration -> Users and access -> Service accounts -> Add
-  #   3. Name it `hatch-readonly`, role **Viewer**
-  #   4. Add service account token -> copy the glsa_... (shown once)
   #
   # hatch resolves datasource UIDs from /api/frontend/settings, which the
   # least-privileged token can read. If a Grafana endpoint ever 403s, do NOT
