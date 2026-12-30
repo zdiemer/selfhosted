@@ -9,7 +9,10 @@ oneshot systemd unit, so it re-applies on every boot:
 
 The unit runs after cpufrequtils/loadcpufreq (Ubuntu's cpufrequtils init script
 sets the governor from /etc/default/cpufrequtils at boot, and would otherwise win)
-and before thermald (which takes the RAPL limits it finds at start as its ceiling).
+and before thermald (which takes the RAPL limits it finds at start as its ceiling,
+and later raises PL1 back toward that ceiling as the CPU cools). Applying a profile
+on a running node therefore also restarts thermald, or it would undo the cap: on
+zachd-ubuntu-2 PL1 crept from 45 W back to 100 W within half an hour.
 With null, an installed unit is disabled and removed; the live values stay until
 the next boot, when firmware defaults return.
 """
@@ -73,8 +76,9 @@ def current(rapl=None, cpus=None):
     return state
 
 
-def systemctl(*args):
-    subprocess.run(['systemctl', *args], check=True, stdout=subprocess.DEVNULL)
+def systemctl(*args, check=True):
+    return subprocess.run(['systemctl', *args], check=check, stdout=subprocess.DEVNULL,
+                          stderr=subprocess.DEVNULL).returncode
 
 
 def write(path, text, mode):
@@ -89,6 +93,8 @@ def install(profile):
     systemctl('daemon-reload')
     systemctl('enable', NAME)
     systemctl('restart', NAME)  # apply now, not just at the next boot
+    if systemctl('is-active', '--quiet', 'thermald.service', check=False) == 0:
+        systemctl('restart', 'thermald.service')  # re-read the new ceiling (see docstring)
     state = current()
     wrong = {k: (state.get(k), v) for k, v in profile.items() if state.get(k) != v}
     if wrong:
