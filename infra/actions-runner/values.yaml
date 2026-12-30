@@ -128,6 +128,11 @@ repos:
   # the hosted image's preinstalled-everything approach. Verified on
   # ghcr.io/actions/actions-runner:latest.
   - name: romnas
+  # The repo is zdiemer/HolyG. Lowercase here because the name becomes the
+  # namespace (arc-holyg), and GitHub resolves repo names case-insensitively.
+  # Its Linux jobs (native build + conformance, and the mingw cross-compile);
+  # the windows-2022 test leg stays hosted.
+  - name: holyg
   #
   # vxp was listed here until it went public (2026-12). Its scale set sat
   # Pending on a 403 because the PAT never covered it. Public means off this
