@@ -39,10 +39,20 @@ template:
             readOnly: true
         resources:
           {{- toYaml $r.resources | nindent 10 }}
-    {{- if $r.preferCiNodes }}
-    # See runners.preferCiNodes in values.yaml.
+    {{- if or $r.preferCiNodes $r.avoidNodes }}
     affinity:
       nodeAffinity:
+        {{- if $r.avoidNodes }}
+        # See runners.avoidNodes in values.yaml.
+        requiredDuringSchedulingIgnoredDuringExecution:
+          nodeSelectorTerms:
+            - matchExpressions:
+                - key: kubernetes.io/hostname
+                  operator: NotIn
+                  values: {{ toJson $r.avoidNodes }}
+        {{- end }}
+        {{- if $r.preferCiNodes }}
+        # See runners.preferCiNodes in values.yaml.
         preferredDuringSchedulingIgnoredDuringExecution:
           - weight: 100
             preference:
@@ -50,6 +60,9 @@ template:
                 - key: infra.zachd.dev/ci-runner
                   operator: In
                   values: [preferred]
+        {{- end }}
+    {{- end }}
+    {{- if $r.preferCiNodes }}
     tolerations:
       - key: infra.zachd.dev/ci-runner
         operator: Equal

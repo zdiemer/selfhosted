@@ -65,6 +65,11 @@ runners:
   # fall back to the servers instead of queueing. Expect jobs there to be slower
   # (2015-16 mobile CPUs).
   preferCiNodes: true
+  # Hostnames a runner must never land on (required anti-affinity). Empty by
+  # default. For a repo whose limit is above a small node's allocatable, since
+  # preferCiNodes: false only drops the laptops' preference, and laptop-6 has no
+  # taint to steer anything away from it.
+  avoidNodes: []
   resources:
     requests:
       cpu: 500m
@@ -88,6 +93,13 @@ repos:
       # run there could push the whole laptop out of memory. Without the
       # toleration the CI nodes' taint also steers it away.
       preferCiNodes: false
+      # The taint is only PreferNoSchedule, and laptop-6 has none, so at 5
+      # runners talaria spilled onto laptop-6 (2026-12-30). Required, not
+      # preferred: with the servers full it queues rather than risk a laptop.
+      avoidNodes:
+        - zachd-ubuntu-laptop
+        - zachd-ubuntu-laptop-2
+        - zachd-ubuntu-laptop-6
       # Frontend Checks (vite build + tsc + vitest) was OOMKilled at 4Gi.
       resources:
         requests:
