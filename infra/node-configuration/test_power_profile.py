@@ -37,23 +37,34 @@ class PowerProfile(unittest.TestCase):
         p.start()
         self.addCleanup(p.stop)
 
-    def fake_systemctl(self, *args):
+    thermald_active = False
+
+    def fake_systemctl(self, *args, check=True):
         self.calls.append(args)
-        if args[0] == 'restart':  # what systemd would do: run ExecStart
+        if args == ('restart', power_profile.NAME):  # what systemd would do: run ExecStart
             subprocess.run(['sh', str(power_profile.SCRIPT)], check=True)
+        if args[0] == 'is-active':
+            return 0 if self.thermald_active else 3
+        return 0
 
     def test_install_applies_and_persists(self):
         result = power_profile.install(PROFILE)
         self.assertIn('(persisted)', result)
         self.assertEqual(power_profile.current(), PROFILE)
         self.assertEqual(self.calls, [('daemon-reload',), ('enable', power_profile.NAME),
-                                      ('restart', power_profile.NAME)])
+                                      ('restart', power_profile.NAME),
+                                      ('is-active', '--quiet', 'thermald.service')])
         unit = power_profile.UNIT.read_text()
         self.assertIn('ExecStart=%s' % power_profile.SCRIPT, unit)
         self.assertIn('After=cpufrequtils.service', unit)
         self.assertIn('Before=thermald.service', unit)
         self.assertIn('WantedBy=multi-user.target', unit)
         self.assertEqual(power_profile.SCRIPT.stat().st_mode & 0o777, 0o755)
+
+    def test_install_restarts_running_thermald(self):
+        self.thermald_active = True
+        power_profile.install(PROFILE)
+        self.assertEqual(self.calls[-1], ('restart', 'thermald.service'))
 
     def test_install_is_idempotent(self):
         power_profile.install(PROFILE)
@@ -62,7 +73,7 @@ class PowerProfile(unittest.TestCase):
         self.assertEqual(before, (power_profile.SCRIPT.read_text(), power_profile.UNIT.read_text()))
 
     def test_install_reports_values_that_did_not_stick(self):
-        with patch.object(power_profile, 'systemctl', lambda *a: None):  # unit never runs
+        with patch.object(power_profile, 'systemctl', lambda *a, check=True: 3):  # unit never runs
             result = power_profile.install(PROFILE)
         self.assertTrue(result.startswith('power profile: FAILED'), result)
 

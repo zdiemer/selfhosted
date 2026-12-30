@@ -80,7 +80,10 @@ oneshot unit, `selfhosted-power-profile.service`, which runs
 `/usr/local/sbin/selfhosted-power-profile`. The unit applies them immediately
 and again at every boot. It is ordered after `cpufrequtils` (whose
 `/etc/default/cpufrequtils` would otherwise reset the governor) and before
-`thermald` (which takes the RAPL limits it finds at start as its ceiling). If a
+`thermald` (which takes the RAPL limits it finds at start as its ceiling, then
+raises PL1 back toward it as the CPU cools). `--apply` also restarts a running
+`thermald`; without that restart, ubuntu-2's 45 W cap crept back to 100 W within
+half an hour. If a
 node is removed from the map, the next `--apply` removes its unit, and firmware
 defaults come back at the following boot. Check a node with
 `systemctl status selfhosted-power-profile` and
