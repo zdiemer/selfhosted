@@ -1,0 +1,85 @@
+import subprocess
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+import power_profile
+
+PROFILE = {'pl1_w': 45, 'pl2_w': 55, 'governor': 'powersave', 'epp': 'balance_performance'}
+
+
+class PowerProfile(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        root = Path(tmp.name)
+        self.rapl, self.cpus = root / 'rapl', root / 'cpu'
+        self.rapl.mkdir()
+        (self.rapl / 'constraint_0_power_limit_uw').write_text('100000000\n')
+        (self.rapl / 'constraint_1_power_limit_uw').write_text('125000000\n')
+        for n in range(4):
+            d = self.cpus / ('cpu%d' % n) / 'cpufreq'
+            d.mkdir(parents=True)
+            (d / 'scaling_governor').write_text('performance\n')
+            (d / 'energy_performance_preference').write_text('performance\n')
+        (self.cpus / 'cpufreq').mkdir()  # policy dir that the cpu[0-9]* glob must skip
+        bindir = root / 'bin'
+        bindir.mkdir()
+        for key, value in (('SCRIPT', bindir / 'selfhosted-power-profile'),
+                           ('UNIT', root / 'selfhosted-power-profile.service'),
+                           ('RAPL', self.rapl), ('CPUS', self.cpus)):
+            p = patch.object(power_profile, key, value)
+            p.start()
+            self.addCleanup(p.stop)
+        self.calls = []
+        p = patch.object(power_profile, 'systemctl', self.fake_systemctl)
+        p.start()
+        self.addCleanup(p.stop)
+
+    def fake_systemctl(self, *args):
+        self.calls.append(args)
+        if args[0] == 'restart':  # what systemd would do: run ExecStart
+            subprocess.run(['sh', str(power_profile.SCRIPT)], check=True)
+
+    def test_install_applies_and_persists(self):
+        result = power_profile.install(PROFILE)
+        self.assertIn('(persisted)', result)
+        self.assertEqual(power_profile.current(), PROFILE)
+        self.assertEqual(self.calls, [('daemon-reload',), ('enable', power_profile.NAME),
+                                      ('restart', power_profile.NAME)])
+        unit = power_profile.UNIT.read_text()
+        self.assertIn('ExecStart=%s' % power_profile.SCRIPT, unit)
+        self.assertIn('After=cpufrequtils.service', unit)
+        self.assertIn('Before=thermald.service', unit)
+        self.assertIn('WantedBy=multi-user.target', unit)
+        self.assertEqual(power_profile.SCRIPT.stat().st_mode & 0o777, 0o755)
+
+    def test_install_is_idempotent(self):
+        power_profile.install(PROFILE)
+        before = power_profile.SCRIPT.read_text(), power_profile.UNIT.read_text()
+        self.assertIn('(persisted)', power_profile.install(PROFILE))
+        self.assertEqual(before, (power_profile.SCRIPT.read_text(), power_profile.UNIT.read_text()))
+
+    def test_install_reports_values_that_did_not_stick(self):
+        with patch.object(power_profile, 'systemctl', lambda *a: None):  # unit never runs
+            result = power_profile.install(PROFILE)
+        self.assertTrue(result.startswith('power profile: FAILED'), result)
+
+    def test_partial_profile_only_touches_its_keys(self):
+        text = power_profile.script_text({'pl1_w': 40})
+        self.assertIn('constraint_0_power_limit_uw', text)
+        self.assertNotIn('constraint_1', text)
+        self.assertNotIn('scaling_governor', text)
+
+    def test_remove(self):
+        self.assertEqual(power_profile.remove(), 'power profile: none')
+        power_profile.install(PROFILE)
+        with patch.object(power_profile.subprocess, 'run'):
+            self.assertIn('removed', power_profile.remove())
+        self.assertFalse(power_profile.UNIT.exists())
+        self.assertFalse(power_profile.SCRIPT.exists())
+
+
+if __name__ == '__main__':
+    unittest.main()

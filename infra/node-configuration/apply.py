@@ -21,6 +21,22 @@ THRESHOLD = 6 * 1024**3
 CI_KEY = 'infra.zachd.dev/ci-runner'
 CI_NODES = {'zachd-ubuntu-laptop', 'zachd-ubuntu-laptop-2'}
 
+# Per-node CPU power profiles, persisted as a boot-time systemd unit by
+# power_profile.py. A node not listed here has any installed profile removed.
+# Keys: pl1_w / pl2_w (RAPL long/short-term package limits, watts), governor, epp.
+#
+# zachd-ubuntu-2 is a 2018 Mac mini (i7-8700B). Linux can't drive its fan (the
+# T2 owns it), and it ran 75 C idle / 95-100 C under load with millions of
+# throttle events, because /etc/default/cpufrequtils pinned the `performance`
+# governor and RAPL allowed 100/125 W. Benchmarked 2026-12-30 (openssl sha256):
+# 45/55 W + powersave/balance_performance cut idle power 20 -> 10 W and idle temp
+# 75 -> 61 C, all-core throttles 128 -> 0, for -0.5% all-core and +3% single-core
+# throughput. Single-core turbo still touches 100 C; that is cooling (#381).
+POWER_PROFILES = {
+    'zachd-ubuntu-2': {'pl1_w': 45, 'pl2_w': 55, 'governor': 'powersave', 'epp': 'balance_performance'},
+}
+POWER_SOURCE = (Path(__file__).resolve().parent / 'power_profile.py').read_text()
+
 
 def memory_bytes(value):
     for suffix, multiplier in [('Ki', 1024), ('Mi', 1024**2), ('Gi', 1024**3)]:
@@ -285,7 +301,8 @@ def main():
         tier = 'low' if memory_bytes(node['status']['capacity']['memory']) < THRESHOLD else 'standard'
         print(f'{name}: {LABEL}={tier}; vm.max_map_count >= 262144; tailscale accept-dns=false; '
               'host resolv.conf -> resolved upstreams; NetworkManager leaves k8s interfaces; '
-              'source address == InternalIP' + ('; ci-runner node' if name in CI_NODES else ''), flush=True)
+              'source address == InternalIP' + ('; ci-runner node' if name in CI_NODES else '')
+              + ('; power profile %s' % POWER_PROFILES[name] if name in POWER_PROFILES else ''), flush=True)
         if args.apply:
             with node_session(name) as execute:
                 result = execute(['python3', '-c', HOST_CODE]).decode().strip()
@@ -302,6 +319,11 @@ def main():
                 result = execute(['python3', '-c', NM_CODE]).decode().strip()
                 if not result.startswith('networkmanager: ') or 'FAILED' in result:
                     raise RuntimeError(f'{name}: NetworkManager step failed: {result}')
+                print(f'  {result}', flush=True)
+                profile = json.dumps(POWER_PROFILES.get(name))
+                result = execute(['python3', '-c', POWER_SOURCE, profile]).decode().strip()
+                if not result.startswith('power profile: ') or 'FAILED' in result:
+                    raise RuntimeError(f'{name}: power profile step failed: {result}')
                 print(f'  {result}', flush=True)
                 result = execute(['python3', '-c', ADDRESS_CODE, internal_ip(node)]).decode().strip()
                 print(f'  {result}', flush=True)
