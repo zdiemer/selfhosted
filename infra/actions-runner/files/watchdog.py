@@ -28,8 +28,12 @@ WHAT THIS DOES. Every INTERVAL seconds, for each scale set in config.json:
      an EphemeralRunner within seconds of the job queuing.
   3. If there is one and the last nudge was more than COOLDOWN ago, flip
      maxRunners between the chart's value and value + 1, and record the nudge in
-     an annotation on the AutoscalingRunnerSet. The next ./upgrade.sh puts the
-     chart's value back.
+     an annotation on the AutoscalingRunnerSet. The live value can stay at
+     value + 1 until the next nudge flips it back: one runner of headroom.
+     ./upgrade.sh does NOT reset it. Helm patches only what changed between
+     the old and new chart output, so an unchanged maxRunners is never
+     re-applied over a live edit (seen 2026-12-30). To reset by hand, with zero
+     runners in the namespace (#4756): kubectl patch ... maxRunners=<chart value>.
 
 Remove it when #4776 ships in an ARC release (upgrade.sh pins ARC_VERSION).
 

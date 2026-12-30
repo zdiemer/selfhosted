@@ -23,7 +23,8 @@ metadata:
     {{- include "actions-runner.labels" . | nindent 4 }}
 data:
   # maxRunners is the chart's value per repo: the watchdog flips between it and
-  # it + 1, so it never drifts from values.yaml.
+  # it + 1, so the live value is never more than one off values.yaml. Helm does
+  # not reset that drift (files/watchdog.py, step 3).
   config.json: {{ dict "owner" .Values.github.owner "scaleSets" $sets | toJson | quote }}
   watchdog.py: |
     {{- .Files.Get "files/watchdog.py" | nindent 4 }}

@@ -117,7 +117,12 @@ servers.
   value + 1, at most every 3 min, and records each nudge in the
   `actions-runner.zachd/watchdog-last-nudge` annotation. It never touches a
   scale set that has runners, because a new listener session can get busy
-  runners deleted (#4756). The next `./upgrade.sh` restores the chart's value.
+  runners deleted (#4756). After a nudge the live value can stay at value + 1
+  until the next nudge flips it back. `./upgrade.sh` does **not** reset it,
+  because Helm only patches fields whose chart value changed, so it never
+  overwrites a live edit to an unchanged `maxRunners`. To reset by hand, with no
+  EphemeralRunner in the namespace: `kubectl -n arc-<repo> patch
+  autoscalingrunnerset arc --type merge -p '{"spec":{"maxRunners":<value>}}'`.
   `kubectl -n arc-systems logs deploy/actions-runner-watchdog` shows what it
   saw. It needs **Actions: read** on the PAT and says `GITHUB DENIED` if that's
   missing. By hand: `kubectl -n arc-<repo> patch autoscalingrunnerset arc
