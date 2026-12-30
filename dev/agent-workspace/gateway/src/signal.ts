@@ -2,7 +2,7 @@ import { setConnected } from "./health.ts";
 import fs from "node:fs";
 import net from "node:net";
 import path from "node:path";
-import { importSignalAttachment } from "./attachments.ts";
+import { importSignalAttachment, visibleUnder } from "./attachments.ts";
 import { config } from "./config.ts";
 import { signalAuthIds, unusableSignalEntries } from "./identity.ts";
 import {
@@ -348,6 +348,16 @@ export function startSignal(): void {
       return String((ref as SignalRef).ts);
     },
     async sendFile(chatKey, file, caption) {
+      // signal-cli opens the path itself, in its own container. Say so here
+      // rather than relaying its "No such file or directory" for a file that
+      // plainly exists (#401).
+      if (!visibleUnder(file)) {
+        throw new Error(
+          `signal-cli can't see that path (it mounts only ` +
+            `${config.attachments.signalVisibleRoots.join(", ")}); ` +
+            `copy it under ~/.cache/ and send that`,
+        );
+      }
       // signal-cli's `send --attachment`; the caption rides along as the
       // message body, which is how Signal renders it.
       const params = {

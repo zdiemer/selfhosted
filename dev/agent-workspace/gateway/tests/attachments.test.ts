@@ -59,3 +59,32 @@ test("the preamble points the run at the files, or says nothing", () => {
   expect(one).toContain("/inbox/a.png");
   expect(attachmentPreamble(["/a.png", "/b.png"])).toContain("2 files");
 });
+
+test("visibleUnder: only paths another container actually mounts (#401)", async () => {
+  const { visibleUnder } = await import("../src/attachments.ts");
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), "home-"));
+  const scratch = fs.mkdtempSync(path.join(os.tmpdir(), "scratch-"));
+  const inHome = path.join(home, "a.png");
+  const inScratch = path.join(scratch, "shot.png");
+  fs.writeFileSync(inHome, "x");
+  fs.writeFileSync(inScratch, "x");
+
+  expect(visibleUnder(inHome, [home])).toBe(true);
+  // The 2026-12-30 failure: the gateway can stat it, signal-cli can't.
+  expect(visibleUnder(inScratch, [home])).toBe(false);
+  expect(visibleUnder(inScratch, [home, scratch])).toBe(true);
+
+  // A sibling sharing the root as a string prefix is not under it.
+  const sibling = `${home}X`;
+  fs.mkdirSync(sibling);
+  fs.writeFileSync(path.join(sibling, "b.png"), "x");
+  expect(visibleUnder(path.join(sibling, "b.png"), [home])).toBe(false);
+
+  // Nor does `..` walk out of it.
+  expect(visibleUnder(path.join(home, "..", path.basename(scratch), "shot.png"), [home])).toBe(false);
+
+  // A symlink in a visible root to an invisible target is still invisible.
+  const link = path.join(home, "link.png");
+  fs.symlinkSync(inScratch, link);
+  expect(visibleUnder(link, [home])).toBe(false);
+});

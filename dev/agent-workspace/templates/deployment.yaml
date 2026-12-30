@@ -771,6 +771,10 @@ spec:
               value: /opt/messaging-gateway
             - name: GW_SIGNAL_ENABLED
               value: {{ .Values.messaging.signal.enabled | quote }}
+            # Must match the signal-cli container's volumeMounts below: an
+            # outbound attachment is a path signal-cli opens itself (#401).
+            - name: GW_SIGNAL_VISIBLE_ROOTS
+              value: {{ printf "/home/node,/tmp%s" (ternary (printf ",%s" .Values.persistence.scratch.mountPath) "" .Values.persistence.scratch.enabled) | quote }}
             - name: GW_WA_ENABLED
               value: {{ .Values.messaging.whatsapp.enabled | quote }}
             - name: GW_DEFAULT_CWD
@@ -987,9 +991,18 @@ spec:
               value: /home/node
           # No probes: with no registered account the daemon is up but
           # useless, and a probe would flap it before first pairing.
+          # Every path [[send:]] may name has to be mounted here too, at the
+          # same mountPath: signal-cli opens outbound attachments itself.
+          # Scratch is where `shot` writes, so it is the commonest one (#401).
+          # Keep GW_SIGNAL_VISIBLE_ROOTS on the gateway in step.
           volumeMounts:
             - name: home
               mountPath: /home/node
+            {{- if .Values.persistence.scratch.enabled }}
+            - name: scratch
+              mountPath: {{ .Values.persistence.scratch.mountPath }}
+              readOnly: true
+            {{- end }}
             - name: tmp
               mountPath: /tmp
           resources:

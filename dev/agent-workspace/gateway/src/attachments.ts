@@ -74,6 +74,35 @@ export function extractSendMarkers(text: string): OutboundFiles {
   };
 }
 
+/**
+ * Whether a container that mounts only `roots` can open `file` at the same
+ * path. Resolved through symlinks first: signal-cli follows the link in ITS
+ * filesystem, so a link under $HOME pointing into an unmounted volume is just
+ * as unreachable as the target. Compared as path segments, so a root of
+ * /home/node does not admit /home/nodeX.
+ */
+export function visibleUnder(
+  file: string,
+  roots: string[] = config.attachments.signalVisibleRoots,
+): boolean {
+  let real: string;
+  try {
+    real = fs.realpathSync(file);
+  } catch {
+    real = path.resolve(file);
+  }
+  return roots.some((root) => {
+    let r = root;
+    try {
+      r = fs.realpathSync(root);
+    } catch {
+      // A root that doesn't exist here can still be a valid mount over there.
+    }
+    const rel = path.relative(r, real);
+    return rel === "" || (!rel.startsWith("..") && !path.isAbsolute(rel));
+  });
+}
+
 /** Per-chat inbox directory, created on demand. */
 function inboxFor(chatKey: string): string {
   const dir = path.join(
