@@ -39,8 +39,18 @@ CI_NODES = {'zachd-ubuntu-laptop', 'zachd-ubuntu-laptop-2'}
 # governor is the dynamic one depends on the driver: under intel_pstate (active)
 # and amd-pstate-epp it is `powersave` + an EPP hint; under acpi-cpufreq and
 # intel_cpufreq (passive) `powersave` means *minimum clocks*, so those use
-# `schedutil`. zachd-ubuntu-4 and -5 are purpose-built servers and stay on
-# `performance` with firmware power limits, on purpose.
+# `schedutil`.
+#
+# zachd-ubuntu-4 and -5 are the purpose-built servers; benchmarked 2026-12-30
+# (openssl sha256, under their normal load). ubuntu-4 (i9-13900H) gets the
+# balanced EPP only: idle 60 -> 50 W and 83 -> 78 C, single-core throttling gone,
+# all-core -2% (noise); a 45/65 W cap cost ~24% all-core, so no RAPL cap.
+# ubuntu-5 (Ryzen 9 9955HX) is left on `performance`: ollama-vision keeps it at
+# load ~25, balanced changed nothing, and boost off cost ~30% single-core. It sits
+# at ~94 C by AMD design (boost to the thermal limit; Tjmax 100 C).
+# zachd-ubuntu-6 (Ryzen 7 6800H, a cheap mini PC) ran pinned at ~92 C / ~50 W
+# package around the clock; boost off: idle 92 -> 61 C and 32 -> 12 W, all-core
+# 84 -> 63 C and 47 -> 24 W, for -20-25% peak CPU (3.2 GHz cap).
 BALANCED = {'governor': 'powersave', 'epp': 'balance_performance'}
 POWER_PROFILES = {
     'zachd-ubuntu-1': {'governor': 'schedutil'},          # Ryzen 3 2200G, acpi-cpufreq
@@ -48,7 +58,8 @@ POWER_PROFILES = {
     # the cap within half an hour; PROCHOT at Tjmax still protects the CPU.
     'zachd-ubuntu-2': {'pl1_w': 45, 'pl2_w': 55, **BALANCED, 'thermald': 'off'},
     'zachd-ubuntu-3': BALANCED,                            # i5-8500T, intel_pstate
-    'zachd-ubuntu-6': BALANCED,                            # Ryzen 7 6800H, amd-pstate-epp; runs 90 C
+    'zachd-ubuntu-4': BALANCED,                            # i9-13900H, intel_pstate; no cap
+    'zachd-ubuntu-6': {**BALANCED, 'boost': False},       # Ryzen 7 6800H, amd-pstate-epp
     'zachd-ubuntu-laptop-2': {'governor': 'schedutil'},   # i5-5300U, intel_cpufreq
     'zachd-ubuntu-laptop-6': {'governor': 'schedutil'},   # Pentium N5030, intel_cpufreq
 }
