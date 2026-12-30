@@ -378,6 +378,26 @@ powershell -NoProfile -ExecutionPolicy Bypass -File D:\provision.ps1
 Everything already in place is skipped, so the cost of a re-run is the parts that
 changed.
 
+**Adding one repo needs no restart.** The CD's script starts with the
+`$Env:…` lines from `provision.env`, so a copy with only `GITHUB_REPO`
+rewritten registers just the new agent and leaves the others alone. The PAT
+never leaves the guest, because the copy is made inside it. Add the repo to
+`GITHUB_REPO` in the vault and to the PAT first, then `./upgrade.sh`, so a
+rebuilt guest gets it too. Then:
+
+```powershell
+# win ps --detach -f this.ps1 ; win wait <pid>     (runs as SYSTEM)
+$src = 68..90 | % { [char]$_ + ':\provision.ps1' } | ? { Test-Path $_ } | Select -First 1
+$tmp = 'C:\Windows\Temp\provision-one.ps1'
+try {
+  (Get-Content $src) | % { if ($_ -like '$Env:GITHUB_REPO = *') { "`$Env:GITHUB_REPO = 'NewRepo'" } else { $_ } } |
+    Set-Content $tmp -Encoding UTF8
+  & $tmp
+} finally { Remove-Item $tmp -Force -ErrorAction SilentlyContinue }   # it holds the PAT
+```
+
+HolyG was added this way on 2026-12-30.
+
 ### The guest is not `windows-latest`
 
 Two differences that have already cost debugging time, beyond the toolchains
