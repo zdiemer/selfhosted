@@ -162,6 +162,15 @@ before the claimers start (`patches` in values.yaml):
   form, so it waited on the disabled button and gave up on Epic for the day
   (Alien: Isolation). The patch enters 01/01/1987, as upstream PR #603 does,
   then clicks Continue once it is enabled.
+- **`epicCaptcha`**: since 2026-12-30, "Get" can open Epic's "One more
+  step" hCaptcha on the store page itself, before checkout. Upstream only
+  handles a captcha inside the checkout iframe, so it timed out after 60s.
+  The patch spots the overlay in any frame and waits `loginTimeoutSeconds`
+  for you to solve it, and the job pushes "solve the captcha" with the noVNC
+  link. Solving services and FlareSolverr were considered and rejected:
+  FlareSolverr clears Cloudflare's page-load check, not an image hCaptcha on
+  a signed-in action, and a paid solver means a third party in the
+  purchase flow.
 - **`gogLoginRace`**: GOG checked "signed in?" with instant visibility checks
   before the page had rendered either answer, skipped the login, then timed
   out waiting for a user name. The patch waits up to 30s for one to appear.
@@ -176,7 +185,8 @@ says the latter, upstream has changed that code and the patch can go.
 ## Known rough edges (upstream, 2026)
 
 - **Epic captchas**: can appear at login or right before a claim (#183,
-  #483). Solve them on the noVNC page during a run.
+  #483). Solve them on the noVNC page during a run; before checkout, the
+  `epicCaptcha` patch waits and pushes for you.
 - **Epic UI changes**: e.g. "Place Order" became "Add to library" (#590).
   These are fixed on `dev` first.
 - **Prime/Luna**: some titles are keys for other stores (GOG, Epic, Legacy
@@ -200,6 +210,7 @@ The job pushes to ntfy's `alerts` topic (values.yaml `ntfy`) in two cases:
 
 - **A store is waiting for a login** (priority 4). It links the noVNC page,
   and the store waits `loginTimeoutSeconds` (20 min) for you.
+- **Epic is waiting for a captcha** (priority 4), the same way.
 - **A store exited non-zero** (priority 3), with the first error from its
   output and the `kubectl logs` command for the pod.
 
