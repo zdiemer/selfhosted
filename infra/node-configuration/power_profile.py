@@ -4,15 +4,24 @@ apply.py sends this file's source with one JSON argument: the node's profile fro
 POWER_PROFILES, or null when the node has none. A profile is persisted as a
 oneshot systemd unit, so it re-applies on every boot:
 
-  /usr/local/sbin/selfhosted-power-profile       writes RAPL limits, governor, EPP
+  /usr/local/sbin/selfhosted-power-profile       writes RAPL limits, governor, EPP, boost
   /etc/systemd/system/selfhosted-power-profile.service
+
+Keys: pl1_w / pl2_w (Intel RAPL package limits, W), governor, epp, boost (bool:
+cpufreq/boost on AMD and acpi-cpufreq, the inverse of intel_pstate/no_turbo on
+Intel), and thermald ('off').
 
 The unit runs after cpufrequtils/loadcpufreq (Ubuntu's cpufrequtils init script
 sets the governor from /etc/default/cpufrequtils at boot, and would otherwise win)
-and before thermald (which takes the RAPL limits it finds at start as its ceiling,
-and later raises PL1 back toward that ceiling as the CPU cools). Applying a profile
-on a running node therefore also restarts thermald, or it would undo the cap: on
-zachd-ubuntu-2 PL1 crept from 45 W back to 100 W within half an hour.
+and before thermald. thermald with no config file uses PL1 as one of its cooling
+devices and moves it anywhere up to the CPU's TDP as the temperature allows, so it
+overrides any cap we set: on zachd-ubuntu-2 a 45 W PL1 crept to 100 W, and after
+a thermald restart to 61-65 W, within half an hour. A profile that sets RAPL
+limits should therefore also set thermald='off'; that disables and stops thermald
+(the CPU's own PROCHOT throttling at Tjmax still protects it) and leaves a marker
+so removing the profile, or dropping the key, re-enables it. Without the key a
+running thermald is restarted after applying, which is enough for a governor-only
+profile.
 With null, an installed unit is disabled and removed; the live values stay until
 the next boot, when firmware defaults return.
 """
@@ -26,6 +35,8 @@ UNIT = Path('/etc/systemd/system/selfhosted-power-profile.service')
 RAPL = Path('/sys/class/powercap/intel-rapl:0')
 CPUS = Path('/sys/devices/system/cpu')
 NAME = UNIT.name
+MARKER = Path('/var/lib/selfhosted-power-profile/thermald-disabled')
+THERMALD = 'thermald.service'
 
 UNIT_TEXT = """# Managed by selfhosted/infra/node-configuration (power_profile.py)
 [Unit]
@@ -58,6 +69,10 @@ def script_text(profile, rapl=None, cpus=None):
             # EPP is only writable under a dynamic governor; set it after the governor.
             lines.append('  echo %s > "$c/energy_performance_preference"' % profile['epp'])
         lines.append('done')
+    if 'boost' in profile:
+        on = 1 if profile['boost'] else 0
+        lines.append('if [ -e %s/cpufreq/boost ]; then echo %d > %s/cpufreq/boost; '
+                     'else echo %d > %s/intel_pstate/no_turbo; fi' % (cpus, on, cpus, 1 - on, cpus))
     return '\n'.join(lines) + '\n'
 
 
@@ -73,6 +88,10 @@ def current(rapl=None, cpus=None):
     for key, leaf in (('governor', 'scaling_governor'), ('epp', 'energy_performance_preference')):
         values = {read(c / leaf) for c in freq}
         state[key] = values.pop() if len(values) == 1 else sorted(v or '-' for v in values)
+    if (cpus / 'cpufreq/boost').exists():
+        state['boost'] = read(cpus / 'cpufreq/boost') == '1'
+    elif (cpus / 'intel_pstate/no_turbo').exists():
+        state['boost'] = read(cpus / 'intel_pstate/no_turbo') == '0'
     return state
 
 
@@ -87,16 +106,43 @@ def write(path, text, mode):
     path.chmod(mode)
 
 
+def thermald_active():
+    return systemctl('is-active', '--quiet', THERMALD, check=False) == 0
+
+
+def thermald_off():
+    if systemctl('cat', THERMALD, check=False) != 0:
+        return  # not installed
+    MARKER.parent.mkdir(parents=True, exist_ok=True)
+    MARKER.write_text('disabled by selfhosted/infra/node-configuration power_profile.py\n')
+    systemctl('disable', '--now', THERMALD)
+
+
+def thermald_restore():
+    if MARKER.exists():
+        systemctl('enable', '--now', THERMALD)
+        MARKER.unlink()
+
+
 def install(profile):
+    if profile.get('thermald') not in (None, 'off'):
+        return 'power profile: FAILED, thermald must be absent or "off", got %r' % profile['thermald']
     write(SCRIPT, script_text(profile), 0o755)
     write(UNIT, UNIT_TEXT % SCRIPT, 0o644)
     systemctl('daemon-reload')
     systemctl('enable', NAME)
+    if profile.get('thermald') == 'off':
+        thermald_off()  # before applying, so it can't move PL1 afterwards
+    else:
+        thermald_restore()
     systemctl('restart', NAME)  # apply now, not just at the next boot
-    if systemctl('is-active', '--quiet', 'thermald.service', check=False) == 0:
-        systemctl('restart', 'thermald.service')  # re-read the new ceiling (see docstring)
+    if profile.get('thermald') != 'off' and thermald_active():
+        systemctl('restart', THERMALD)  # re-read the new limits (see docstring)
     state = current()
-    wrong = {k: (state.get(k), v) for k, v in profile.items() if state.get(k) != v}
+    want = {k: v for k, v in profile.items() if k != 'thermald'}
+    wrong = {k: (state.get(k), v) for k, v in want.items() if state.get(k) != v}
+    if profile.get('thermald') == 'off' and thermald_active():
+        wrong['thermald'] = ('active', 'off')
     if wrong:
         return 'power profile: FAILED, live values differ: %s' % wrong
     return 'power profile: ' + ' '.join('%s=%s' % kv for kv in sorted(profile.items())) + ' (persisted)'
@@ -110,6 +156,7 @@ def remove():
         if path.exists():
             path.unlink()
     systemctl('daemon-reload')
+    thermald_restore()
     return 'power profile: removed (firmware defaults return at next boot)'
 
 

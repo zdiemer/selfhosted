@@ -81,9 +81,14 @@ oneshot unit, `selfhosted-power-profile.service`, which runs
 and again at every boot. It is ordered after `cpufrequtils` (whose
 `/etc/default/cpufrequtils` would otherwise reset the governor) and before
 `thermald` (which takes the RAPL limits it finds at start as its ceiling, then
-raises PL1 back toward it as the CPU cools). `--apply` also restarts a running
-`thermald`; without that restart, ubuntu-2's 45 W cap crept back to 100 W within
-half an hour. If a
+raises PL1 back toward it as the CPU cools). Without a config file,
+thermald also uses PL1 as a cooling knob and raises it as far as the CPU's TDP,
+so a profile that sets RAPL limits must also set `thermald: 'off'`. That
+disables thermald and leaves a marker, so dropping the key or the profile turns
+it back on. ubuntu-2's 45 W cap crept to 100 W, and after a thermald restart to
+61-65 W, within half an hour. Profiles that only change the governor restart a
+running thermald instead. `boost: False` disables turbo/boost
+(`cpufreq/boost`, or `intel_pstate/no_turbo` on Intel). If a
 node is removed from the map, the next `--apply` removes its unit, and firmware
 defaults come back at the following boot. Check a node with
 `systemctl status selfhosted-power-profile` and

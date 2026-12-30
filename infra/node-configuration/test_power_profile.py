@@ -24,9 +24,11 @@ class PowerProfile(unittest.TestCase):
             (d / 'scaling_governor').write_text('performance\n')
             (d / 'energy_performance_preference').write_text('performance\n')
         (self.cpus / 'cpufreq').mkdir()  # policy dir that the cpu[0-9]* glob must skip
+        (self.cpus / 'cpufreq' / 'boost').write_text('1\n')
         bindir = root / 'bin'
         bindir.mkdir()
         for key, value in (('SCRIPT', bindir / 'selfhosted-power-profile'),
+                           ('MARKER', root / 'state' / 'thermald-disabled'),
                            ('UNIT', root / 'selfhosted-power-profile.service'),
                            ('RAPL', self.rapl), ('CPUS', self.cpus)):
             p = patch.object(power_profile, key, value)
@@ -38,6 +40,7 @@ class PowerProfile(unittest.TestCase):
         self.addCleanup(p.stop)
 
     thermald_active = False
+    thermald_installed = True
 
     def fake_systemctl(self, *args, check=True):
         self.calls.append(args)
@@ -45,12 +48,18 @@ class PowerProfile(unittest.TestCase):
             subprocess.run(['sh', str(power_profile.SCRIPT)], check=True)
         if args[0] == 'is-active':
             return 0 if self.thermald_active else 3
+        if args[0] == 'cat':
+            return 0 if self.thermald_installed else 1
+        if args == ('disable', '--now', power_profile.THERMALD):
+            self.thermald_active = False
+        if args == ('enable', '--now', power_profile.THERMALD):
+            self.thermald_active = True
         return 0
 
     def test_install_applies_and_persists(self):
         result = power_profile.install(PROFILE)
         self.assertIn('(persisted)', result)
-        self.assertEqual(power_profile.current(), PROFILE)
+        self.assertEqual(power_profile.current(), {**PROFILE, 'boost': True})
         self.assertEqual(self.calls, [('daemon-reload',), ('enable', power_profile.NAME),
                                       ('restart', power_profile.NAME),
                                       ('is-active', '--quiet', 'thermald.service')])
@@ -65,6 +74,38 @@ class PowerProfile(unittest.TestCase):
         self.thermald_active = True
         power_profile.install(PROFILE)
         self.assertEqual(self.calls[-1], ('restart', 'thermald.service'))
+
+    def test_thermald_off_disables_it_and_dropping_the_key_restores_it(self):
+        self.thermald_active = True
+        result = power_profile.install({**PROFILE, 'thermald': 'off'})
+        self.assertIn('(persisted)', result)
+        self.assertFalse(self.thermald_active)
+        self.assertTrue(power_profile.MARKER.exists())
+        self.assertNotIn(('restart', power_profile.THERMALD), self.calls)
+        power_profile.install(PROFILE)
+        self.assertTrue(self.thermald_active)
+        self.assertFalse(power_profile.MARKER.exists())
+
+    def test_remove_restores_thermald(self):
+        self.thermald_active = True
+        power_profile.install({**PROFILE, 'thermald': 'off'})
+        with patch.object(power_profile.subprocess, 'run'):
+            power_profile.remove()
+        self.assertTrue(self.thermald_active)
+        self.assertFalse(power_profile.MARKER.exists())
+
+    def test_thermald_off_when_not_installed(self):
+        self.thermald_installed = False
+        self.assertIn('(persisted)', power_profile.install({**PROFILE, 'thermald': 'off'}))
+        self.assertFalse(power_profile.MARKER.exists())
+
+    def test_thermald_rejects_other_values(self):
+        self.assertIn('FAILED', power_profile.install({**PROFILE, 'thermald': 'on'}))
+
+    def test_boost_off(self):
+        result = power_profile.install({'governor': 'powersave', 'boost': False})
+        self.assertIn('(persisted)', result)
+        self.assertEqual((self.cpus / 'cpufreq' / 'boost').read_text().strip(), '0')
 
     def test_install_is_idempotent(self):
         power_profile.install(PROFILE)
