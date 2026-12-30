@@ -153,11 +153,18 @@ restic repositories at a nominal 500 GiB each, plus democratic-csi volumes
 That is 224 TB raw. Six data disks give about 153 TiB before ZFS overhead, which
 fits the ~138 TiB the share reports. Any two drives can fail without data loss.
 A 28 TB resilver takes days, and a third failure during one would lose the pool.
-Free bays, drive ages and the TrueNAS version are still unrecorded.
 
-At 87 TiB used, the pool reaches 75% at about 103 TiB (16 TiB from now) and 80%
-at about 110 TiB (23 TiB from now). No growth rate is recorded. Read one from
-TrueNAS's pool usage history before setting a date.
+**Confirmed from the TrueNAS API, 2026-12-30.** TrueNAS SCALE 25.10.3.1
+(Community Edition) on a UGREEN DXP8800 Plus. The pool is 8× Seagate
+ST28000NM000C in one RAIDZ2 vdev, which fills **all 8 bays**. The OS boots from
+a separate 128 GB NVMe. There are no log, cache, special or spare vdevs, and no
+periodic snapshot tasks. ZFS reports 94.0 TiB used and 50.7 TiB available, so
+65% of 144.7 TiB. That is higher than the `df` figure above, which sees only the
+share's dataset. Drive ages are still unrecorded: 25.10 dropped the SMART API.
+
+At 94 TiB used, the pool reaches 75% at about 108.5 TiB (14.5 TiB from now) and
+80% at about 116 TiB (22 TiB from now). No growth rate is recorded. Read one
+from TrueNAS's pool usage history before setting a date.
 
 ### Upgrades, in order
 
@@ -192,16 +199,19 @@ TrueNAS's pool usage history before setting a date.
    drives and no spare, a failure means days of shipping plus days of resilver,
    all with only one drive's worth of redundancy left. A spare on the shelf
    removes the shipping wait. Plan the expansion at 75% and finish it before
-   80%, where ZFS allocation starts to slow down. The options, cheapest first:
+   80%, where ZFS allocation starts to slow down. With every bay full, there
+   are two routes:
 
    | Route | Gain | Needs | Catch |
    |---|---|---|---|
-   | **RAIDZ expansion: add a 9th disk to the vdev** | about +25 TiB per disk | a free bay; TrueNAS 24.10 or later (OpenZFS 2.3) | Existing data keeps the 6+2 ratio until it is rewritten, so the gain shows up slowly. The expansion itself takes days. You can't go back to fewer disks. |
    | **Replace all 8 drives with larger ones** | the size difference × 6 | no bays | Eight resilvers of days each, and no gain until the last one finishes |
    | **Second 8-disk RAIDZ2 vdev** | about +138 TiB | 8 free bays or a disk shelf | The cost of 8 drives. The pool can then never drop the second vdev |
 
-   With a free bay, RAIDZ expansion fits best: the cold spare becomes the 9th
-   disk, and a new spare replaces it on the shelf. Offsite backup was declined
+   RAIDZ expansion (adding a 9th disk to the vdev) is **not available**: the
+   software supports it, but there is no bay to put the disk in. Replacing
+   the drives with larger ones is the only route that needs no new hardware.
+   Do it one drive at a time, with the cold spare covering any failure during
+   the swap. Offsite backup was declined
    on cost grounds. This plan does not reopen that.
 
 Not worth buying:
@@ -237,8 +247,7 @@ Do RAM and disk for a node in **one visit**: one drain, one power-off.
 
 ## Open questions for the owner
 
-- NAS free bays, drive ages, TrueNAS version and growth rate. These decide
-  whether RAIDZ expansion is available and when the 75% trigger arrives.
+- NAS drive ages and growth rate. These decide when the 75% trigger arrives.
 - Whether new drives may feed the distributed storage pilot (upgrade 3 above).
 - Budget. RAM prices rose sharply in 2026, so check current prices before
   choosing between 48 GB and 64 GB sticks.
