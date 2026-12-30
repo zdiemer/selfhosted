@@ -226,7 +226,9 @@ image:
   # v60: nas on PATH (infra/truenas): the TrueNAS API over JSON-RPC, read-only
   #      key by default, TLS pinned to the NAS certificate.
   # v61: v60's nas could not read its certificate (0644 parent directory).
-  tag: "v61"
+  # v62: grafana on PATH (infra/grafana): Grafana Cloud queries and API with
+  #      role-based service-account tokens (Viewer default, Editor on --edit).
+  tag: "v62"
   # Static tag, so always re-pull on pod (re)start to pick up rebuilds.
   pullPolicy: Always
 

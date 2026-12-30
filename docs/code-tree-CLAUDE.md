@@ -233,6 +233,30 @@ nas call pool.dataset.query '[[["id","=","vault/media"]]]' --json
   one `--json` call over a loop of many. If you hit `rate limit`, wait a
   minute. See `selfhosted/infra/truenas/README.md`.
 
+## Grafana: `grafana`, and you already have read and write
+
+Metrics, logs and alerts are in Grafana Cloud. `grafana` (on `$PATH` from
+workspace v62; `~/Code/selfhosted/infra/grafana/grafana` otherwise) fetches
+its own token from 1Password. Don't ask the owner for one.
+
+```bash
+grafana alerts ; grafana rules              # what is firing, rule state
+grafana prom 'up == 0' ; grafana prom '…' --since 6h
+grafana logs '{namespace="claude"} |= "error"' --since 30m
+grafana api GET /api/search?query=nodes     # any API call, raw JSON
+grafana api POST /api/annotations '{…}' --edit
+```
+
+- The default token is a Viewer. `--edit` switches to an Editor token
+  (annotations, silences, dashboards). Neither can touch datasources,
+  users or tokens.
+- Durable dashboards, alert rules and contact points live in
+  `selfhosted/infra/grafana-dashboards` and ship with its `./upgrade.sh`. An
+  API edit to one is overwritten by the next push.
+- An empty query usually means alloy doesn't ship that series. Check
+  `selfhosted/infra/alloy/README.md` before concluding nothing happened. The
+  `grafana` skill and `selfhosted/infra/grafana/README.md` have the rest.
+
 ## Waiting: wait on the event, don't `sleep`
 
 A foreground `sleep` holds your turn while nothing happens, and the owner's

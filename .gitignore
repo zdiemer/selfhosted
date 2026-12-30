@@ -84,5 +84,6 @@ dev/agent-workspace/win-cli
 dev/agent-workspace/onnode-cli
 dev/agent-workspace/nas-cli
 dev/agent-workspace/truenas-api.crt
+dev/agent-workspace/grafana-cli
 dev/agent-workspace/shot/node_modules
 .dev/worktree/

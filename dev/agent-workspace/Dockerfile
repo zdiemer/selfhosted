@@ -327,6 +327,10 @@ COPY --chmod=0755 nas-cli /usr/local/bin/nas
 COPY --chmod=0644 truenas-api.crt /usr/local/share/selfhosted/truenas-api.crt
 RUN su node -s /bin/sh -c 'cat /usr/local/share/selfhosted/truenas-api.crt >/dev/null \
       && nas --help >/dev/null'
+# grafana: the Grafana Cloud stack (infra/grafana): PromQL, LogQL, alerts and
+# the raw HTTP API, with a Viewer token by default and an Editor one on --edit.
+COPY --chmod=0755 grafana-cli /usr/local/bin/grafana
+RUN su node -s /bin/sh -c 'grafana --help >/dev/null'
 
 # shot: real headless Chromium for agents (shot/). "I couldn't check how it
 # looks, this workspace can't run a browser" was the commonest complaint after
