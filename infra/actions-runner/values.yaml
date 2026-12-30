@@ -144,6 +144,28 @@ repos:
   # guest. A scale set here would be a listener pod holding a long poll for work
   # that never arrives. Add it the day it grows a Linux job.
 
+# Lost-job watchdog (templates/watchdog.yaml, files/watchdog.py). Works around
+# actions/actions-runner-controller#4776: a job queued in the same second the
+# scale set's last job finishes (typically a job behind `needs`) is never
+# offered to the listener and waits forever. When a repo has a job queued for
+# graceSeconds with that scale set's label and zero EphemeralRunners, it flips
+# the scale set's maxRunners between the value above and value + 1. That
+# capacity change is what releases the job. Needs Actions: read on the PAT.
+# Delete this block and the two files once an ARC release fixes #4776.
+watchdog:
+  enabled: true
+  image: python:3.14.7-alpine
+  # Each tick lists queued and in-progress runs for every repo: 2 calls x 7
+  # repos, about 840 an hour at 60 s, against the PAT's 5000.
+  intervalSeconds: 60
+  # Above the ~50 s a healthy handoff can take with zero runners: the
+  # controller defers a scale-up that lands during finished-runner cleanup
+  # until the listener's next poll (seen 2026-12-30, 51 s).
+  graceSeconds: 90
+  # Leave a nudged listener time to start and pick the job up before the next.
+  cooldownSeconds: 180
+  dryRun: false
+
 namespaces:
   # The controller, and this chart.
   controller: arc-systems
