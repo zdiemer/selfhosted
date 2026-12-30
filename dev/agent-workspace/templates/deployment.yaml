@@ -121,6 +121,15 @@ spec:
                 cp "$instructions" /home/node/code/CLAUDE.md
                 cp "$instructions" /home/node/code/AGENTS.md
               fi
+              # Skills every session should have, whatever repo it starts in
+              # (docs/agent-skills/<name>/SKILL.md). Refreshed like CLAUDE.md;
+              # a skill not tracked there is left alone.
+              for skill in /home/node/code/selfhosted/docs/agent-skills/*/; do
+                [ -f "${skill}SKILL.md" ] || continue
+                dest="/home/node/.claude/skills/$(basename "$skill")"
+                mkdir -p "$dest"
+                cp -R "$skill". "$dest"/
+              done
               mkdir -p /home/node/.ssh && chmod 700 /home/node/.ssh
               mkdir -p /home/node/.local/share/tailscale
               chmod 700 /home/node/.local/share/tailscale

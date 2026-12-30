@@ -270,6 +270,11 @@ Three capabilities, three mechanisms:
   services, disks, alerts and tasks with the `nas-readonly` key, over the
   NetworkPolicy's single NAS rule (`networkPolicy.nasIP`, HTTPS only). See
   [`infra/truenas`](../../infra/truenas/).
+- **Grafana Cloud: `grafana`** (since v62). PromQL, LogQL, firing alerts and
+  the raw HTTP API with the `agent-readonly` Viewer token, or the
+  `agent-editor` Editor token on `--edit`. See [`infra/grafana`](../../infra/grafana/).
+  The `grafana` skill comes from `docs/agent-skills/`, which the init
+  container copies into `~/.claude/skills/` on every start.
 - **Look at pages with `shot`** (since v52). See below.
 - **Throwaway databases and branch previews**: `dev-db` and `preview` (since
   v52), documented in [`dev/devdb`](../devdb/) and [`dev/preview`](../preview/).

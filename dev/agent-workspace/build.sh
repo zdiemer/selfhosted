@@ -44,7 +44,10 @@ NAS_CLI="${HERE}/nas-cli"
 NAS_CA="${HERE}/truenas-api.crt"
 cp "${ROOT}/infra/truenas/nas" "$NAS_CLI"
 cp "${ROOT}/infra/democratic-csi/trust/truenas-api.crt" "$NAS_CA"
-trap 'rm -f "$CLI" "$BLENDER_CLI" "$DEVDB_CLI" "$PREVIEW_CLI" "$WIN_CLI" "$ONNODE_CLI" "$NAS_CLI" "$NAS_CA"' EXIT INT TERM
+# grafana (infra/grafana): the Grafana Cloud stack, Viewer token by default.
+GRAFANA_CLI="${HERE}/grafana-cli"
+cp "${ROOT}/infra/grafana/grafana" "$GRAFANA_CLI"
+trap 'rm -f "$CLI" "$BLENDER_CLI" "$DEVDB_CLI" "$PREVIEW_CLI" "$WIN_CLI" "$ONNODE_CLI" "$NAS_CLI" "$NAS_CA" "$GRAFANA_CLI"' EXIT INT TERM
 
 if command -v docker >/dev/null && docker info >/dev/null 2>&1; then
   echo "==> Building ${IMAGE} (docker)"
