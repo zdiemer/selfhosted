@@ -34,7 +34,7 @@ cloudflare_ipv6:
 # R2_ACCESS_KEY_ID/R2_SECRET_ACCESS_KEY in the vault's app.env. Set
 # art_public_base (https://art.whatnow.gg) only once the backfill has filled
 # the bucket's popular end: before that, every miss is an extra round trip.
-art_public_base: ""
+art_public_base: "https://art.whatnow.gg"
 r2_endpoint: "https://adaa45106c7918cc304b48868bd01dcb.r2.cloudflarestorage.com"
 r2_bucket: "whatnow-art"
 
