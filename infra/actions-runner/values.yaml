@@ -42,7 +42,11 @@ runners:
   # node for nothing most of the day, and a pod start is ~10s against jobs
   # that take minutes.
   minRunners: 0
-  maxRunners: 2
+  # Per repo. At 2, agent PRs queued behind each other (2026-12-30: whatnowgg had
+  # 9 jobs waiting on 2 slots, talaria sat at its cap of 3). The cost of a
+  # higher cap is only worst-case requests (maxRunners × 1Gi here), and idle
+  # repos still cost nothing.
+  maxRunners: 3
   # Runner image. `latest` because GitHub retires old runner versions server
   # side (a runner more than a few releases behind is refused at registration),
   # so pinning this is how the fleet silently stops picking up jobs.
@@ -75,8 +79,10 @@ runners:
 repos:
   - name: talaria
     overrides:
-      # Four jobs per run; let two of them run side by side.
-      maxRunners: 3
+      # Four jobs per run, and agents push several PRs at once: room for one
+      # full run plus most of a second. Stays on the servers (below), whose
+      # requests are the tighter budget: 5 × 2Gi worst case.
+      maxRunners: 5
       # Stays on the servers. Its 8Gi limit is above a laptop's ~6.4Gi
       # allocatable, and Frontend Checks has needed more than 4Gi, so a heavy
       # run there could push the whole laptop out of memory. Without the
@@ -93,6 +99,11 @@ repos:
   - name: money
   - name: rachelfreeman
   - name: whatnowgg
+    overrides:
+      # The busiest queue: build (test + image) and mobile (android) fire on
+      # every push, and agent PRs stack them up. Light jobs at the default
+      # 1Gi request, so 5 × 1Gi fits on the CI laptops.
+      maxRunners: 5
   - name: kelsey-dot-green
   # Only romnas' LINUX leg lands here. Its matrix also builds on Windows, and
   # that runner is not a pod — a Windows runner pod needs a Windows node and
