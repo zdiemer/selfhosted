@@ -1,0 +1,643 @@
+#!/usr/bin/env python3
+"""nas — the TrueNAS API from the workspace, read-only by default.
+
+    nas version                  TrueNAS version, hardware, uptime
+    nas whoami [--admin]         which user and RBAC roles a key carries
+    nas pools                    health, capacity, last scrub
+    nas datasets [PREFIX] [-d N] datasets and zvols with used/avail/quota
+    nas snapshots [DATASET]      snapshot counts per dataset, or one dataset's list
+    nas alerts [--all]           active alerts (--all: dismissed too)
+    nas shares [--all]           NFS and SMB shares (--all: democratic-csi's too), iSCSI count
+    nas services                 every service: running, start-on-boot
+    nas disks                    disks, model, size, pool, temperature
+    nas tasks                    snapshot, scrub, replication, cloud sync, rsync tasks
+    nas methods [REGEX]          methods this key may call, and the roles each needs
+    nas call METHOD [JSON]       any method, raw; JSON is the params list (or one object)
+
+    --json                       print the raw API result instead of a table
+
+Everything above runs with the nas-readonly key (TrueNAS role READONLY_ADMIN), so
+the NAS itself refuses any write, whatever the command. `--admin` exists only on
+`whoami`, to check the nas-admin key authenticates. Settings changes go through a
+declarative plan/apply that isn't built yet (selfhosted issue #328), not raw calls.
+
+Transport is JSON-RPC 2.0 over wss://<host>/api/<version>, pinned to a version
+so a NAS upgrade can't change the API underneath us. TLS is verified against the
+NAS's own certificate (infra/democratic-csi/trust/truenas-api.crt), which names
+the IP, so no hostname tricks are needed.
+
+Keys come from 1Password: op://homelab/truenas-api-{readonly,admin}/{username,
+credential}. The read-only key is cached for 12 hours in tmpfs (0600); the admin
+key is never cached. TrueNAS rate-limits logins per client, and every command
+is one login, so a tight loop of `nas` calls will hit EBUSY: use `--json` and
+one call rather than many. Environment overrides: NAS_HOST, NAS_API_VERSION, NAS_CA,
+NAS_OP_VAULT.
+
+See infra/truenas/README.md in the selfhosted repo.
+"""
+
+import argparse
+import base64
+import hashlib
+import json
+import os
+import re
+import shlex
+import socket
+import ssl
+import struct
+import subprocess
+import sys
+import time
+from datetime import UTC, datetime
+from pathlib import Path
+
+HOST = os.environ.get("NAS_HOST", "192.168.4.36")
+API_VERSION = os.environ.get("NAS_API_VERSION", "v25.10.2")
+VAULT = os.environ.get("NAS_OP_VAULT", "homelab")
+CACHE_TTL = 12 * 3600
+TIMEOUT = 30
+
+EXIT_API, EXIT_USAGE, EXIT_AUTH, EXIT_NET = 1, 2, 3, 4
+
+
+class NasError(Exception):
+    def __init__(self, msg, code=EXIT_API):
+        super().__init__(msg)
+        self.code = code
+
+
+# ---------------------------------------------------------------- websocket --
+# The workspace's system Python has no websocket library, and a repo dependency
+# for ~100 lines of RFC 6455 isn't worth a venv on PATH. Client side only: text
+# frames out (masked, as the RFC requires), text/binary/continuation in, ping
+# answered, close honoured.
+
+WS_GUID = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
+
+
+def ws_accept(key):
+    return base64.b64encode(hashlib.sha1((key + WS_GUID).encode()).digest()).decode()
+
+
+def encode_frame(opcode, payload, mask=None):
+    mask = os.urandom(4) if mask is None else mask
+    head = bytes([0x80 | opcode])
+    n = len(payload)
+    if n < 126:
+        head += bytes([0x80 | n])
+    elif n < 1 << 16:
+        head += bytes([0x80 | 126]) + struct.pack("!H", n)
+    else:
+        head += bytes([0x80 | 127]) + struct.pack("!Q", n)
+    return head + mask + bytes(b ^ mask[i % 4] for i, b in enumerate(payload))
+
+
+def read_frame(read):
+    """One frame from read(n) -> exactly n bytes. Returns (fin, opcode, payload)."""
+    b0, b1 = read(2)
+    fin, opcode, masked, n = b0 & 0x80, b0 & 0x0F, b1 & 0x80, b1 & 0x7F
+    if n == 126:
+        (n,) = struct.unpack("!H", read(2))
+    elif n == 127:
+        (n,) = struct.unpack("!Q", read(8))
+    mask = read(4) if masked else None
+    data = read(n)
+    if mask:
+        data = bytes(b ^ mask[i % 4] for i, b in enumerate(data))
+    return bool(fin), opcode, data
+
+
+class WebSocket:
+    def __init__(self, sock):
+        self.sock = sock
+        self.buf = b""
+
+    @classmethod
+    def connect(cls, host, path, ctx, timeout=TIMEOUT):
+        try:
+            raw = socket.create_connection((host, 443), timeout=timeout)
+        except OSError as e:
+            raise NasError(
+                f"can't reach {host}:443 ({e}). From the workspace this needs the "
+                "networkPolicy.nasIP egress rule (dev/agent-workspace), and the NAS up.",
+                EXIT_NET)
+        try:
+            sock = ctx.wrap_socket(raw, server_hostname=host)
+        except ssl.SSLError as e:
+            raw.close()
+            raise NasError(f"TLS to {host} failed verification: {e}. The NAS certificate "
+                           "may have changed; see infra/democratic-csi README, NAS API TLS trust.",
+                           EXIT_NET)
+        ws = cls(sock)
+        key = base64.b64encode(os.urandom(16)).decode()
+        sock.sendall((f"GET {path} HTTP/1.1\r\nHost: {host}\r\nUpgrade: websocket\r\n"
+                      f"Connection: Upgrade\r\nSec-WebSocket-Key: {key}\r\n"
+                      "Sec-WebSocket-Version: 13\r\n\r\n").encode())
+        while b"\r\n\r\n" not in ws.buf:
+            chunk = sock.recv(4096)
+            if not chunk:
+                raise NasError("NAS closed the connection during the WebSocket handshake", EXIT_NET)
+            ws.buf += chunk
+        head, ws.buf = ws.buf.split(b"\r\n\r\n", 1)
+        lines = head.decode("latin-1").split("\r\n")
+        if " 101 " not in lines[0] + " ":
+            raise NasError(f"WebSocket upgrade refused: {lines[0]} (is {path} a valid API version?)",
+                           EXIT_NET)
+        hdrs = {k.strip().lower(): v.strip() for k, _, v in (l.partition(":") for l in lines[1:])}
+        if hdrs.get("sec-websocket-accept") != ws_accept(key):
+            raise NasError("WebSocket handshake: bad Sec-WebSocket-Accept", EXIT_NET)
+        return ws
+
+    def _read(self, n):
+        while len(self.buf) < n:
+            chunk = self.sock.recv(65536)
+            if not chunk:
+                raise NasError("NAS closed the connection", EXIT_NET)
+            self.buf += chunk
+        out, self.buf = self.buf[:n], self.buf[n:]
+        return out
+
+    def send(self, text):
+        self.sock.sendall(encode_frame(0x1, text.encode()))
+
+    def recv(self):
+        parts = []
+        while True:
+            fin, op, data = read_frame(self._read)
+            if op == 0x9:
+                self.sock.sendall(encode_frame(0xA, data))
+                continue
+            if op == 0xA:
+                continue
+            if op == 0x8:
+                raise NasError("NAS closed the WebSocket", EXIT_NET)
+            parts.append(data)
+            if fin:
+                return b"".join(parts).decode()
+
+    def close(self):
+        try:
+            self.sock.sendall(encode_frame(0x8, b""))
+            self.sock.close()
+        except OSError:
+            pass
+
+
+# ----------------------------------------------------------------- json-rpc --
+
+class KeyRefused(NasError):
+    """The NAS answered and said no to this key: the one case worth a fresh key."""
+
+    def __init__(self, msg):
+        super().__init__(msg, EXIT_AUTH)
+
+
+def error_text(err):
+    data = err.get("data") or {}
+    reason = data.get("reason") or err.get("message") or json.dumps(err)
+    name = data.get("errname")
+    return f"{name}: {reason}" if name else reason
+
+
+class Client:
+    def __init__(self, ws):
+        self.ws = ws
+        self.next_id = 0
+
+    def call(self, method, params=None):
+        self.next_id += 1
+        rid = self.next_id
+        self.ws.send(json.dumps({"jsonrpc": "2.0", "id": rid, "method": method,
+                                 "params": [] if params is None else params}))
+        while True:
+            msg = json.loads(self.ws.recv())
+            if msg.get("id") != rid:
+                continue  # notifications (collection_update etc.) and stray replies
+            if "error" in msg:
+                raise NasError(f"{method}: {error_text(msg['error'])}")
+            return msg.get("result")
+
+    def login(self, username, key):
+        try:
+            res = self.call("auth.login_ex", [{"mechanism": "API_KEY_PLAIN",
+                                               "username": username, "api_key": key}])
+        except NasError as e:
+            if "EBUSY" in str(e) or "Rate Limit" in str(e):
+                raise NasError("TrueNAS login rate limit hit (too many logins from this "
+                               "address in the last minute). Wait a minute and retry.", EXIT_API)
+            raise NasError(f"login as {username} failed: {e}", EXIT_AUTH)
+        if not isinstance(res, dict) or res.get("response_type") != "SUCCESS":
+            kind = res.get("response_type") if isinstance(res, dict) else res
+            raise KeyRefused(f"login as {username} refused ({kind}). The key may be revoked "
+                             "or rotated; check Credentials > Users > API Keys on the NAS.")
+
+
+def find_ca():
+    here = Path(__file__).resolve().parent
+    candidates = [os.environ.get("NAS_CA"),
+                  "/usr/local/share/selfhosted/truenas-api.crt",
+                  here.parent / "democratic-csi/trust/truenas-api.crt",
+                  Path.home() / "code/selfhosted/infra/democratic-csi/trust/truenas-api.crt",
+                  Path.home() / "Code/selfhosted/infra/democratic-csi/trust/truenas-api.crt"]
+    for c in candidates:
+        if c and Path(c).is_file():
+            return str(c)
+    raise NasError("no NAS trust certificate found (set NAS_CA, or see the CA search "
+                   "order in infra/truenas/README.md)", EXIT_NET)
+
+
+# --------------------------------------------------------------------- keys --
+
+def cache_dir():
+    base = os.environ.get("XDG_RUNTIME_DIR") or f"/dev/shm/selfhosted-{os.getuid()}"
+    return Path(base) / "nas"
+
+
+def op_session_env():
+    """Run op-session.sh ensure, the documented unattended sign-in, and return its exports."""
+    for root in (Path.home() / "code/selfhosted", Path.home() / "Code/selfhosted"):
+        script = root / "scripts/op-session.sh"
+        if script.is_file():
+            out = subprocess.run([str(script), "ensure"], capture_output=True, text=True, check=False)
+            if out.returncode != 0:
+                raise NasError(f"op-session.sh ensure failed: {out.stderr.strip()}", EXIT_AUTH)
+            env = {}
+            for line in out.stdout.splitlines():
+                words = shlex.split(line)
+                if len(words) == 2 and words[0] == "export" and "=" in words[1]:
+                    k, _, v = words[1].partition("=")
+                    env[k] = v
+            return env
+    return {}
+
+
+def op_read(ref, env):
+    out = subprocess.run(["op", "read", "--no-newline", ref], capture_output=True,
+                         text=True, env=env, check=False)
+    return out.returncode, out.stdout, out.stderr.strip()
+
+
+def read_item(role):
+    item = f"truenas-api-{role}"
+    env = dict(os.environ)
+    tried_session = False
+    values = {}
+    for field in ("username", "credential"):
+        ref = f"op://{VAULT}/{item}/{field}"
+        rc, val, err = op_read(ref, env)
+        if rc != 0 and not tried_session:
+            tried_session = True
+            env.update(op_session_env())
+            rc, val, err = op_read(ref, env)
+        if rc != 0 or not val:
+            raise NasError(f"can't read {ref}: {err or 'empty'}", EXIT_AUTH)
+        values[field] = val
+    return values["username"], values["credential"]
+
+
+def get_key(role, fresh=False):
+    """(username, key). Only the read-only key is ever written down, and only to tmpfs."""
+    if role != "readonly":
+        return read_item(role)
+    path = cache_dir() / "readonly.json"
+    if not fresh and path.is_file():
+        st = path.stat()
+        if st.st_mode & 0o077 == 0 and time.time() - st.st_mtime < CACHE_TTL:
+            try:
+                d = json.loads(path.read_text())
+                return d["username"], d["key"]
+            except (ValueError, KeyError):
+                pass
+    user, key = read_item(role)
+    path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    tmp = path.with_suffix(".tmp")
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w") as f:
+        json.dump({"username": user, "key": key}, f)
+    os.replace(tmp, path)
+    return user, key
+
+
+def connect(role="readonly"):
+    ctx = ssl.create_default_context(cafile=find_ca())
+    for attempt in (0, 1):
+        user, key = get_key(role, fresh=attempt == 1)
+        ws = WebSocket.connect(HOST, f"/api/{API_VERSION}", ctx)
+        client = Client(ws)
+        try:
+            client.login(user, key)
+            return client
+        except KeyRefused:
+            ws.close()
+            # A cached read-only key goes stale after a rotation: retry once from
+            # 1Password. Nothing else retries, since every attempt counts against
+            # the NAS's login rate limit.
+            if role != "readonly" or attempt == 1:
+                raise
+        except NasError:
+            ws.close()
+            raise
+    raise AssertionError("unreachable")
+
+
+# ------------------------------------------------------------------- output --
+
+def human(n):
+    if n is None or n == "":
+        return "-"
+    n = float(n)
+    for unit in ("B", "KiB", "MiB", "GiB", "TiB", "PiB"):
+        if abs(n) < 1024 or unit == "PiB":
+            return f"{n:.0f} {unit}" if unit == "B" else f"{n:.1f} {unit}"
+        n /= 1024
+
+
+def when(v):
+    if isinstance(v, dict) and "$date" in v:
+        v = v["$date"] / 1000
+    if not isinstance(v, (int, float)) or not v:
+        return "-"
+    return datetime.fromtimestamp(v, UTC).strftime("%Y-%m-%d %H:%M")
+
+
+def prop(ds, name):
+    """A dataset property's raw value: pool.dataset.query wraps each in {parsed, rawvalue, ...}."""
+    p = ds.get(name)
+    if isinstance(p, dict):
+        return p.get("parsed", p.get("rawvalue"))
+    return p
+
+
+def unset(v):
+    """The middleware JSON-encodes Python sets as {"$set": [...]}."""
+    return v["$set"] if isinstance(v, dict) and "$set" in v else (v or [])
+
+
+def table(rows, headers):
+    rows = [[("-" if c is None or c == "" else str(c)) for c in r] for r in rows]
+    widths = [max(len(h), *(len(r[i]) for r in rows)) if rows else len(h)
+              for i, h in enumerate(headers)]
+    out = ["  ".join(h.ljust(w) for h, w in zip(headers, widths)).rstrip()]
+    out += ["  ".join(c.ljust(w) for c, w in zip(r, widths)).rstrip() for r in rows]
+    return "\n".join(out)
+
+
+def emit(args, raw, render):
+    if args.json:
+        print(json.dumps(raw, indent=2, default=str))
+    else:
+        print(render(raw))
+
+
+# ----------------------------------------------------------------- commands --
+
+def cmd_version(c, args):
+    info = c.call("system.info")
+    raw = {"version": c.call("system.version"), "product_type": c.call("system.product_type"),
+           "info": info}
+    emit(args, raw, lambda r: "\n".join([
+        f"{r['version']} ({r['product_type']})",
+        (f"hardware  {info.get('system_manufacturer')} {info.get('system_product')}, "
+         f"{info.get('model')}, {info.get('cores')} cores, {human(info.get('physmem'))} RAM"
+         f"{'' if info.get('ecc_memory') else ' (not ECC)'}"),
+        f"uptime    {info.get('uptime')}",
+        f"api       wss://{HOST}/api/{API_VERSION}",
+    ]))
+
+
+def cmd_whoami(c, args):
+    me = c.call("auth.me")
+    priv = me.get("privilege") or {}
+    emit(args, me, lambda r: "\n".join([
+        f"user   {r.get('pw_name')} (uid {r.get('pw_uid')})",
+        f"roles  {', '.join(sorted(unset(priv.get('roles')))) or '-'}",
+        f"shell  {'web shell allowed' if priv.get('web_shell') else 'no web shell'}",
+    ]))
+
+
+def cmd_pools(c, args):
+    pools = c.call("pool.query")
+
+    def render(ps):
+        rows = []
+        for p in ps:
+            top = p.get("topology") or {}
+            data = ", ".join(f"{v['type']}x{len(v.get('children') or [])}" for v in top.get("data") or [])
+            extra = [k for k in ("log", "cache", "spare", "special", "dedup") if top.get(k)]
+            size, alloc = p.get("size"), p.get("allocated")
+            pct = f"{100 * alloc / size:.0f}%" if size and alloc is not None else "-"
+            scan = p.get("scan") or {}
+            scrub = (f"{scan.get('function', '').lower()} {scan.get('state', '').lower()} "
+                     f"{when(scan.get('end_time'))}, errors {scan.get('errors', '-')}"
+                     if scan.get("function") else "-")
+            rows.append([p["name"], p.get("status"), "yes" if p.get("healthy") else "NO",
+                         data + (f" +{','.join(extra)}" if extra else ""),
+                         human(size), human(alloc), human(p.get("free")), pct, scrub])
+        return (table(rows, ["POOL", "STATUS", "HEALTHY", "LAYOUT", "RAW SIZE", "RAW ALLOC",
+                             "RAW FREE", "USED", "LAST SCAN"])
+                + "\nRaw = all disks including parity. Usable space: `nas datasets <pool> -d 0`.")
+    emit(args, pools, render)
+
+
+DATASET_PROPS = ["used", "available", "quota", "refquota", "compression", "volsize"]
+
+
+def cmd_datasets(c, args):
+    filters = [["id", "^", args.prefix]] if args.prefix else []
+    ds = c.call("pool.dataset.query", [filters, {
+        "extra": {"flat": True, "retrieve_children": True, "properties": DATASET_PROPS},
+        "order_by": ["id"]}])
+    base = args.prefix.rstrip("/").count("/") if args.prefix else 0
+    ds = [d for d in ds if args.depth is None or d["id"].count("/") - base <= args.depth]
+
+    def render(items):
+        rows = [[d["id"], "zvol" if d.get("type") == "VOLUME" else "fs",
+                 human(prop(d, "used")), human(prop(d, "available")),
+                 human(prop(d, "quota") or prop(d, "refquota")) if (prop(d, "quota") or prop(d, "refquota")) else "-",
+                 human(prop(d, "volsize")) if d.get("type") == "VOLUME" else "-",
+                 prop(d, "compression")] for d in items]
+        return table(rows, ["DATASET", "TYPE", "USED", "AVAIL", "QUOTA", "VOLSIZE", "COMPRESSION"])
+    emit(args, ds, render)
+
+
+def cmd_snapshots(c, args):
+    if args.dataset:
+        snaps = c.call("pool.snapshot.query", [[["dataset", "=", args.dataset]],
+                                               {"select": ["name", "createtxg", "properties"],
+                                                "extra": {"properties": ["creation", "used"]},
+                                                "order_by": ["createtxg"]}])
+
+        def render(items):
+            return table([[s["name"].split("@", 1)[1], when(prop(s.get("properties", {}), "creation")),
+                           human(prop(s.get("properties", {}), "used"))] for s in items],
+                         ["SNAPSHOT", "CREATED", "USED"]) + f"\n{len(items)} snapshots of {args.dataset}"
+        emit(args, snaps, render)
+        return
+    snaps = c.call("pool.snapshot.query", [[], {"select": ["dataset"]}])
+    counts = {}
+    for s in snaps:
+        counts[s["dataset"]] = counts.get(s["dataset"], 0) + 1
+    emit(args, counts, lambda r: table(sorted(r.items()), ["DATASET", "SNAPSHOTS"])
+         + f"\n{sum(r.values())} snapshots across {len(r)} datasets")
+
+
+def cmd_alerts(c, args):
+    alerts = [a for a in c.call("alert.list") if args.all or not a.get("dismissed")]
+    emit(args, alerts, lambda r: table(
+        [[a.get("level"), a.get("klass"), when(a.get("datetime")),
+          "dismissed" if a.get("dismissed") else "",
+          re.sub(r"\s+", " ", re.sub(r"<[^>]+>", "", a.get("formatted") or ""))[:160]] for a in r],
+        ["LEVEL", "CLASS", "SINCE", "", "MESSAGE"]) if r else "no active alerts")
+
+
+def csi_owned(share):
+    return (share.get("comment") or "").startswith("democratic-csi")
+
+
+def cmd_shares(c, args):
+    raw = {"nfs": c.call("sharing.nfs.query"), "smb": c.call("sharing.smb.query"),
+           "iscsi_targets": len(c.call("iscsi.target.query"))}
+
+    def render(r):
+        shown = [s for s in r["nfs"] if args.all or not csi_owned(s)]
+        hidden = len(r["nfs"]) - len(shown)
+        nfs = table([[s.get("path"), "on" if s.get("enabled") else "off", "ro" if s.get("ro") else "rw",
+                      ", ".join((s.get("networks") or []) + (s.get("hosts") or [])) or "any",
+                      s.get("maproot_user") or s.get("mapall_user"), s.get("comment")] for s in shown],
+                    ["NFS PATH", "ON", "MODE", "CLIENTS", "MAP USER", "COMMENT"])
+        if hidden:
+            nfs += f"\n(+{hidden} democratic-csi volume shares; --all to list)"
+        smb = table([[s.get("name"), s.get("path"), "on" if s.get("enabled") else "off",
+                      "ro" if s.get("ro") else "rw", s.get("comment")] for s in r["smb"]],
+                    ["SMB SHARE", "PATH", "ON", "MODE", "COMMENT"])
+        return f"{nfs}\n\n{smb}\n\niSCSI targets: {r['iscsi_targets']} (democratic-csi's; see `nas call iscsi.target.query`)"
+    emit(args, raw, render)
+
+
+def cmd_services(c, args):
+    svcs = c.call("service.query", [[], {"order_by": ["service"]}])
+    emit(args, svcs, lambda r: table(
+        [[s["service"], s.get("state", "").lower(), "yes" if s.get("enable") else "no"] for s in r],
+        ["SERVICE", "STATE", "ON BOOT"]))
+
+
+def cmd_disks(c, args):
+    disks = c.call("disk.query", [[], {"extra": {"pools": True}, "order_by": ["name"]}])
+    try:
+        temps = c.call("disk.temperatures") or {}
+    except NasError:
+        temps = {}
+    raw = {"disks": disks, "temperatures": temps}
+    emit(args, raw, lambda r: table(
+        [[d["name"], d.get("type"), d.get("model"), d.get("serial"), human(d.get("size")),
+          d.get("pool") or "-", f"{temps[d['name']]:.0f} C" if temps.get(d["name"]) is not None else "-"]
+         for d in r["disks"]],
+        ["DISK", "TYPE", "MODEL", "SERIAL", "SIZE", "POOL", "TEMP"]))
+
+
+def cmd_tasks(c, args):
+    raw = {k: c.call(m) for k, m in (("snapshot", "pool.snapshottask.query"),
+                                     ("scrub", "pool.scrub.query"),
+                                     ("replication", "replication.query"),
+                                     ("cloudsync", "cloudsync.query"),
+                                     ("rsync", "rsynctask.query"))}
+
+    def sched(s):
+        s = s or {}
+        return " ".join(str(s.get(k, "*")) for k in ("minute", "hour", "dom", "month", "dow"))
+
+    def render(r):
+        out = [table([[t["dataset"], "yes" if t.get("recursive") else "no",
+                       f"{t.get('lifetime_value')} {str(t.get('lifetime_unit', '')).lower()}",
+                       sched(t.get("schedule")), "on" if t.get("enabled") else "off"] for t in r["snapshot"]],
+                     ["SNAPSHOT TASK", "RECURSIVE", "KEEP", "SCHEDULE", "ON"])
+               if r["snapshot"] else "snapshot tasks: none (nothing takes scheduled ZFS snapshots)",
+               table([[t.get("pool_name"), f"every {t.get('threshold')} days", sched(t.get("schedule")),
+                       "on" if t.get("enabled") else "off"] for t in r["scrub"]],
+                     ["SCRUB", "THRESHOLD", "SCHEDULE", "ON"]) if r["scrub"] else "scrub tasks: none"]
+        for k in ("replication", "cloudsync", "rsync"):
+            out.append(f"{k} tasks: {len(r[k])}" + (
+                "  (" + ", ".join(str(t.get("name") or t.get("description") or t.get("path"))
+                                  for t in r[k]) + ")" if r[k] else ""))
+        return "\n\n".join(out)
+    emit(args, raw, render)
+
+
+def cmd_methods(c, args):
+    methods = c.call("core.get_methods")
+    pat = re.compile(args.regex) if args.regex else None
+    sel = {k: v.get("roles") for k, v in sorted(methods.items()) if not pat or pat.search(k)}
+    emit(args, sel, lambda r: table([[k, ", ".join(v or ["(any authenticated)"])] for k, v in r.items()],
+                                    ["METHOD", "ROLES THAT MAY CALL IT"]))
+
+
+def cmd_call(c, args):
+    params = []
+    if args.params:
+        try:
+            params = json.loads(args.params)
+        except ValueError as e:
+            raise NasError(f"params are not JSON: {e}", EXIT_USAGE)
+        if not isinstance(params, list):
+            params = [params]
+    print(json.dumps(c.call(args.method, params), indent=2, default=str))
+
+
+COMMANDS = {"version": cmd_version, "whoami": cmd_whoami, "pools": cmd_pools,
+            "datasets": cmd_datasets, "snapshots": cmd_snapshots, "alerts": cmd_alerts,
+            "shares": cmd_shares, "services": cmd_services, "disks": cmd_disks,
+            "tasks": cmd_tasks, "methods": cmd_methods, "call": cmd_call}
+
+
+def parser():
+    p = argparse.ArgumentParser(prog="nas", description=__doc__.split("\n\n")[0],
+                                formatter_class=argparse.RawDescriptionHelpFormatter,
+                                epilog="\n\n".join(__doc__.split("\n\n")[1:]))
+    common = argparse.ArgumentParser(add_help=False)
+    common.add_argument("--json", action="store_true", help="raw API result")
+    sub = p.add_subparsers(dest="cmd", required=True)
+    for name in COMMANDS:
+        s = sub.add_parser(name, parents=[common])
+        if name == "whoami":
+            s.add_argument("--admin", action="store_true", help="check the nas-admin key instead")
+        elif name == "datasets":
+            s.add_argument("prefix", nargs="?")
+            s.add_argument("-d", "--depth", type=int, help="levels below PREFIX (default: all)")
+        elif name == "snapshots":
+            s.add_argument("dataset", nargs="?")
+        elif name in ("alerts", "shares"):
+            s.add_argument("--all", action="store_true")
+        elif name == "methods":
+            s.add_argument("regex", nargs="?")
+        elif name == "call":
+            s.add_argument("method")
+            s.add_argument("params", nargs="?", help="JSON: the params list, or one object")
+    return p
+
+
+def main(argv=None):
+    argv = sys.argv[1:] if argv is None else argv
+    if "--admin" in argv and (not argv or argv[0] != "whoami"):
+        print("nas: --admin is only for `nas whoami --admin`. Everything else runs with the "
+              "read-only key; settings changes will go through plan/apply (selfhosted #328).",
+              file=sys.stderr)
+        return EXIT_USAGE
+    args = parser().parse_args(argv)
+    role = "admin" if getattr(args, "admin", False) else "readonly"
+    try:
+        client = connect(role)
+        try:
+            COMMANDS[args.cmd](client, args)
+        finally:
+            client.ws.close()
+    except NasError as e:
+        print(f"nas: {e}", file=sys.stderr)
+        return e.code
+    except BrokenPipeError:
+        return 0
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

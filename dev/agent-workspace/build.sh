@@ -39,7 +39,12 @@ WIN_CLI="${HERE}/win-cli"
 cp "${ROOT}/dev/win11/win" "$WIN_CLI"
 ONNODE_CLI="${HERE}/onnode-cli"
 cp "${ROOT}/dev/onnode/onnode" "$ONNODE_CLI"
-trap 'rm -f "$CLI" "$BLENDER_CLI" "$DEVDB_CLI" "$PREVIEW_CLI" "$WIN_CLI" "$ONNODE_CLI"' EXIT INT TERM
+# nas (infra/truenas) and the NAS certificate it verifies TLS against.
+NAS_CLI="${HERE}/nas-cli"
+NAS_CA="${HERE}/truenas-api.crt"
+cp "${ROOT}/infra/truenas/nas" "$NAS_CLI"
+cp "${ROOT}/infra/democratic-csi/trust/truenas-api.crt" "$NAS_CA"
+trap 'rm -f "$CLI" "$BLENDER_CLI" "$DEVDB_CLI" "$PREVIEW_CLI" "$WIN_CLI" "$ONNODE_CLI" "$NAS_CLI" "$NAS_CA"' EXIT INT TERM
 
 if command -v docker >/dev/null && docker info >/dev/null 2>&1; then
   echo "==> Building ${IMAGE} (docker)"

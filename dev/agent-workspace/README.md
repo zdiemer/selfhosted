@@ -266,6 +266,10 @@ Three capabilities, three mechanisms:
   and wait for the owner to approve a link in a browser. `onnode` prints that
   link in a `NEEDS THE OWNER` banner instead of looking hung. See
   [`dev/onnode`](../onnode/).
+- **The TrueNAS API: `nas`** (since v60). It reads pools, datasets, shares,
+  services, disks, alerts and tasks with the `nas-readonly` key, over the
+  NetworkPolicy's single NAS rule (`networkPolicy.nasIP`, HTTPS only). See
+  [`infra/truenas`](../../infra/truenas/).
 - **Look at pages with `shot`** (since v52). See below.
 - **Throwaway databases and branch previews**: `dev-db` and `preview` (since
   v52), documented in [`dev/devdb`](../devdb/) and [`dev/preview`](../preview/).

@@ -317,6 +317,10 @@ COPY --chmod=0755 win-cli /usr/local/bin/win
 # kube-system first; tailscale ssh, with its check-mode link surfaced, only when
 # the node is NotReady or full.
 COPY --chmod=0755 onnode-cli /usr/local/bin/onnode
+# nas: the TrueNAS API (infra/truenas), read-only key by default. The cert is
+# the NAS's own; the CLI pins TLS to it rather than to the system store.
+COPY --chmod=0755 nas-cli /usr/local/bin/nas
+COPY --chmod=0644 truenas-api.crt /usr/local/share/selfhosted/truenas-api.crt
 
 # shot: real headless Chromium for agents (shot/). "I couldn't check how it
 # looks, this workspace can't run a browser" was the commonest complaint after
