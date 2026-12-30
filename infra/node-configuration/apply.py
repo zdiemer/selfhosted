@@ -32,8 +32,22 @@ CI_NODES = {'zachd-ubuntu-laptop', 'zachd-ubuntu-laptop-2'}
 # 45/55 W + powersave/balance_performance cut idle power 20 -> 10 W and idle temp
 # 75 -> 61 C, all-core throttles 128 -> 0, for -0.5% all-core and +3% single-core
 # throughput. Single-core turbo still touches 100 C; that is cooling (#381).
+#
+# The other upcycled nodes only drop the `performance` governor that a hand-written
+# /etc/default/cpufrequtils pinned on them (max clocks even at idle). Which
+# governor is the dynamic one depends on the driver: under intel_pstate (active)
+# and amd-pstate-epp it is `powersave` + an EPP hint; under acpi-cpufreq and
+# intel_cpufreq (passive) `powersave` means *minimum clocks*, so those use
+# `schedutil`. zachd-ubuntu-4 and -5 are purpose-built servers and stay on
+# `performance` with firmware power limits, on purpose.
+BALANCED = {'governor': 'powersave', 'epp': 'balance_performance'}
 POWER_PROFILES = {
-    'zachd-ubuntu-2': {'pl1_w': 45, 'pl2_w': 55, 'governor': 'powersave', 'epp': 'balance_performance'},
+    'zachd-ubuntu-1': {'governor': 'schedutil'},          # Ryzen 3 2200G, acpi-cpufreq
+    'zachd-ubuntu-2': {'pl1_w': 45, 'pl2_w': 55, **BALANCED},
+    'zachd-ubuntu-3': BALANCED,                            # i5-8500T, intel_pstate
+    'zachd-ubuntu-6': BALANCED,                            # Ryzen 7 6800H, amd-pstate-epp; runs 90 C
+    'zachd-ubuntu-laptop-2': {'governor': 'schedutil'},   # i5-5300U, intel_cpufreq
+    'zachd-ubuntu-laptop-6': {'governor': 'schedutil'},   # Pentium N5030, intel_cpufreq
 }
 POWER_SOURCE = (Path(__file__).resolve().parent / 'power_profile.py').read_text()
 
