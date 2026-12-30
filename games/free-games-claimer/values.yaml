@@ -1,5 +1,6 @@
 # free-games-claimer: a daily CronJob that claims the free games on Epic Games,
-# Amazon Prime Gaming (now Amazon Luna) and GOG into the owner's accounts.
+# Amazon Prime Gaming (now Amazon Luna), GOG and the PlayStation Plus monthly
+# games into the owner's accounts.
 # A PVC holds the browser profile, and a noVNC page behind Authelia is how you
 # log in, because nothing here stores a store password. See README.md.
 
@@ -20,7 +21,8 @@ schedule:
   # Daily, mid-afternoon Pacific. Epic rotates its giveaway on Thursdays at
   # 08:00 PT, so this catches each one the same day. Luna drops a batch each
   # month and GOG runs irregular giveaways, both of which last days to weeks,
-  # so daily is plenty.
+  # so daily is plenty. PS Plus monthly games change on the first Tuesday of
+  # the month and stay claimable until the next set arrives.
   cron: "30 14 * * *"
   timeZone: America/Los_Angeles
   # One browser profile on one RWO volume: never two runs at once.
@@ -28,19 +30,23 @@ schedule:
   # A retry minutes later meets the same captcha or the same expired session.
   # The retry that matters is tomorrow's run.
   backoffLimit: 0
-  # Three stores, each of which may wait loginTimeoutSeconds for you to log in
+  # Four stores, each of which may wait loginTimeoutSeconds for you to log in
   # (see below), plus the claims themselves.
-  activeDeadlineSeconds: 5400
+  activeDeadlineSeconds: 7200
   successfulJobsHistoryLimit: 3
   failedJobsHistoryLimit: 3
   startingDeadlineSeconds: 3600
 
 # Which claimers run, in order. Each is a script in the image's /fgc.
-# Upstream's default command runs these same three.
+# Upstream's default command runs the first three. ps-plus is this chart's own
+# (files/ps-plus.js, mounted from a ConfigMap only while it is listed here):
+# it adds the PlayStation Plus Essential monthly games to the library, and
+# needs an active PS Plus subscription on the signed-in account.
 stores:
   - epic-games
   - prime-gaming
   - gog
+  - ps-plus
 
 # Edits to the image's files at container start, for upstream bugs that have
 # no upstream fix yet. Each patch is guarded by the exact line it replaces, so

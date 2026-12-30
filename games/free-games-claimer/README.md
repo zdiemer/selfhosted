@@ -1,13 +1,15 @@
 # free-games-claimer
 
 Claims the free games on **Epic Games**, **Amazon Prime Gaming** (now Amazon
-Luna) and **GOG** into the owner's accounts, once a day. It runs
+Luna), **GOG** and the **PlayStation Plus** monthly games into the owner's
+accounts, once a day. It runs
 [vogler/free-games-claimer](https://github.com/vogler/free-games-claimer)
-as a CronJob in the `games` namespace.
+as a CronJob in the `games` namespace, plus a PlayStation claimer of our own
+(below).
 
 ```
 CronJob 14:30 PT ──▶ job pod: TurboVNC display + headed Chromium
-                       node epic-games; node prime-gaming; node gog
+                       node epic-games; node prime-gaming; node gog; node ps-plus
                        │
                        ├── PVC /fgc/data: browser profile (the sessions),
                        │   claimed-game JSON, screenshots
@@ -40,7 +42,7 @@ When a store logs `Waiting for you to login in the browser`, open
 factor) and sign in on the page shown. Tick "remember me" or "keep me signed
 in" where the store offers it. Each store waits `loginTimeoutSeconds` (20
 minutes) and then moves on to the next. The stores run one after another:
-Epic, then Prime, then GOG.
+Epic, then Prime, then GOG, then PlayStation.
 
 Re-login works the same way: a daily run whose log shows that line has an
 expired session, and the next manual job is where you fix it.
@@ -56,7 +58,7 @@ in the same Chromium with nothing attached. So for GOG, skip the claimer and
 log in from a plain browser on the same profile:
 
 ```sh
-./login-browser.sh            # GOG; or: epic, prime, or any URL
+./login-browser.sh            # GOG; or: epic, prime, psn, or any URL
 ```
 
 It refuses while a claimer pod is running, because both use one profile. It
@@ -101,11 +103,45 @@ changes its pages, and the fix arrives upstream, so a pinned digest would
 only keep it broken longer.
 
 The trade-off is that unreviewed third-party code runs daily with live
-sessions for three accounts. It has no cluster credentials
+sessions for four accounts (`ps-plus.js` is ours and reviewed here, but it
+runs in the same browser). It has no cluster credentials
 (`automountServiceAccountToken: false`). Its egress is limited to public IPv4
 and DNS by `infra/application-isolation`, and its ingress to Traefik by this
 chart's NetworkPolicy. If that trade-off changes, pin
 `image.tag: dev@sha256:<digest>`.
+
+## PlayStation Plus: `files/ps-plus.js`
+
+Upstream has no PlayStation claimer, because its maintainer has no PS Plus
+(discussion #107). `files/ps-plus.js` is ours. The chart mounts it at
+`/fgc/ps-plus.js` from a ConfigMap, so it uses upstream's helpers, browser
+profile and options (`DRYRUN`, `NOWAIT`, `LOGIN_TIMEOUT`) and writes
+`data/ps-plus.json` and `screenshots/ps-plus/` like the other stores.
+
+It claims the **Essential monthly games**, which need an active PS Plus
+subscription on the signed-in account (US store):
+
+1. It reads this month's games from the "monthly games" block of
+   <https://www.playstation.com/en-us/ps-plus/whats-new/>. Only the cards
+   after that block's heading count, so the Game Catalog promos above it and
+   the Game Trials below it are left out.
+2. On each game's playstation.com page it reads the PS Store buy box
+   (`data-qa="mfeCtaMain…"`), selects the "Included with PlayStation Plus"
+   offer and clicks **Add to Library**. "Download", "In Library" and the like
+   mean the game is already yours.
+
+It uses the game pages rather than store.playstation.com because the store
+answers a scripted browser with Akamai's "Access Denied" more readily, and
+the game page's buy box is already the edition being given away.
+
+The run fails (and pushes) if the monthly block disappears, if the button
+says **Subscribe** (PS Plus lapsed), or if a click does not turn into an
+owned state within 30 seconds. A game page without a PS Plus offer is
+skipped and logged.
+
+**Signing in:** the script waits for a login on the noVNC page as the others
+do. If Sony's sign-in rejects the automated browser, as GOG's does, use
+`./login-browser.sh psn` instead.
 
 ## Local patches
 

@@ -6,8 +6,8 @@
 # attached to it. The session lands in the same profile, so the next run
 # finds you signed in.
 #
-#   ./login-browser.sh [gog|epic|prime|<url>]   start, wait for Enter, stop
-#   ./login-browser.sh start [gog|epic|prime|<url>]
+#   ./login-browser.sh [gog|epic|prime|psn|<url>]   start, wait for Enter, stop
+#   ./login-browser.sh start [gog|epic|prime|psn|<url>]
 #   ./login-browser.sh stop                     close Chromium cleanly, remove the job
 #
 # Interactive use is the first form. `start`/`stop` are for scripts and agents
@@ -30,8 +30,9 @@ target_url() {
     gog)   echo "https://www.gog.com/en/" ;;
     epic)  echo "https://store.epicgames.com/en-US/free-games" ;;
     prime) echo "https://luna.amazon.com/claims/home" ;;
+    psn)   echo "https://www.playstation.com/en-us/ps-plus/whats-new/" ;;
     http://*|https://*) echo "$1" ;;
-    *) echo "unknown target '$1': use gog, epic, prime or a URL" >&2; exit 2 ;;
+    *) echo "unknown target '$1': use gog, epic, prime, psn or a URL" >&2; exit 2 ;;
   esac
 }
 
