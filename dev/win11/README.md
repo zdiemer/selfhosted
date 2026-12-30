@@ -400,13 +400,26 @@ HolyG was added this way on 2026-12-30.
 
 ### The guest is not `windows-latest`
 
-Two differences that have already cost debugging time, beyond the toolchains
+Differences that have already cost debugging time, beyond the toolchains
 above:
 
 - **No `pwsh`.** Windows 11 ships Windows PowerShell 5.1 only, so a step with
   `shell: pwsh` is a hard failure, and an action that unpacks through
   `@actions/tool-cache` can fail on 5.1's `Expand-Archive` (romnas hit this with
   `setup-just`). Use `shell: powershell` and keep the script 5.1-compatible.
+- **Non-ASCII in a step script arrives as mojibake.** The runner writes each
+  `run:` block to a `.ps1` without a BOM, and 5.1 reads that in the ANSI code
+  page, so a UTF-8 literal such as `"café 日本語"` reaches the program as
+  `"cafÃ© æ—¥æœ¬èªž"` (the guest's ANSI code page is Windows-1252). Hosted `pwsh`
+  defaults to UTF-8, so a workflow moved off `windows-latest` gets wrong data
+  rather than an error, and only a test that checks the text will notice.
+  HolyG's Unicode argv test did. Keep step scripts ASCII and build the string from
+  code points, `"caf$([char]0xE9) $([char]0x65E5)$([char]0x672C)$([char]0x8A9E)"`,
+  or put the text in a checked-in file the program reads.
+- **No Python.** The hosted image has one on `PATH`; this guest does not.
+  `astral-sh/setup-uv` works under 5.1, so use
+  `uv run --no-project --python 3.12 --with <pkg> python script.py` for a
+  one-off script (HolyG) or `uv run` in a uv project (romnas).
 - **No `gh`.** The hosted image preinstalls the GitHub CLI; this guest does not.
   A JS action (`softprops/action-gh-release`) needs only the node the runner
   brings with it, which is how zodemu publishes its release.
