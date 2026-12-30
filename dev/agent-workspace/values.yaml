@@ -335,6 +335,11 @@ networkPolicy:
   # API ClusterIP (10.43.0.1:443) is DNAT'd to <node>:6443, and depending on
   # where the netpol is evaluated the packet may already carry the node IP.
   nodeCIDR: "192.168.4.0/24"
+  # The TrueNAS, for the `nas` CLI's API calls (HTTPS 443 only). Empty removes
+  # the rule. A delegated instance (PROFILE=...) should set this to "" unless
+  # its owner is meant to administer the NAS: the rule is the network half,
+  # and the 1Password items holding the keys are the other half.
+  nasIP: "192.168.4.36"
 
 auth:
   # Gate the web terminal at the Traefik ingress with Authelia forward-auth
