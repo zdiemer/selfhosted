@@ -27,7 +27,7 @@
 # Hence: stale content counts as drift, and the update runs --force so the
 # checkout happens even when HEAD is already right. Nothing of value is ever
 # discarded — the worktrees are locked read-only precisely so no real work can
-# land in them — but whatever IS discarded goes to a patch under .git/ first.
+# land in them — but whatever IS discarded goes to a patch under the git dir first.
 #
 # The unlock/lock dance is scripts/submodules-lock.sh's doing — the worktrees are
 # chmod a-w so nothing accidentally works inside one, and a checkout needs write
@@ -37,7 +37,7 @@ set -uo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 LOCKER="${ROOT}/scripts/submodules-lock.sh"
-cd "$ROOT"
+cd "$ROOT" || exit 0
 
 QUIET=0
 [[ "${1:-}" == "--quiet" ]] && QUIET=1
@@ -47,7 +47,25 @@ say() { [[ $QUIET -eq 1 ]] || echo "$@"; }
 # and post-rewrite within seconds) and two runs interleaving their unlock /
 # checkout / lock phases is how half-checked-out states are made. The last
 # runner always sees the final index, so waiting is correct, not just safe.
-exec 9>>"${ROOT}/.git/submodules-refresh.lock"
+#
+# The lock and the discard patches live in this worktree's own git dir. In a
+# linked worktree (`git worktree add`) `.git` is a FILE pointing at
+# .git/worktrees/<name>, so "${ROOT}/.git/…" cannot be opened, and before #343
+# that surfaced as a bogus "held the lock for 120s". The lock only has to
+# serialise refreshes of this one worktree, so per-worktree is the right scope.
+GIT_DIR_ABS="$(git rev-parse --absolute-git-dir 2>/dev/null)" || {
+  echo "submodules: ${ROOT} is not a git worktree — refresh skipped" >&2
+  exit 0
+}
+COMMON_DIR_ABS="$(cd "$(git rev-parse --git-common-dir)" && pwd -P)"
+LINKED=0
+[[ "$(cd "$GIT_DIR_ABS" && pwd -P)" != "$COMMON_DIR_ABS" ]] && LINKED=1
+
+LOCKFILE="${GIT_DIR_ABS}/submodules-refresh.lock"
+if ! { exec 9>>"$LOCKFILE"; } 2>/dev/null; then
+  echo "submodules: cannot open lock ${LOCKFILE} — refresh skipped; run scripts/submodules-refresh.sh by hand" >&2
+  exit 0
+fi
 if ! flock -w 120 9; then
   echo "submodules: another refresh held the lock for 120s — run scripts/submodules-refresh.sh by hand" >&2
   exit 0
@@ -62,7 +80,18 @@ submodule_paths() {
 #                recorded commit) or - (never initialised).
 #   stale files  HEAD IS the recorded commit but the worktree content is not —
 #                the 2026-08-19 state. Invisible to the line above.
-drift="$(git submodule status --cached 2>/dev/null | grep -c '^[+-]' || true)"
+#
+# A linked worktree is different: its submodules start uninitialised, and
+# `--init` there would clone every one of them afresh into
+# .git/worktrees/<name>/modules/ — minutes of network and gigabytes for a
+# worktree that usually exists to edit one chart. So a linked worktree only
+# keeps the submodules someone already initialised in it in step, and never
+# initialises the rest. `git submodule update --init <path>` does one by hand.
+if [[ $LINKED -eq 1 ]]; then
+  drift="$(git submodule status --cached 2>/dev/null | grep -c '^+' || true)"
+else
+  drift="$(git submodule status --cached 2>/dev/null | grep -c '^[+-]' || true)"
+fi
 stale=""
 while IFS= read -r p; do
   [[ -e "$p/.git" ]] || continue
@@ -75,21 +104,29 @@ if [[ "${drift:-0}" -eq 0 && -z "$stale" ]]; then
 fi
 
 # Keep whatever --force is about to throw away. The locked worktrees make real
-# work in here near-impossible, but a patch under .git/ costs nothing and turns
+# work in here near-impossible, but a patch under the git dir costs nothing and turns
 # "it discarded something" from a forensic exercise into a file.
 for p in $stale; do
-  keep="${ROOT}/.git/submodule-discards"
+  keep="${GIT_DIR_ABS}/submodule-discards"
   mkdir -p "$keep"
   patch="${keep}/$(echo "$p" | tr / -)-$(date +%Y%m%dT%H%M%S).patch"
   git -C "$p" diff HEAD > "$patch" 2>/dev/null || true
-  say "submodules: ${p} worktree differs from its HEAD — content saved to ${patch#${ROOT}/}"
+  say "submodules: ${p} worktree differs from its HEAD — content saved to ${patch}"
 done
 
 relock() { [[ -x "$LOCKER" ]] && "$LOCKER" lock >/dev/null 2>&1 || true; }
 if [[ -x "$LOCKER" ]]; then trap relock EXIT INT TERM; "$LOCKER" unlock >/dev/null 2>&1 || true; fi
 
 say "submodules: putting worktrees on what this repo records (pin drift: ${drift:-0}, stale content:$( [[ -n "$stale" ]] && echo "$stale" || echo " none"))"
-if git submodule update --init --recursive --checkout --force 2>&1 | sed 's/^/    /'; then
+if [[ $LINKED -eq 1 ]]; then
+  update_args=(--recursive --checkout --force --)
+  while IFS= read -r p; do
+    [[ -e "$p/.git" ]] && update_args+=("$p")
+  done < <(submodule_paths)
+else
+  update_args=(--init --recursive --checkout --force)
+fi
+if git submodule update "${update_args[@]}" 2>&1 | sed 's/^/    /'; then
   say "submodules: back in sync"
 else
   # Never fail the merge or checkout that called us: the pull did happen, and a
