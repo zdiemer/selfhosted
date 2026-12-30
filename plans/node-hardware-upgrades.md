@@ -213,6 +213,40 @@ from TrueNAS's pool usage history before setting a date.
    Do it one drive at a time, with the cold spare covering any failure during
    the swap. Offsite backup was declined
    on cost grounds. This plan does not reopen that.
+5. **Pi wake relay: drives for its empty 3-bay DAS, as an on-site cold copy of
+   the backups.** Today every restic backup lives on the NAS, in the same pool
+   as the volumes it protects (`infra/k8up` "What protects what"). Losing the
+   pool loses both. A copy on the Pi (`raspberrypi`, `infra/wake-relay`)
+   survives that. It is still the same house, so fire or theft is still the
+   accepted risk above. This adds no recurring cost.
+   - **Size.** The shared repository `vault/k8s/restic` held **1.1 TB** on
+     2026-12-30, measured read-only with `du` on `k8up/k8up-restic-repo`.
+     The etcd snapshots for #356 add about 0.5 GB per snapshot.
+   - **Buy.** 2× 8 TB SATA drives, mirrored, is enough: years of headroom at
+     1.1 TB. A third drive (3× 8 TB, single parity, about 16 TB usable) is
+     worth it only if more than cluster backups will go there. Prices from
+     December 2026 trackers, not live store pages:
+
+     | Drive | Each | ×2 | ×3 |
+     |---|---:|---:|---:|
+     | Seagate Exos 7E8 8 TB, refurbished | $220–280 | $440–560 | $660–840 |
+     | Seagate IronWolf 8 TB, new (Newegg direct) | ~$330 | ~$660 | ~$990 |
+     | WD Red Plus 8 TB, new (quieter, 5640 rpm) | ~$375 | ~$750 | ~$1,125 |
+
+     Refurbished Exos is a fair choice for a second copy, with a warranty.
+     **SATA models only** (ST8000NM0045, ST8000NM0055). The cheapest
+     refurbished listings are often the SAS ST8000NM0095, which will not work
+     in a USB DAS.
+   - **Before buying, check:** the DAS model presents disks individually, not
+     only through a hardware RAID switch, and it powers itself back on after
+     AC loss. If it doesn't, the copy pauses until someone presses its button.
+   - **Design.** A weekly Pi timer pulls the repository from TrueNAS over a
+     read-only NFS mount after the Sunday 06:00 UTC prune. The Pi never writes
+     to the NAS. It also pulls the newest etcd snapshots (#356); the token and
+     encryption config go to 1Password, not the DAS. The DAS mount is `nofail`,
+     and the wake relay must not depend on it: a dead or slow disk must never
+     delay a cold start. Copy freshness gets its own check on the status page,
+     the way `wake-relay-health` does.
 
 Not worth buying:
 
@@ -249,6 +283,8 @@ Do RAM and disk for a node in **one visit**: one drain, one power-off.
 
 - NAS drive ages and growth rate. These decide when the 75% trigger arrives.
 - Whether new drives may feed the distributed storage pilot (upgrade 3 above).
+- Pi DAS (storage upgrade 5): two drives or three, refurbished or new, and
+  the DAS model.
 - Budget. RAM prices rose sharply in 2026, so check current prices before
   choosing between 48 GB and 64 GB sticks.
 
