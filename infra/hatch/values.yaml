@@ -140,10 +140,11 @@ clusterStatus:
 # ---------------------------------------------------------------------------
 # Grafana Cloud — history and alert state.
 #
-# This needs a THIRD token, a new one. Not infra/alloy's glc_ access-policy
-# token (logs:write + metrics:write — it cannot run a query), and not
-# infra/grafana-dashboards' glsa_ Admin token (which can rewrite every
-# dashboard and alert rule in the stack). See values.local.yaml.example.
+# The shared Viewer token (op://homelab/grafana-api-readonly, see infra/grafana),
+# read by upgrade.sh at deploy time and passed as secrets.grafanaToken.
+# Not infra/alloy's glc_ access-policy token (logs:write + metrics:write — it
+# cannot run a query), and never infra/grafana-dashboards' glsa_ Admin token
+# (which can rewrite every dashboard and alert rule in the stack).
 # ---------------------------------------------------------------------------
 grafana:
   enabled: true
@@ -163,7 +164,7 @@ grafana:
   # signed-in principal, so it works for the least-privileged token that could
   # ever be issued here. (infra/grafana-dashboards/upgrade.sh warns that a
   # Viewer 403s on /api/datasources; measured against this stack the
-  # hatch-readonly Viewer token reads it fine, so that is a fallback rather
+  # Viewer token reads it fine, so that is a fallback rather
   # than a workaround.) A missing UID degrades the query routes to 503 listing
   # what the stack actually has; it does not fail the pod, because losing
   # history should not also lose /v1/pods.

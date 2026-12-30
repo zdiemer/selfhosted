@@ -18,13 +18,17 @@ grafana api METHOD PATH [JSON]     (--json on all; --edit for the Editor token)
 
 | 1Password item | Kind | Grafana principal | Role | Used by |
 |---|---|---|---|---|
-| `op://homelab/grafana-api-readonly` | stack service account | `agent-readonly` (id 24) | Viewer | every `grafana` command |
+| `op://homelab/grafana-api-readonly` | stack service account | `agent-readonly` (id 24) | Viewer | every `grafana` command, and hatch (`infra/hatch/upgrade.sh` reads it by reference) |
 | `op://homelab/grafana-api-editor` | stack service account | `agent-editor` (id 25) | Editor | `grafana … --edit` |
 | `op://homelab/infra-grafana-dashboards` | stack service account | `selfhosted-dashboards` (id 18) | Admin | `infra/grafana-dashboards/upgrade.sh` only |
-| `op://homelab/infra-hatch` (`secrets.grafanaToken`) | stack service account | `hatch-readonly` (id 19) | Viewer | the hatch pod |
 | `infra/alloy`'s `alloy-grafana-cloud` secret | grafana.com access policy (`glc_`) | — | `logs:write` `metrics:write` | the alloy pods; cannot query or read anything |
 
-The two `grafana-api-*` items are the ones an agent uses. Both were created on
+The two `grafana-api-*` items are the ones an agent uses. A service that needs
+Grafana takes the token for its role rather than its own account: hatch
+switched from its own `hatch-readonly` (deleted 2026-12-30) to the Viewer
+token. Consumers reference the role item rather than copying the token (hatch's
+`upgrade.sh` does `op read` on it), so rotating one is: mint a new token,
+edit the item's `credential`, redeploy hatch, delete the old token. Both were created on
 2026-12-30 with the Admin token, have no expiry, and follow the
 `truenas-api-{readonly,admin}` item shape: `credential`, `username`,
 `hostname`, `roles`. The Viewer token is cached for 12 hours in tmpfs

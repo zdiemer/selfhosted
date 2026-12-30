@@ -159,12 +159,17 @@ there are three of those).
 ## Secrets
 
 `op://homelab/infra-hatch/values.local.yaml` — see `values.local.yaml.example`.
-Two entries: the API key(s), and a Grafana Cloud token.
+One entry: the API key(s).
 
-The Grafana token is a **third, new** credential. Not `infra-alloy`'s `glc_`
-token (write-only — it cannot run a query) and not `infra-grafana-dashboards`'
-`glsa_` **Admin** token (it can rewrite every dashboard and alert rule). Make a
-service account `hatch-readonly`, role **Viewer**.
+The Grafana token is the shared **Viewer** one, `agent-readonly`, which
+`upgrade.sh` reads directly from `op://homelab/grafana-api-readonly/credential`
+and passes to helm on a pipe; it is not copied into this item (since
+2026-12-30; hatch had its own `hatch-readonly` Viewer before, now deleted). Tokens are per
+role, not per service: see [`infra/grafana`](../grafana/). Not `infra-alloy`'s
+`glc_` token (write-only — it cannot run a query) and never
+`infra-grafana-dashboards`' `glsa_` **Admin** token (it can rewrite every
+dashboard and alert rule). Rotating the Viewer token means editing that
+item, then `./upgrade.sh` here. `HATCH_GRAFANA_REF` overrides the reference.
 
 UIDs are resolved from `/api/frontend/settings`, which the least-privileged
 token can read. Never promote this token to Admin to clear a 403.

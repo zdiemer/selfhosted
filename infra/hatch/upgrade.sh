@@ -22,11 +22,26 @@ if ! sv_has; then
   exit 1
 fi
 
+# Grafana reads use the shared Viewer token, referenced where it lives rather
+# than copied into this chart's vault item, so a rotation is one edit there plus
+# a redeploy here (infra/grafana/README.md). Resolved into a variable first: an
+# op failure inside -f <(...) would be invisible to set -e.
+GRAFANA_REF="${HATCH_GRAFANA_REF:-op://homelab/grafana-api-readonly/credential}"
+GRAFANA_TOKEN="$(op read --no-newline "$GRAFANA_REF" 2>/dev/null)" || {
+  echo "FAIL: op read ${GRAFANA_REF} failed. Signed in?"
+  echo "      eval \"\$(~/Code/selfhosted/scripts/op-session.sh ensure)\""
+  exit 1
+}
+[[ "$GRAFANA_TOKEN" =~ ^glsa_[A-Za-z0-9_]+$ ]] || {
+  echo "FAIL: ${GRAFANA_REF} is not a glsa_ service-account token"; exit 1; }
+
 kubectl get namespace "$NAMESPACE" >/dev/null 2>&1 || kubectl create namespace "$NAMESPACE"
 
 echo "==> helm upgrade --install ${RELEASE} ${HERE} -n ${NAMESPACE} $*"
 helm upgrade --install "$RELEASE" "$HERE" -n "$NAMESPACE" \
-  -f "$VALUES" -f <(sv_fd) "$@" --cleanup-on-fail
+  -f "$VALUES" -f <(sv_fd) \
+  -f <(printf 'secrets:\n  grafanaToken: "%s"\n' "$GRAFANA_TOKEN") \
+  "$@" --cleanup-on-fail
 
 echo "==> Rollout"
 kubectl -n "$NAMESPACE" rollout status deploy/"$RELEASE" --timeout=180s
