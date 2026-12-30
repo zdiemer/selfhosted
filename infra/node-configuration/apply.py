@@ -23,7 +23,8 @@ CI_NODES = {'zachd-ubuntu-laptop', 'zachd-ubuntu-laptop-2'}
 
 # Per-node CPU power profiles, persisted as a boot-time systemd unit by
 # power_profile.py. A node not listed here has any installed profile removed.
-# Keys: pl1_w / pl2_w (RAPL long/short-term package limits, watts), governor, epp.
+# Keys: pl1_w / pl2_w (RAPL long/short-term package limits, watts), governor, epp,
+# boost (bool), thermald ('off'; set it whenever pl1_w/pl2_w are set, see power_profile.py).
 #
 # zachd-ubuntu-2 is a 2018 Mac mini (i7-8700B). Linux can't drive its fan (the
 # T2 owns it), and it ran 75 C idle / 95-100 C under load with millions of
@@ -43,7 +44,9 @@ CI_NODES = {'zachd-ubuntu-laptop', 'zachd-ubuntu-laptop-2'}
 BALANCED = {'governor': 'powersave', 'epp': 'balance_performance'}
 POWER_PROFILES = {
     'zachd-ubuntu-1': {'governor': 'schedutil'},          # Ryzen 3 2200G, acpi-cpufreq
-    'zachd-ubuntu-2': {'pl1_w': 45, 'pl2_w': 55, **BALANCED},
+    # thermald (no config) moves PL1 up to the 65 W TDP as a cooling knob, overriding
+    # the cap within half an hour; PROCHOT at Tjmax still protects the CPU.
+    'zachd-ubuntu-2': {'pl1_w': 45, 'pl2_w': 55, **BALANCED, 'thermald': 'off'},
     'zachd-ubuntu-3': BALANCED,                            # i5-8500T, intel_pstate
     'zachd-ubuntu-6': BALANCED,                            # Ryzen 7 6800H, amd-pstate-epp; runs 90 C
     'zachd-ubuntu-laptop-2': {'governor': 'schedutil'},   # i5-5300U, intel_cpufreq
