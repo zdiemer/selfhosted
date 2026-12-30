@@ -220,6 +220,22 @@ class Cli(unittest.TestCase):
         self.assertEqual(got, [("pool.dataset.query", [{"a": 1}])])
 
 
+class Ca(unittest.TestCase):
+    def test_unreadable_candidate_is_skipped(self):
+        with tempfile.TemporaryDirectory() as d:
+            good = os.path.join(d, "ok.crt")
+            open(good, "w").close()
+
+            def is_file(self):
+                if "bad" in str(self):
+                    raise PermissionError(13, "Permission denied")
+                return os.path.isfile(str(self))
+            with mock.patch.dict(os.environ, {"NAS_CA": os.path.join(d, "bad", "x.crt")}), \
+                    mock.patch.object(nas.Path, "is_file", is_file), \
+                    mock.patch.object(nas.Path, "home", return_value=nas.Path(d)):
+                self.assertNotIn("bad", nas.find_ca())
+
+
 class Formatting(unittest.TestCase):
     def test_human(self):
         self.assertEqual(nas.human(512), "512 B")

@@ -319,8 +319,14 @@ COPY --chmod=0755 win-cli /usr/local/bin/win
 COPY --chmod=0755 onnode-cli /usr/local/bin/onnode
 # nas: the TrueNAS API (infra/truenas), read-only key by default. The cert is
 # the NAS's own; the CLI pins TLS to it rather than to the system store.
+# Directory first, for the same reason as the sleep guard below: v60 let
+# COPY --chmod=0644 create /usr/local/share/selfhosted as 0644, and nas could
+# not read its certificate. The check fails the build if that comes back.
+RUN install -d -m 0755 /usr/local/share/selfhosted
 COPY --chmod=0755 nas-cli /usr/local/bin/nas
 COPY --chmod=0644 truenas-api.crt /usr/local/share/selfhosted/truenas-api.crt
+RUN su node -s /bin/sh -c 'cat /usr/local/share/selfhosted/truenas-api.crt >/dev/null \
+      && nas --help >/dev/null'
 
 # shot: real headless Chromium for agents (shot/). "I couldn't check how it
 # looks, this workspace can't run a browser" was the commonest complaint after

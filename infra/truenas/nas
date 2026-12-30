@@ -241,8 +241,11 @@ def find_ca():
                   Path.home() / "code/selfhosted/infra/democratic-csi/trust/truenas-api.crt",
                   Path.home() / "Code/selfhosted/infra/democratic-csi/trust/truenas-api.crt"]
     for c in candidates:
-        if c and Path(c).is_file():
-            return str(c)
+        try:
+            if c and Path(c).is_file() and os.access(c, os.R_OK):
+                return str(c)
+        except OSError:
+            continue  # an unreadable directory on the way is a miss, not a crash
     raise NasError("no NAS trust certificate found (set NAS_CA, or see the CA search "
                    "order in infra/truenas/README.md)", EXIT_NET)
 

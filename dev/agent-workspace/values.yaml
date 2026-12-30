@@ -225,7 +225,8 @@ image:
   #      restart (idle reaper, app) is dropped from the ledger.
   # v60: nas on PATH (infra/truenas): the TrueNAS API over JSON-RPC, read-only
   #      key by default, TLS pinned to the NAS certificate.
-  tag: "v60"
+  # v61: v60's nas could not read its certificate (0644 parent directory).
+  tag: "v61"
   # Static tag, so always re-pull on pod (re)start to pick up rebuilds.
   pullPolicy: Always
 
