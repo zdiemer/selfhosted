@@ -103,6 +103,31 @@ servers.
 
 - **Jobs sit on "Waiting for a runner"** with listeners Running: the PAT has
   expired or lost a repo. `kubectl -n arc-systems logs -l app.kubernetes.io/component=runner-scale-set-listener`.
+- **One job sits queued with zero runners and an idle listener**, usually the
+  job behind `needs` that queued the instant its predecessor finished. That's
+  [actions/actions-runner-controller#4776](https://github.com/actions/actions-runner-controller/issues/4776),
+  open and unfixed in 0.15.1. GitHub's broker never offers the job: the
+  listener's `lastMessageID` stops moving, `assigned job` stays 0, and the
+  scale-set service itself reports `totalAvailableJobs: 0` while the REST API
+  shows the job queued. Restarting the listener alone is not reliable. Changing
+  the scale set's capacity releases it, and **the watchdog does that
+  automatically** (`templates/watchdog.yaml`, `files/watchdog.py`). Once a job
+  with exactly this scale set's label has been queued 90 s while its namespace
+  has no EphemeralRunner, it flips `maxRunners` between the chart's value and
+  value + 1, at most every 3 min, and records each nudge in the
+  `actions-runner.zachd/watchdog-last-nudge` annotation. It never touches a
+  scale set that has runners, because a new listener session can get busy
+  runners deleted (#4756). The next `./upgrade.sh` restores the chart's value.
+  `kubectl -n arc-systems logs deploy/actions-runner-watchdog` shows what it
+  saw. It needs **Actions: read** on the PAT and says `GITHUB DENIED` if that's
+  missing. By hand: `kubectl -n arc-<repo> patch autoscalingrunnerset arc
+  --type merge -p '{"spec":{"maxRunners":N+1}}'`, or cancel and re-run.
+  Delete the watchdog once an ARC release fixes #4776.
+- **A job waits ~50 s with zero runners, then starts**: not the bug above. When
+  the listener's scale-up lands while the controller is still cleaning up the
+  previous finished runner, the controller waits for the listener's next poll
+  ("Skipping scale up until listener publishes a fresh desired state"). The
+  watchdog's 90 s grace stays above this.
 - **Listener CrashLoops right after upgrade**: controller and scale set from
   different ARC versions. `upgrade.sh` pins both to `ARC_VERSION`.
 - **A runner pod is Pending**: `resources.requests` don't fit; maxRunners ×

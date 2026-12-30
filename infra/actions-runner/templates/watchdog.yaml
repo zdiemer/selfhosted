@@ -1,0 +1,156 @@
+{{- if and (not .Values.render) .Values.watchdog.enabled }}
+{{- /*
+Lost-job watchdog: works around actions/actions-runner-controller#4776, where a
+job queued the instant a scale set's last job finishes is never offered to the
+listener. The why and the safety rules are in files/watchdog.py and the README
+(§Failure modes). It lives in the controller's namespace, whose
+shared-infrastructure-boundary policy already admits the API server and public
+HTTPS, and it reaches into each runner namespace only through the Roles below.
+*/ -}}
+{{- $ns := .Values.namespaces.controller }}
+{{- $sets := list }}
+{{- range .Values.repos }}
+{{- $r := include "actions-runner.repoSettings" (list . $) | fromYaml }}
+{{- $sets = append $sets (dict "repo" .name "namespace" (printf "%s-%s" $.Values.namespaces.runnersPrefix .name) "scaleSet" $r.name "maxRunners" $r.maxRunners) }}
+{{- end }}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: actions-runner-watchdog
+  namespace: {{ $ns }}
+  labels:
+    {{- include "actions-runner.labels" . | nindent 4 }}
+data:
+  # maxRunners is the chart's value per repo: the watchdog flips between it and
+  # it + 1, so it never drifts from values.yaml.
+  config.json: {{ dict "owner" .Values.github.owner "scaleSets" $sets | toJson | quote }}
+  watchdog.py: |
+    {{- .Files.Get "files/watchdog.py" | nindent 4 }}
+---
+# The runner PAT. Listing a repo's queued jobs needs Actions: read on top of
+# what runner registration needs (values.yaml, github.token).
+apiVersion: v1
+kind: Secret
+metadata:
+  name: actions-runner-watchdog-github
+  namespace: {{ $ns }}
+  labels:
+    {{- include "actions-runner.labels" . | nindent 4 }}
+type: Opaque
+stringData:
+  github_token: {{ required "github.token required in values.local.yaml" .Values.github.token | quote }}
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: actions-runner-watchdog
+  namespace: {{ $ns }}
+  labels:
+    {{- include "actions-runner.labels" . | nindent 4 }}
+{{- range $sets }}
+---
+# Read the pool, and change one field on one object: the scale set's maxRunners.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: actions-runner-watchdog
+  namespace: {{ .namespace }}
+  labels:
+    {{- include "actions-runner.labels" $ | nindent 4 }}
+rules:
+  - apiGroups: [actions.github.com]
+    resources: [ephemeralrunners]
+    verbs: [list]
+  - apiGroups: [actions.github.com]
+    resources: [autoscalingrunnersets]
+    resourceNames: [{{ .scaleSet }}]
+    verbs: [get, patch]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: actions-runner-watchdog
+  namespace: {{ .namespace }}
+  labels:
+    {{- include "actions-runner.labels" $ | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: actions-runner-watchdog
+subjects:
+  - kind: ServiceAccount
+    name: actions-runner-watchdog
+    namespace: {{ $ns }}
+{{- end }}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: actions-runner-watchdog
+  namespace: {{ $ns }}
+  labels:
+    {{- include "actions-runner.labels" . | nindent 4 }}
+    app.kubernetes.io/component: watchdog
+spec:
+  replicas: 1
+  # One instance only: two would race each other's nudges.
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: actions-runner
+      app.kubernetes.io/component: watchdog
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: actions-runner
+        app.kubernetes.io/component: watchdog
+      annotations:
+        checksum/config: {{ dict "sets" $sets "script" (.Files.Get "files/watchdog.py") "w" .Values.watchdog | toJson | sha256sum }}
+    spec:
+      serviceAccountName: actions-runner-watchdog
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65534
+        runAsGroup: 65534
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: watchdog
+          image: {{ .Values.watchdog.image }}
+          command: [python3, -u, -I, /etc/watchdog/watchdog.py]
+          env:
+            - name: GITHUB_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: actions-runner-watchdog-github
+                  key: github_token
+            - name: INTERVAL_SECONDS
+              value: {{ .Values.watchdog.intervalSeconds | quote }}
+            - name: GRACE_SECONDS
+              value: {{ .Values.watchdog.graceSeconds | quote }}
+            - name: COOLDOWN_SECONDS
+              value: {{ .Values.watchdog.cooldownSeconds | quote }}
+            - name: DRY_RUN
+              value: {{ ternary "1" "0" .Values.watchdog.dryRun | quote }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          resources:
+            requests:
+              cpu: 5m
+              memory: 24Mi
+            limits:
+              memory: 64Mi
+          volumeMounts:
+            - name: config
+              mountPath: /etc/watchdog
+              readOnly: true
+      volumes:
+        - name: config
+          configMap:
+            name: actions-runner-watchdog
+{{- end }}
