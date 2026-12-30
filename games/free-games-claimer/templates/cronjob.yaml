@@ -126,6 +126,44 @@ spec:
                     echo "==> patch: epic age gate (target line gone, not needed)"
                   fi
                   {{- end }}
+                  {{- if .Values.patches.epicCaptcha }}
+                  f=/fgc/epic-games.js
+                  if grep -qF '      const directClaimPromises = state => [' "$f" \
+                     && ! grep -qF 'patch epicCaptcha' "$f"; then
+                    node - "$f" <<'EOF'
+                  const fs = require('fs');
+                  const f = process.argv[2];
+                  const anchor = '      const directClaimPromises = state => [';
+                  const neu = [
+                    "      // patch epicCaptcha: a captcha before checkout. Wait for a human (noVNC) instead of timing out.",
+                    "      const captchaShown = async () => {",
+                    "        for (const fr of page.frames()) {",
+                    "          if (await fr.locator('text=\"One more step\"').first().isVisible().catch(_ => false)) return true;",
+                    "          if (await fr.locator('iframe[src*=\"hcaptcha\"][title*=\"challenge\" i]').first().isVisible().catch(_ => false)) return true;",
+                    "        }",
+                    "        return false;",
+                    "      };",
+                    "      for (let i = 0; i < 60; i++) {",
+                    "        if (await page.locator(CHECKOUT_IFRAME_SELECTOR).first().isVisible().catch(_ => false)) break;",
+                    "        if (await page.locator(BUY_BUTTON_SELECTOR).first().textContent({ timeout: 1000 }).then(t => /in library/i.test(t || '')).catch(_ => false)) break;",
+                    "        if (await captchaShown()) {",
+                    "          console.log('  Waiting for you to solve the captcha in the browser.');",
+                    "          const until = Date.now() + cfg.login_timeout;",
+                    "          while (Date.now() < until && await captchaShown()) await page.waitForTimeout(2000);",
+                    "          console.log(await captchaShown() ? '  Captcha not solved in time.' : '  Captcha gone, continuing.');",
+                    "          break;",
+                    "        }",
+                    "        await page.waitForTimeout(500);",
+                    "      }",
+                    anchor,
+                  ].join('\n');
+                  fs.writeFileSync(f, fs.readFileSync(f, 'utf8').replace(anchor, neu));
+                  EOF
+                    echo "==> patch: epic captcha (applied)"
+                  else
+                    echo "==> patch: epic captcha (target line gone, not needed)"
+                  fi
+                  {{- end }}
                   {{- if .Values.patches.gogMenuV3 }}
                   f=/fgc/gog.js
                   if grep -qF 'a:has-text("Sign in")' "$f"; then
@@ -170,9 +208,9 @@ spec:
                     ' || true
                   }
                   # Runs one store. Pushes once if it stops to wait for a browser
-                  # login (time-boxed by LOGIN_TIMEOUT, so the push is what makes
-                  # that window usable), and again if it exits non-zero, with
-                  # the first error from its output.
+                  # login or a captcha (each time-boxed by LOGIN_TIMEOUT, so the
+                  # push is what makes that window usable), and again if it
+                  # exits non-zero, with the first error from its output.
                   run_store() {
                     local log="/tmp/$1.log" st
                     : >"$log"
@@ -183,6 +221,11 @@ spec:
                         asked=1
                         printf '%s is signed out and waits %ss for a login on the noVNC page.\n' "$1" "$LOGIN_TIMEOUT" \
                           | ntfy "Free games: log in to $1" 4 "$NOVNC_URL"
+                      fi
+                      if [ -z "${captcha:-}" ] && [[ $line == *"Waiting for you to solve the captcha in the browser"* ]]; then
+                        captcha=1
+                        printf '%s hit a captcha before checkout and waits %ss for you to solve it on the noVNC page.\n' "$1" "$LOGIN_TIMEOUT" \
+                          | ntfy "Free games: solve the $1 captcha" 4 "$NOVNC_URL"
                       fi
                     done
                     st=${PIPESTATUS[1]}

@@ -81,6 +81,13 @@ patches:
   # gave up on Epic for the day. This fills in 01/01/1987 (the owner's choice,
   # same as upstream PR #603) and then clicks Continue once it is enabled.
   epicAgeGate: true
+  # Since 2026-12-30 (Another Crab's Treasure), "Get" can bring up Epic's own
+  # "One more step" hCaptcha on the store page, before any checkout iframe.
+  # Upstream only looks for a captcha inside the checkout, so it waited 60s and
+  # gave up. This watches every frame for that overlay (or a visible hCaptcha
+  # challenge) and waits loginTimeoutSeconds for a human to solve it over
+  # noVNC; the job pushes "solve the captcha" with the link, like a login.
+  epicCaptcha: true
   # gog.js decides whether you are signed in with two instant isVisible()
   # checks ("Sign in" link, #menuUsername). If the page has rendered neither
   # yet, it skips the login loop and then waits 60s for a user name that
