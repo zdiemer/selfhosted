@@ -72,6 +72,26 @@ Legacy `talaria.io/memory-tier` labels can remain during migration; consumers no
 use the shared key. Outage alerts belong to Grafana and the cluster dashboard
 belongs to `infra/cluster-status`.
 
+## CPU power profiles
+
+`POWER_PROFILES` in `apply.py` gives a node RAPL package limits (`pl1_w`,
+`pl2_w`), a cpufreq governor and an EPP hint. `--apply` installs them as a
+oneshot unit, `selfhosted-power-profile.service`, which runs
+`/usr/local/sbin/selfhosted-power-profile`. The unit applies them immediately
+and again at every boot. It is ordered after `cpufrequtils` (whose
+`/etc/default/cpufrequtils` would otherwise reset the governor) and before
+`thermald` (which takes the RAPL limits it finds at start as its ceiling). If a
+node is removed from the map, the next `--apply` removes its unit, and firmware
+defaults come back at the following boot. Check a node with
+`systemctl status selfhosted-power-profile` and
+`cat /sys/class/powercap/intel-rapl:0/constraint_*_power_limit_uw`.
+
+Only zachd-ubuntu-2, a 2018 Mac mini whose fan Linux can't control, has one:
+45/55 W, `powersave`, `balance_performance`. The benchmark numbers are in the
+comment above `POWER_PROFILES` and in #381. Measure before you add a profile.
+On ubuntu-2 the cooler was the limit at 52 W, far below the 100 W PL1, so the
+65 W cap the issue first suggested would never have engaged.
+
 ## Kubelet reservations (not managed by apply.py)
 
 The kubelet's reservations are `--kubelet-arg` flags in each host's
