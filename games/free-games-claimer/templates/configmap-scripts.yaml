@@ -1,0 +1,16 @@
+{{- if has "ps-plus" .Values.stores }}
+{{/*
+Claimers that are not in the upstream image. Each file is mounted over
+/fgc/<name> so it imports upstream's ./src/util.js and ./src/config.js and
+runs like the image's own scripts (`node ps-plus`). See files/.
+*/}}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "fgc.fullname" . }}-scripts
+  labels:
+    {{- include "fgc.labels" . | nindent 4 }}
+data:
+  ps-plus.js: |-
+{{ .Files.Get "files/ps-plus.js" | indent 4 }}
+{{- end }}

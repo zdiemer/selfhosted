@@ -51,7 +51,8 @@ spec:
                 allowPrivilegeEscalation: false
                 capabilities:
                   drop: ["ALL"]
-              # Upstream's default is `node epic-games; node prime-gaming; node gog`.
+              # Upstream's default is `node epic-games; node prime-gaming; node gog`;
+              # ps-plus is this chart's own (files/ps-plus.js).
               # `;` rather than `&&` keeps a broken store from skipping the
               # rest. The job still fails if any store failed, so `kubectl get
               # jobs` shows it.
@@ -240,6 +241,14 @@ spec:
                 # crashes tabs on heavy store pages.
                 - name: shm
                   mountPath: /dev/shm
+                {{- if has "ps-plus" .Values.stores }}
+                # Our own claimer (files/ps-plus.js), next to upstream's so
+                # its ./src imports resolve.
+                - name: scripts
+                  mountPath: /fgc/ps-plus.js
+                  subPath: ps-plus.js
+                  readOnly: true
+                {{- end }}
               resources:
                 {{- toYaml .Values.resources | nindent 16 }}
           volumes:
@@ -250,3 +259,8 @@ spec:
               emptyDir:
                 medium: Memory
                 sizeLimit: 1Gi
+            {{- if has "ps-plus" .Values.stores }}
+            - name: scripts
+              configMap:
+                name: {{ include "fgc.fullname" . }}-scripts
+            {{- end }}
