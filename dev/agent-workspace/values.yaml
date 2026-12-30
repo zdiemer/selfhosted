@@ -228,7 +228,10 @@ image:
   # v61: v60's nas could not read its certificate (0644 parent directory).
   # v62: grafana on PATH (infra/grafana): Grafana Cloud queries and API with
   #      role-based service-account tokens (Viewer default, Editor on --edit).
-  tag: "v62"
+  # v63: Signal can send [[send:]] files from $WORKSPACE_SCRATCH (#401):
+  #      signal-cli mounts scratch read-only, and the gateway refuses a path
+  #      signal-cli can't see with a reason instead of relaying ENOENT.
+  tag: "v63"
   # Static tag, so always re-pull on pod (re)start to pick up rebuilds.
   pullPolicy: Always
 

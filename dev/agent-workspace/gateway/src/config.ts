@@ -308,6 +308,15 @@ export const config = {
     signalStore:
       process.env.GW_SIGNAL_ATTACHMENT_DIR ??
       path.join(home, ".local/share/signal-cli/attachments"),
+    // What the signal-cli CONTAINER has mounted. An outbound attachment is a
+    // path handed to signal-cli, not bytes, so a file the gateway can stat may
+    // still be invisible to it — the scratch volume was, until #401. The chart
+    // sets this from the same values that build signal-cli's volumeMounts;
+    // the default is the two mounts it always has.
+    signalVisibleRoots: (envList("GW_SIGNAL_VISIBLE_ROOTS").length
+      ? envList("GW_SIGNAL_VISIBLE_ROOTS")
+      : [home, "/tmp"]
+    ).map((p) => path.resolve(p)),
   },
 
   defaultCwd: process.env.GW_DEFAULT_CWD ?? path.join(home, "code/selfhosted"),
