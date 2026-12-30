@@ -223,7 +223,9 @@ image:
   # v59: auto-resume honors a deliberate stop. The legacy preStop-marker
   #      bridge skips hook-tracked sessions, and a session stopped before the
   #      restart (idle reaper, app) is dropped from the ledger.
-  tag: "v59"
+  # v60: nas on PATH (infra/truenas): the TrueNAS API over JSON-RPC, read-only
+  #      key by default, TLS pinned to the NAS certificate.
+  tag: "v60"
   # Static tag, so always re-pull on pod (re)start to pick up rebuilds.
   pullPolicy: Always
 

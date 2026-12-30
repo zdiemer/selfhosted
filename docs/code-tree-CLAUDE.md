@@ -213,6 +213,26 @@ onnode all 'uname -r'                       # every Ready node
 - Anything that restarts k3s or the network goes in `--unit`, with its own
   health check and auto-revert. See `selfhosted/dev/onnode/README.md`.
 
+## TrueNAS: `nas`, not the web UI or democratic-csi's key
+
+`nas` (on `$PATH`) reads the NAS over its JSON-RPC API:
+
+```bash
+nas version ; nas pools ; nas alerts        # health at a glance
+nas datasets vault/k8s -d 1                 # used / avail / quota
+nas shares ; nas services ; nas tasks       # what is exported, running, scheduled
+nas call pool.dataset.query '[[["id","=","vault/media"]]]' --json
+```
+
+- It always uses the `nas-readonly` key (TrueNAS role `READONLY_ADMIN`), so
+  the NAS refuses any write. `nas-admin` is for the plan/apply flow in
+  selfhosted issue #328, not raw calls. Don't work around that.
+- Never borrow democratic-csi's key from its pods. It is a root key, and
+  using it for anything else is exactly what the storage boundary forbids.
+- TrueNAS rate-limits logins and each `nas` command is one login. Prefer
+  one `--json` call over a loop of many. If you hit `rate limit`, wait a
+  minute. See `selfhosted/infra/truenas/README.md`.
+
 ## Waiting: wait on the event, don't `sleep`
 
 A foreground `sleep` holds your turn while nothing happens, and the owner's
