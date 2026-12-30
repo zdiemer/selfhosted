@@ -140,7 +140,8 @@ clusterStatus:
 # ---------------------------------------------------------------------------
 # Grafana Cloud — history and alert state.
 #
-# The shared Viewer token (op://homelab/grafana-api-readonly, see infra/grafana).
+# The shared Viewer token (op://homelab/grafana-api-readonly, see infra/grafana),
+# read by upgrade.sh at deploy time and passed as secrets.grafanaToken.
 # Not infra/alloy's glc_ access-policy token (logs:write + metrics:write — it
 # cannot run a query), and never infra/grafana-dashboards' glsa_ Admin token
 # (which can rewrite every dashboard and alert rule in the stack).

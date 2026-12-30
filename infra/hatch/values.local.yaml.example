@@ -25,25 +25,9 @@ secrets:
   apiKeys: '{"hatch":{"key":"REPLACE_ME","scopes":["read","act"]}}'
 
   # ---------------------------------------------------------------------
-  # 2. Grafana Cloud, for history: PromQL, LogQL and alert state.
-  # Leave empty and keep grafana.enabled=false to skip — everything else works
-  # without it, and the query routes 503 with a message saying why.
-  #
-  # The shared Viewer token: copy op://homelab/grafana-api-readonly/credential
-  # (service account agent-readonly, see infra/grafana). Tokens are per role,
-  # not per service; a rotation of that one means updating this item too.
-  # It is NOT either of these:
-  #   * op://homelab/infra-alloy         glc_ access policy, logs:write +
-  #                                      metrics:write. It CANNOT run a query.
-  #   * op://homelab/infra-grafana-dashboards
-  #                                      glsa_ service account, role ADMIN. It
-  #                                      can rewrite every dashboard and alert
-  #                                      rule in the stack. Do not put it in
-  #                                      the cluster behind an HTTP endpoint.
-  #
-  # hatch resolves datasource UIDs from /api/frontend/settings, which the
-  # least-privileged token can read. If a Grafana endpoint ever 403s, do NOT
-  # "fix" it by promoting this token to Admin — the Admin token in
-  # infra-grafana-dashboards can rewrite every dashboard and alert rule, which
-  # is exactly what this separate credential exists to avoid.
-  grafanaToken: "REPLACE_ME"
+  # There is no Grafana token here. upgrade.sh reads the shared Viewer token
+  # straight from op://homelab/grafana-api-readonly/credential (service account
+  # agent-readonly, see infra/grafana) and hands it to helm on a pipe, so
+  # rotating it is one vault edit plus ./upgrade.sh. Never put
+  # infra-grafana-dashboards' Admin token here to clear a 403: it can rewrite
+  # every dashboard and alert rule, and hatch is an HTTP endpoint.
