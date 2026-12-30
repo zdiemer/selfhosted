@@ -20,6 +20,9 @@ Egress:
     happy CLI's relay connection (the default path is the public URL).
   - dev-db databases (devdb namespace, engine ports) and previews (preview
     namespace, any port): agents test against both directly.
+  - The TrueNAS API, HTTPS only, when networkPolicy.nasIP is set: the `nas`
+    CLI (infra/truenas). Its keys are scoped by TrueNAS RBAC, and NFS, SMB,
+    iSCSI and the web UI's port 80 stay unreachable from here.
   - All UDP — tailscale WireGuard. Peers advertise NAT-dependent random
     ports, so pinning 3478/41641 would break direct paths to the LAN nodes;
     without this rule everything still works via DERP relay over the
@@ -150,6 +153,18 @@ spec:
         - namespaceSelector:
             matchLabels:
               kubernetes.io/metadata.name: preview
+
+    {{- with .Values.networkPolicy.nasIP }}
+    # TrueNAS API for the `nas` CLI (infra/truenas). One address, one port:
+    # JSON-RPC over wss:// on 443. What a request can then do is decided by
+    # which key the CLI sent, not by this rule (issue #328, infra/truenas).
+    - to:
+        - ipBlock:
+            cidr: {{ . }}/32
+      ports:
+        - port: 443
+          protocol: TCP
+    {{- end }}
 
     # Traefik. infra/coredns-config answers *.zachd.duckdns.org with the
     # Traefik Service now (duckdns runs in tailnet mode, and a pod cannot reach

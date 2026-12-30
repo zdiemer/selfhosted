@@ -144,7 +144,9 @@ All verification Jobs were removed afterward.
 
 `storage-controller-boundary` selects democratic-csi's iSCSI and NFS controller
 pods by name and CSI role. It denies ingress and permits only DNS, Kubernetes
-API VIP/backends and the configured TrueNAS IP on HTTPS TCP 443. Controller
+API VIP/backends and the configured TrueNAS IP on HTTPS TCP 443. The agent
+workspace is the only other NAS API client (`dev/agent-workspace`
+`networkPolicy.nasIP`, for the `nas` CLI in `infra/truenas`). Controller
 sidecars communicate with the driver through Unix sockets. Node-side NFS and
 iSCSI mounts do not need controller pod access to ports 2049 or 3260.
 
