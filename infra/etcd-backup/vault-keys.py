@@ -36,14 +36,14 @@ def short(text):
 
 def live(server):
     out = subprocess.run(['onnode', server, '-f', '-', '--', 'python3', '-'], input=READ,
-                         capture_output=True, text=True, timeout=300)
+                         capture_output=True, text=True, timeout=300, check=False)
     if out.returncode:
         raise SystemExit(f'{server}: could not read the restore keys (onnode exit {out.returncode})')
     return json.loads(out.stdout.strip().splitlines()[-1])
 
 
 def vault():
-    out = subprocess.run(['op', 'document', 'get', NAME, '--vault', VAULT], capture_output=True, text=True)
+    out = subprocess.run(['op', 'document', 'get', NAME, '--vault', VAULT], capture_output=True, text=True, check=False)
     if out.returncode:
         if 'isn\'t an item' in out.stderr or 'not found' in out.stderr.lower():
             return None
