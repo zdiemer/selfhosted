@@ -191,8 +191,8 @@ def job(node, image):
 
 def cleanup():
     subprocess.run(['kubectl', '-n', NS, 'delete', 'job', NAME, '--ignore-not-found', '--wait=true'],
-                   capture_output=True)
-    subprocess.run(['kubectl', '-n', NS, 'delete', 'secret', NAME, '--ignore-not-found'], capture_output=True)
+                   capture_output=True, check=False)
+    subprocess.run(['kubectl', '-n', NS, 'delete', 'secret', NAME, '--ignore-not-found'], capture_output=True, check=False)
 
 
 def main():
@@ -200,7 +200,7 @@ def main():
     ap.add_argument('--node', default='zachd-ubuntu')
     ap.add_argument('--keep', action='store_true', help='leave the Job and Secret for debugging')
     args = ap.parse_args()
-    got = subprocess.run(['op', 'document', 'get', KEYS_DOC, '--vault', 'homelab'], capture_output=True, text=True)
+    got = subprocess.run(['op', 'document', 'get', KEYS_DOC, '--vault', 'homelab'], capture_output=True, text=True, check=False)
     if got.returncode:
         sys.exit(f'cannot read {KEYS_DOC} from 1Password (signed in?)')
     keys = json.loads(got.stdout)
@@ -222,7 +222,7 @@ def main():
             time.sleep(5)
         for c in ('pick', 'k3s', 'verify'):
             out = subprocess.run(['kubectl', '-n', NS, 'logs', f'job/{NAME}', '-c', c],
-                                 capture_output=True, text=True).stdout.strip()
+                                 capture_output=True, text=True, check=False).stdout.strip()
             for line in out.splitlines()[-12:]:
                 print(f'  [{c}] {line}')
         if 'Complete' not in state:
