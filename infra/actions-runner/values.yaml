@@ -166,6 +166,13 @@ watchdog:
   cooldownSeconds: 180
   dryRun: false
 
+# infra/buildkit's certificate renewal account. Each runner namespace grants it
+# get/patch on its own buildkit-client-tls (templates/per-repo.yaml). Set to
+# null to grant nothing.
+buildkitPki:
+  namespace: buildkit
+  serviceAccount: build-pki
+
 namespaces:
   # The controller, and this chart.
   controller: arc-systems

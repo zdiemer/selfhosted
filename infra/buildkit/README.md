@@ -124,7 +124,11 @@ fails loudly with 120 days remaining instead of silently replacing trust.
 
 The renewal account can only read the CA, patch named TLS Secrets, list namespaces,
 and restart the two named servers. New client namespaces require initial issuance
-and a matching scoped Role during an admin upgrade. Back up the CA Secret with
+during an admin upgrade. Runner namespaces get their scoped Role
+(`build-pki-client`) from `infra/actions-runner`, which creates them; any other
+client namespace must be listed in `pki.clientNamespaces`. The job tries every
+client namespace and fails at the end if any one could not be renewed, so one
+missing grant no longer stops the rest. Back up the CA Secret with
 restricted access; losing it requires reissuing clients and distributing new
 registry trust to all nodes. The registry credential remains in 1Password.
 

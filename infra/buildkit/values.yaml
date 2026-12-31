@@ -67,4 +67,7 @@ resources:
 pki:
   image: registry.zachd.duckdns.org/zdiemer/build-pki:v1@sha256:59eff43237de51c4111bfc49d2fddad7b19a7a9c43aeb79cfa536bebea71eedd
   # Issuance runs during upgrade; scheduled renewal can only modify named Secrets.
-  clientNamespaces: [claude, arc-talaria, arc-money, arc-rachelfreeman, arc-whatnowgg, arc-kelsey-dot-green, arc-romnas, arc-vxp]
+  # Namespaces this chart grants renewal in. Runner namespaces (arc-*) are not
+  # listed: infra/actions-runner grants it per repo (Role build-pki-client), so
+  # adding a repo there can't leave the CronJob without access.
+  clientNamespaces: [claude]
