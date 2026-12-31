@@ -233,12 +233,19 @@ NetworkPolicy. The maintenance Jobs run their commands in the host's network
 namespace via `nsenter`. `infra/sms-relay`'s own chart has an older, disabled
 policy (`networkPolicy.enabled: false`); leave it off, since this one replaces it.
 
+Kelsey's connector (`web/kelsey-green-cloudflared`, `templates/web.yaml`)
+gets the same edge access as infra's cloudflared. Its one origin is the
+site's own pods on TCP 8080, not Traefik: the remote tunnel config, which
+cloudflared logs at startup, points at `kelsey-green.web.svc:80`. If that
+tunnel is ever repointed, this policy must follow. The `web` namespace
+has no baseline; only the connector is selected.
+
 `verify.py` now puts its unrestricted control in a throwaway namespace,
 because the old control in `infra` gets only DNS. It checks that unlabelled
 probes in `infra` and `finance` get DNS only. It also runs role probes carrying
-the labels of cloudflared, ntfy, sms-relay, cluster-status, hatch and money,
-each never Ready so no Service routes to it, through each role's allowed and
-denied paths.
+the labels of cloudflared, Kelsey's cloudflared, ntfy, sms-relay,
+cluster-status, hatch and money, each never Ready so no Service routes to it,
+through each role's allowed and denied paths.
 
 Validated 2026-12-31 after deploying:
 - Every role matched its matrix. cloudflared reaches Traefik and the edge but
