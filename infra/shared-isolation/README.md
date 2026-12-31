@@ -192,6 +192,67 @@ Succeeded. A separate read-only mount verified the exact uploaded payload.
 Temporary probes, DataVolume and test volumes were removed. All four CDI
 deployments, Windows and all 72 Alloy scrape targets remained healthy.
 
+## infra and finance (#173)
+
+Both namespaces are default-deny **egress**: `infra-egress-baseline` and
+`finance-egress-baseline` select every pod and allow DNS only, and one policy
+per workload adds what it uses. Ingress is unchanged. A new workload in either
+namespace gets DNS and nothing else until it has an entry in
+`templates/infra.yaml` or `templates/finance.yaml`.
+
+| Workload | Egress beyond DNS |
+| --- | --- |
+| cloudflared | Traefik pods TCP 8443 (the tunnel's one origin), public TCP/UDP 7844 (edge), public HTTPS |
+| ntfy | public HTTPS (ntfy.sh upstream for iOS push) |
+| sms-relay | ntfy, sms-gate server TCP 3000, public HTTPS (subscriber webhooks; none configured today) |
+| sms-gate server, worker | sms-gate database TCP 3306, public HTTPS (upstream push) |
+| cluster-status | API, any pod in the cluster, every kubelet on 10250, `statusLanTargets` (the Pi wake relay's `/healthz`), public HTTP/HTTPS |
+| cluster-status-sms-monitor | API, ntfy, sms-relay TCP 8000 |
+| hatch | API, ntfy, cluster-status, public HTTPS (Grafana Cloud) |
+| health-exporter | API, ntfy |
+| kube-state-metrics | API |
+| duckdns updater | API, public HTTPS |
+| money (and its CronJobs) | itself TCP 8000, Gamedex, FlareSolverr, sms-relay, public HTTPS (SimpleFIN, market data) |
+
+The list comes from each workload's configuration plus a sample of every pod's
+established sockets on 2026-12-31. Policies match **pod** ports: ntfy is 8080
+behind its port-80 Service, cluster-status is 8080 behind 80.
+
+`cluster-status` gets any pod on purpose. Its catalog and favicon fetches
+follow Ingresses and Services, so an allowlist would break with every new
+service. It still has no LAN, tailnet, NAS or metadata access beyond the
+listed targets. The sms-monitor CronJob's pods are labelled
+`app.kubernetes.io/name: cluster-status-sms-monitor` by `infra/cluster-status`
+so this policy can select them. It must not be cluster-status's own label,
+because that would put Job pods behind cluster-status's Service.
+
+Already covered and unchanged: egress-proxy and registry (their own charts),
+K8up jobs (`k8up-worker-boundary`). Host-network pods (node-exporter,
+egress-proxy-ipv6-relay) and node-maintenance Jobs are outside
+NetworkPolicy. The maintenance Jobs run their commands in the host's network
+namespace via `nsenter`. `infra/sms-relay`'s own chart has an older, disabled
+policy (`networkPolicy.enabled: false`); leave it off, since this one replaces it.
+
+`verify.py` now puts its unrestricted control in a throwaway namespace,
+because the old control in `infra` gets only DNS. It checks that unlabelled
+probes in `infra` and `finance` get DNS only. It also runs role probes carrying
+the labels of cloudflared, ntfy, sms-relay, cluster-status, hatch and money,
+each never Ready so no Service routes to it, through each role's allowed and
+denied paths.
+
+Validated 2026-12-31 after deploying:
+- Every role matched its matrix. cloudflared reaches Traefik and the edge but
+  not the API, NAS, ntfy or sms-relay. money reaches Gamedex, FlareSolverr,
+  sms-relay and itself but not the API, NAS, Authelia or ntfy.
+  cluster-status reaches the API, kubelets, the wake relay and any pod, but not
+  the NAS, the tailnet or LAN SSH.
+- Live: 8/8 tunnel connections and 19/19 probes held. All cluster-status
+  uptime checks stayed green, with kubelet disk data from all 10 nodes. The
+  catalog was unchanged. health-exporter still sees ntfy healthy and lists K8up.
+  DuckDNS and sms-monitor runs completed.
+- One sms-monitor run and one cluster-status API read failed within 15 s of
+  the apply (rule programming) and not since.
+
 ## Remaining workstreams
 
 Planning inventory as of 2026-10-22, after host containment, BuildKit isolation and logical database restore drills:
