@@ -15,8 +15,16 @@ WINDOWS = [(7 * 86400, '7d'), (3 * 86400, '3d'), (2 * 86400, '2d'),
            (86400, '1d'), (43200, '12hr'), (0, 'expired')]
 
 
+# Health warnings that say nothing about whether the peer inventory is fresh.
+# Exit nodes (infra/node-configuration EXIT_NODES) advertise routes, and the
+# cluster nodes deliberately run without --accept-routes, so every one of them
+# carries this warning permanently (2026-12-31, #378).
+EXPECTED_HEALTH = {'Some peers are advertising routes but --accept-routes is false'}
+
+
 def plan(status, state, now):
-    if status.get('BackendState') != 'Running' or status.get('Health'):
+    unexpected = [h for h in status.get('Health') or [] if h not in EXPECTED_HEALTH]
+    if status.get('BackendState') != 'Running' or unexpected:
         raise RuntimeError('Tailscale is not healthy; refusing a possibly stale inventory')
     devices = [status['Self'], *status.get('Peer', {}).values()]
     if not devices or not all(p.get('ID') for p in devices):
