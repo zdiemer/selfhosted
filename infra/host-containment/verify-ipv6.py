@@ -60,5 +60,5 @@ finally:
     subprocess.run(['ip','link','delete',host],stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
     subprocess.run(['ip','netns','delete',ns],stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
 '''
-subprocess.run(['tailscale', 'ssh', 'root@'+args.node, 'python3 -'],
-               input=script, text=True, check=True, timeout=50)
+subprocess.run(['onnode', args.node, '-f', '-', '--', 'python3', '-'],
+               input=script, text=True, check=True, timeout=300)

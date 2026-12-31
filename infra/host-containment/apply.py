@@ -27,6 +27,13 @@ Requires=selfhosted-host-guard.service
 After=selfhosted-host-guard.service
 '''
 
+def nft_set(name, kind, members):
+    # nft rejects `elements = { }`. Since node-ip is pinned IPv4-only on most
+    # nodes (#391), an IPv6 set can legitimately be empty: declare it bare.
+    elements = f' elements = {{ {", ".join(members)} }};' if members else ''
+    return f'set {name} {{ type {kind};{elements} }}'
+
+
 def render(node, nodes):
     addresses = [ipaddress.ip_address(a['address']) for n in nodes
                  for a in n['status']['addresses'] if a['type'] == 'InternalIP']
@@ -43,10 +50,10 @@ def render(node, nodes):
 add table inet {TABLE}
 flush table inet {TABLE}
 table inet {TABLE} {{
-  set nodes {{ type ipv4_addr; elements = {{ {', '.join(peers)} }}; }}
-  set nodes6 {{ type ipv6_addr; elements = {{ {", ".join(peers6)} }}; }}
-  set control4 {{ type ipv4_addr; elements = {{ {', '.join(control4)} }}; }}
-  set control6 {{ type ipv6_addr; elements = {{ {', '.join(control6)} }}; }}
+  {nft_set('nodes', 'ipv4_addr', peers)}
+  {nft_set('nodes6', 'ipv6_addr', peers6)}
+  {nft_set('control4', 'ipv4_addr', control4)}
+  {nft_set('control6', 'ipv6_addr', control6)}
   chain input {{
     type filter hook input priority -10; policy accept;
     iifname "lo" accept
@@ -128,7 +135,7 @@ def via_kubernetes(node, script):
 if __name__ == '__main__':
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument('--apply', action='store_true')
-    ap.add_argument('--via-kubernetes', action='store_true', help='Explicit temporary admin Job instead of tailnet SSH')
+    ap.add_argument('--via-kubernetes', action='store_true', help='Explicit temporary admin Job instead of onnode')
     ap.add_argument('--node', help='Canary node; omit to process the fleet sequentially')
     args = ap.parse_args()
     if args.via_kubernetes and not args.node:
@@ -144,8 +151,11 @@ if __name__ == '__main__':
             if args.via_kubernetes:
                 via_kubernetes(name, install(rules))
             else:
-                subprocess.run(['tailscale', 'ssh', 'root@'+name, 'bash -s'],
-                               input=install(rules), text=True, check=True, timeout=60)
+                # onnode's pod route needs no human. Plain `tailscale ssh` here
+                # stopped for a browser check-mode approval on every lapsed
+                # check period (dev/onnode/README.md).
+                subprocess.run(['onnode', name, '-f', '-'],
+                               input=install(rules), text=True, check=True, timeout=900)
             print(name, 'guard active', flush=True)
         else:
             print('#', name, '\n', rules)

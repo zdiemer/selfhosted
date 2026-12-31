@@ -172,34 +172,16 @@ The stage prefix is part of the value (`start-<hash>`,
 the hash AFTER the prefix; if those match, only the stage is lagging and a
 restart settles it.
 
-### Node3 IPv6 address selection
+### Node IPv6 address selection
 
-`node-configs/zachd-ubuntu-3/20-node-ip.yaml` is installed on node3 at
-`/etc/rancher/k3s/config.yaml.d/20-node-ip.yaml`. It pins K3s to its existing
-IPv4 address and eno1's non-temporary ULA IPv6 address. Automatic selection had
-chosen a rotating privacy address; after expiry, kubelet logged
-`failed to validate secondaryNodeIP` every ten seconds.
-
-Apply changes to this node-specific file with a K3s service restart on node3
-only, after checking the other control-plane nodes are healthy. Verify the
-Node's InternalIP addresses and fresh kubelet logs afterward. If the LAN ULA
-prefix or NIC changes, update this pin to a non-temporary address present on
-the host. Removing the file and restarting K3s restores automatic selection.
-
-K3s configuration reference: https://docs.k3s.io/installation/configuration
-
-### Node5 IPv6 address selection
-
-`node-configs/zachd-ubuntu-5/20-node-ip.yaml` applies the same fix to node5,
-using enp4s0's stable ULA `fd35:ace4:a929:1:3a05:25ff:fe3a:5204` and IPv4
-`192.168.4.21`. Installed and verified on 2026-10-19 with a same-version K3s
-restart; the stale secondaryNodeIP warnings stopped. Follow the same
-control-plane health and address checks described above.
-
-Rechecked after the 1.35.9 upgrade on 2026-10-19: the configured ULA remains
-present and non-temporary, matches the Node InternalIP, and is reachable over
-IPv6 from node0. No secondaryNodeIP warnings appeared in the recent journal;
-no additional network changes or service restart were necessary.
+Every node's K3s `node-ip` is now pinned by `infra/node-configuration/apply.py
+--node-ip` (#391), in `/etc/rancher/k3s/config.yaml.d/20-node-ip.yaml`. Before
+that, zachd-ubuntu-3 (2026-10-18) and -5 (2026-10-19) were pinned by hand from
+files that lived here, to IPv4 plus their EUI-64 ULA, after automatic selection
+chose a rotating privacy address and kubelet logged `failed to validate
+secondaryNodeIP` every ten seconds. Those two pins are unchanged and now live in
+`NODE_IP_V6` in apply.py; every other node is pinned IPv4-only. See "K3s node-ip
+pins" in `infra/node-configuration/README.md`.
 
 ## Bounded pod DNS upstreams
 
