@@ -258,6 +258,43 @@ print('networkmanager: k8s interfaces unmanaged, %d cni0 ports kept%s'
       % (len(cni_ports()), '' if changed else ' (unchanged)'))
 """
 
+# k3s waits for tailscaled and never stops retrying. This drop-in was hand-made
+# on every node with StartLimitIntervalSec=0 under [Service], where systemd
+# ignores it ("Unknown key name ... ignoring") and keeps the default 5 starts
+# per 10 s. It belongs in [Unit]. Only `daemon-reload`: never restart k3s here.
+K3S_DROPIN_CODE = """
+import subprocess
+from pathlib import Path
+CONTENT = ('# Managed by selfhosted/infra/node-configuration\\n'
+           '[Unit]\\nAfter=tailscaled.service\\nWants=tailscaled.service\\n'
+           'StartLimitIntervalSec=0\\n\\n'
+           '[Service]\\nRestart=always\\nRestartSec=10\\n')
+def active(unit):
+    return subprocess.run(['systemctl', 'is-active', '--quiet', unit]).returncode == 0
+units = [u for u in ('k3s', 'k3s-agent') if active(u)]
+if len(units) != 1:
+    raise SystemExit('k3s drop-in: FAILED expected one active k3s unit, found %s' % units)
+unit = units[0]
+path = Path('/etc/systemd/system/%s.service.d/tailscale.conf' % unit)
+pid = subprocess.check_output(['systemctl', 'show', unit, '-p', 'MainPID', '--value'], text=True).strip()
+changed = not path.exists() or path.read_text() != CONTENT
+if changed:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.with_suffix('.new').write_text(CONTENT)
+    path.with_suffix('.new').chmod(0o644)
+    path.with_suffix('.new').replace(path)
+    subprocess.run(['systemctl', 'daemon-reload'], check=True)
+show = dict(l.split('=', 1) for l in subprocess.check_output(
+    ['systemctl', 'show', unit, '-p', 'StartLimitIntervalUSec', '-p', 'Restart', '-p', 'MainPID'],
+    text=True).splitlines())
+if show['StartLimitIntervalUSec'] != '0' or show['Restart'] != 'always':
+    raise SystemExit('k3s drop-in: FAILED %s' % show)
+if show['MainPID'] != pid:
+    raise SystemExit('k3s drop-in: FAILED %s restarted (pid %s -> %s)' % (unit, pid, show['MainPID']))
+print('k3s drop-in: %s waits for tailscaled, no start limit%s' % (unit, '' if changed else ' (unchanged)'))
+"""
+
+
 # A node must originate traffic from its Kubernetes InternalIP. Etcd peer
 # certificates and infra/host-containment's allowlists are keyed to that
 # address, so a node that sources from anything else can still dial out on
@@ -556,6 +593,10 @@ def main():
                 result = execute(['python3', '-c', POWER_SOURCE, profile]).decode().strip()
                 if not result.startswith('power profile: ') or 'FAILED' in result:
                     raise RuntimeError(f'{name}: power profile step failed: {result}')
+                print(f'  {result}', flush=True)
+                result = execute(['python3', '-c', K3S_DROPIN_CODE]).decode().strip()
+                if not result.startswith('k3s drop-in: ') or 'FAILED' in result:
+                    raise RuntimeError(f'{name}: k3s drop-in step failed: {result}')
                 print(f'  {result}', flush=True)
                 result = execute(['python3', '-c', EXIT_SOURCE, json.dumps(EXIT_NODES.get(name))]).decode().strip()
                 if not result.startswith('exit node: ') or 'FAILED' in result:

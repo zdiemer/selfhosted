@@ -53,6 +53,13 @@ hand-added secondary address, which a reboot or `netplan apply` drops. The
 check also flags an InternalIP held only as a secondary, or any other IPv4 on
 the interface, so a live `ip route replace ... src` stopgap does not hide drift.
 
+It also owns the k3s unit's `tailscale.conf` drop-in
+(`/etc/systemd/system/k3s{,-agent}.service.d/`): k3s starts after `tailscaled`
+and restarts every 10 s with no start limit. The hand-made copy had
+`StartLimitIntervalSec=0` under `[Service]`, where systemd ignores it, so the
+default 5-starts-per-10-s limit applied. The step writes it under `[Unit]` and
+runs only `systemctl daemon-reload`, then checks k3s's main PID did not change.
+
 `CI_NODES` (`zachd-ubuntu-laptop`, `-laptop-2`) are labelled
 `infra.zachd.dev/ci-runner=preferred` and tainted with the same key as
 `PreferNoSchedule`. The label is what `infra/actions-runner` runner pods prefer.
