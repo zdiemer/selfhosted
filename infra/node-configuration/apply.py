@@ -67,6 +67,20 @@ POWER_PROFILES = {
 }
 POWER_SOURCE = (Path(__file__).resolve().parent / 'power_profile.py').read_text()
 
+# Tailscale exit nodes: a personal VPN home (#378). Each also advertises the
+# home LAN, so LAN-only devices (router, printer, TV) are reachable through it;
+# two of them make that route fail over on its own. Both are wired, always-on
+# workers with no stability history (not ubuntu-2's lockups, laptop-6's Wi-Fi
+# or bad RAM, or a control-plane node). The tailnet policy auto-approves both
+# (infra/provider-iac/tailscale/policy.hujson autoApprovers). A node not listed
+# here has any exit-node advertisement and its IPv6-forwarding sysctl removed.
+HOME_LAN = '192.168.4.0/22'
+EXIT_NODES = {
+    'zachd-ubuntu-4': {'routes': [HOME_LAN]},
+    'zachd-ubuntu-6': {'routes': [HOME_LAN]},
+}
+EXIT_SOURCE = (Path(__file__).resolve().parent / 'exit_node.py').read_text()
+
 # K3s node-ip pins (#391), written by `--node-ip` to
 # /etc/rancher/k3s/config.yaml.d/20-node-ip.yaml. Every node gets its IPv4
 # InternalIP. A node listed here also keeps a stable IPv6 address: EUI-64
@@ -518,7 +532,9 @@ def main():
         print(f'{name}: {LABEL}={tier}; vm.max_map_count >= 262144; tailscale accept-dns=false; '
               'host resolv.conf -> resolved upstreams; NetworkManager leaves k8s interfaces; '
               'earlyoom; source address == InternalIP' + ('; ci-runner node' if name in CI_NODES else '')
-              + ('; power profile %s' % POWER_PROFILES[name] if name in POWER_PROFILES else ''), flush=True)
+              + ('; power profile %s' % POWER_PROFILES[name] if name in POWER_PROFILES else '')
+              + ('; tailscale exit node + %s' % ','.join(EXIT_NODES[name]['routes']) if name in EXIT_NODES else ''),
+              flush=True)
         if args.apply:
             with node_session(name) as execute:
                 result = execute(['python3', '-c', HOST_CODE]).decode().strip()
@@ -540,6 +556,10 @@ def main():
                 result = execute(['python3', '-c', POWER_SOURCE, profile]).decode().strip()
                 if not result.startswith('power profile: ') or 'FAILED' in result:
                     raise RuntimeError(f'{name}: power profile step failed: {result}')
+                print(f'  {result}', flush=True)
+                result = execute(['python3', '-c', EXIT_SOURCE, json.dumps(EXIT_NODES.get(name))]).decode().strip()
+                if not result.startswith('exit node: ') or 'FAILED' in result:
+                    raise RuntimeError(f'{name}: exit node step failed: {result}')
                 print(f'  {result}', flush=True)
                 # Through onnode's helper pod, not this Job: the Job's 128Mi limit
                 # SIGKILLs `apt-get update` (zachd-ubuntu-1, 2026-12-31).

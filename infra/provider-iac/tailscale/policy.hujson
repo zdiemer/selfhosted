@@ -13,6 +13,18 @@
 		"tag:whatnow": ["autogroup:admin"],
 	},
 
+	// The home exit nodes and their LAN route (infra/node-configuration
+	// EXIT_NODES) are approved without a click in the admin console, so a
+	// re-advertise after a reinstall or a new exit node comes up on its own.
+	// Only a member's own (untagged) device qualifies: a tagged host such as
+	// the Whatnow droplet cannot make itself an exit node or a LAN router.
+	"autoApprovers": {
+		"exitNode": ["autogroup:member"],
+		"routes": {
+			"192.168.4.0/22": ["autogroup:member"],
+		},
+	},
+
 	// Define grants that govern access for users, groups, autogroups, tags,
 	// Tailscale IP addresses, and subnet ranges.
 	"grants": [
@@ -82,6 +94,8 @@
 				"100.71.229.116:22",
 				"100.71.229.116:6443",
 				"100.121.204.109:443",
+				// The home LAN through the exit nodes' subnet route (the NAS).
+				"192.168.4.36:445",
 			],
 		},
 		{
@@ -92,6 +106,7 @@
 				"100.121.136.39:6443",
 				"100.71.229.116:5432",
 				"100.121.204.109:3129",
+				"192.168.4.36:445",
 			],
 		},
 	],
