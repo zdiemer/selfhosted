@@ -18,6 +18,10 @@ class Transaction(unittest.TestCase):
             p = patch.object(harden, key, root / key)
             p.start()
             self.addCleanup(p.stop)
+        self.stale = root / '60-buildkit-userns.conf'
+        p = patch.object(harden, 'SUPERSEDED', (self.stale,))
+        p.start()
+        self.addCleanup(p.stop)
         self.policy = 'net.ipv4.conf.*.send_redirects=0\n'
         self.paths = [harden.PROC / 'net/ipv4/conf' / name / 'send_redirects'
                       for name in ('all', 'default', 'eth0.42')]
@@ -67,6 +71,17 @@ class Transaction(unittest.TestCase):
 
     def test_policy_scope(self):
         policy = Path(__file__).with_name('99-z-k3s-security.conf').read_text()
-        for key in ('forwarding', 'accept_ra', 'rp_filter', 'apparmor', 'max_map_count'):
+        for key in ('forwarding', 'accept_ra', 'rp_filter', 'apparmor_parser', 'max_map_count'):
             self.assertNotIn(key, policy)
         self.assertIn('kernel.core_pattern=|/bin/false', policy)
+        # Restored to Ubuntu's default: only explicit AppArmor profiles (buildkit,
+        # steam-headless) may grant an unprivileged process a user namespace.
+        self.assertIn('kernel.apparmor_restrict_unprivileged_userns=1', policy)
+
+    def test_superseded_userns_override_is_removed_and_restored(self):
+        self.stale.write_text('kernel.apparmor_restrict_unprivileged_userns=0\n')
+        with patch.object(harden, 'run', side_effect=self.command):
+            harden.main('apply', self.policy)
+            self.assertFalse(self.stale.exists())
+            harden.main('rollback', self.policy)
+        self.assertEqual(self.stale.read_text(), 'kernel.apparmor_restrict_unprivileged_userns=0\n')

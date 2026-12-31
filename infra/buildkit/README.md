@@ -37,8 +37,11 @@ Talaria's setup script does this automatically. The Service remains internal.
 AppArmor/seccomp are named local profiles, not Unconfined. They permit rootless
 namespaces, mounts, runc keyring/hostname operations and namespaced device setup;
 ptrace/process_vm_readv/process_vm_writev/kcmp remain denied by seccomp. Ubuntu's
-unprivileged-userns restriction is restored to 1 on the build node: only the
-explicit AppArmor profile grants this workload user namespace creation.
+unprivileged-userns restriction is 1 on every node, set by the node baseline
+(`infra/node-configuration`, `--hardening`): only the explicit AppArmor profile
+grants this workload user namespace creation. `apply-node-profile.py` checks it
+and no longer writes `/etc/sysctl.d/60-buildkit-userns.conf`, which the baseline
+removes.
 
 Build steps now get a separate PID namespace and procfs: the unsafe
 `--oci-worker-no-process-sandbox` flag is removed. The pod uses `hostUsers: false`
