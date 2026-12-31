@@ -89,6 +89,14 @@ class ExpiryTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             m.plan(data, {}, NOW)
 
+    def test_accept_routes_notice_is_not_unhealthy(self):
+        data = inventory(3600)
+        data['Health'] = ['Some peers are advertising routes but --accept-routes is false']
+        self.assertEqual(len(m.plan(data, {}, NOW)[1]), 1)
+        data['Health'].append('control disconnected')
+        with self.assertRaises(RuntimeError):
+            m.plan(data, {}, NOW)
+
     def test_atomic_state_survives_reload(self):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / 'state.json'

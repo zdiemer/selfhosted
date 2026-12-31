@@ -33,7 +33,10 @@ State advances only after ntfy acknowledges the message. Failed publication
 retries at the next timer run. A process crash after publication but before the
 atomic state write may duplicate a notification (at-least-once delivery).
 An unhealthy/non-Running local Tailscale backend or malformed expiry fails the
-check instead of treating devices as safe. Monitor errors also attempt a
+check instead of treating devices as safe. One health warning is exempt
+(`EXPECTED_HEALTH`): "Some peers are advertising routes but --accept-routes is
+false" is permanent by design since the home exit nodes advertise routes and
+cluster nodes never accept them. Any other warning still fails the check. Monitor errors also attempt a
 rate-limited ntfy notification, at most daily until a successful check.
 If ntfy or this host is down, alerts cannot be delivered; check systemd failures
 and existing host outage alerts. Receipt confirms server acceptance, not that
@@ -41,7 +44,7 @@ the phone displayed the push.
 
 ## Install or rotate the publisher credential
 
-From a workspace with cluster credentials and root Tailscale SSH to the primary:
+From a workspace with cluster credentials (the installer runs through `onnode`):
 
 ```sh
 python3 infra/tailscale-expiry/install.py          # describe only
@@ -50,7 +53,8 @@ python3 -m unittest discover -s infra/tailscale-expiry/tests -v
 ```
 
 The installer reads the existing `infra/ntfy-seed` `pw-alerts` publisher
-credential in memory, streams it through SSH stdin, and stores it root-only at
+credential in memory, streams it on `onnode`'s stdin (`kubectl exec`, never a
+pod spec or argv), and stores it root-only at
 `/etc/selfhosted/tailscale-expiry/ntfy-password`. Systemd supplies it through
 `LoadCredential`; it is absent from argv, environment, Git, and logs. Rerun the
 installer after rotating the ntfy credential. The service has no Linux

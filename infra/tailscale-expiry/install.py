@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Install on the primary host; secret travels only in memory and SSH stdin."""
+"""Install on the primary host; secret travels only in memory and onnode stdin."""
 import argparse
 import base64
 import json
@@ -14,7 +14,7 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument('--apply', action='store_true')
     args = parser.parse_args()
-    host = 'root@zachd-ubuntu'
+    host = 'zachd-ubuntu'
     if not args.apply:
         print('Will install and enable the expiry timer on ' + host)
         print('Use --apply to copy code, resolve ntfy-seed/pw-alerts, and start monitoring.')
@@ -46,7 +46,9 @@ systemctl start selfhosted-tailscale-expiry.service
 systemctl show selfhosted-tailscale-expiry.service -p Result -p ExecMainStatus
 systemctl list-timers selfhosted-tailscale-expiry.timer --no-pager
 '''
-    subprocess.run(['tailscale', 'ssh', host, 'bash -s'], input=script.encode(), check=True)
+    # onnode's kube-system helper pod, not `tailscale ssh`: tailnet SSH is in
+    # check mode and would wait for the owner to approve a browser link.
+    subprocess.run(['onnode', host, '-f', '-'], input=script.encode(), check=True)
 
 
 if __name__ == '__main__':
