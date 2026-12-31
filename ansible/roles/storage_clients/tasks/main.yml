@@ -1,0 +1,38 @@
+# iSCSI and NFS clients for democratic-csi (join-cluster.sh configure_iscsi_initiator).
+# Cross-node IQN uniqueness is scripts/k3s/iscsi-prereq.sh's job.
+
+- name: Read the initiator name
+  ansible.builtin.command: cat /etc/iscsi/initiatorname.iscsi
+  register: iscsi_iqn
+  check_mode: false
+  changed_when: false
+  failed_when: false
+
+- name: Initiator has an IQN
+  ansible.builtin.debug: {msg: "no InitiatorName=iqn. line in /etc/iscsi/initiatorname.iscsi"}
+  changed_when: true
+  when: iscsi_iqn.stdout is not search('(?m)^InitiatorName=iqn\.')
+
+- name: Log back into targets after a reboot; ride out a 300 s NAS blip
+  ansible.builtin.lineinfile:
+    path: /etc/iscsi/iscsid.conf
+    regexp: '^{{ item.key | regex_escape }}\s*='
+    line: '{{ item.key }} = {{ item.value }}'
+  loop:
+    - {key: node.startup, value: automatic}
+    - {key: node.session.timeo.replacement_timeout, value: '300'}
+  loop_control: {label: "{{ item.key }}"}
+
+- name: iscsid is never OOM-killed (2026-08-06)
+  ansible.builtin.copy:
+    dest: /etc/systemd/system/iscsid.service.d/oom.conf
+    content: "[Service]\nOOMScoreAdjust=-1000\n"
+    mode: '0644'
+
+- name: iSCSI services on
+  ansible.builtin.systemd_service: {name: "{{ item }}", enabled: true}
+  loop: [iscsid, open-iscsi]
+
+- name: Record what this role manages
+  ansible.builtin.set_fact:
+    managed_paths: "{{ managed_paths | default([]) + ['/etc/systemd/system/iscsid.service.d/oom.conf'] }}"

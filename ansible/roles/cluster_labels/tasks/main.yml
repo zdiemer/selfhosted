@@ -1,0 +1,24 @@
+# Node labels and taints (apply.py's memory tier and CI role). Read from the
+# Node object site.yml fetched; nothing here touches the host.
+
+- name: Work out labels and taints
+  ansible.builtin.set_fact:
+    labels_want_tier: "{{ 'low' if node_memory_gib | float < memory_tier_threshold_gib else 'standard' }}"
+    labels_have: "{{ node_object.metadata.labels }}"
+    labels_ci_taints: >-
+      {{ node_object.spec.taints | default([]) | selectattr('key', 'equalto', 'infra.zachd.dev/ci-runner') | list }}
+
+- name: Memory tier label
+  ansible.builtin.debug:
+    msg: "infra.zachd.dev/memory-tier={{ labels_have['infra.zachd.dev/memory-tier'] | default('(unset)') }}, want {{ labels_want_tier }}"
+  changed_when: true
+  when: labels_have['infra.zachd.dev/memory-tier'] | default('') != labels_want_tier
+
+- name: CI runner label and PreferNoSchedule taint
+  vars:
+    has_label: "{{ labels_have['infra.zachd.dev/ci-runner'] | default('') == 'preferred' }}"
+    has_taint: "{{ labels_ci_taints | selectattr('effect', 'equalto', 'PreferNoSchedule') | list | length > 0 }}"
+  ansible.builtin.debug:
+    msg: "ci-runner label={{ has_label }} taint={{ has_taint }}, inventory ci_runner={{ ci_runner }}"
+  changed_when: true
+  when: (has_label | bool) != ci_runner or (has_taint | bool) != ci_runner

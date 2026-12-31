@@ -1,0 +1,25 @@
+hardware:
+  model: HP EliteDesk 800 G4 DM 35W
+  cpu: Intel Core i5-8500T (6C/6T)
+  ram_gib: 32
+  nic: {name: eno1, driver: e1000e, link: wired}
+  gpu: Intel UHD 630 (/dev/dri/renderD128)
+  notes:
+    - Hosts Talaria's Postgres primary.
+    - 2026-12-24 an OOM killed dbus, NetworkManager stopped and the DHCP lease
+      ran out (the NetworkManager Upholds= drop-in is the fix).
+    - 2026-12-16 NotReady 25 h because ubuntu-5 sourced etcd traffic from the
+      wrong address (the node-address check).
+
+kubelet_args:
+  max-pods: '60'
+  eviction-hard: memory.available<512Mi,nodefs.available<1Gi
+  eviction-soft: memory.available<768Mi,nodefs.available<2Gi
+  eviction-soft-grace-period: memory.available=30s,nodefs.available=1m
+  kube-reserved: cpu=200m,memory=2560Mi
+  system-reserved: cpu=200m,memory=1Gi
+
+power_profile: {governor: powersave, epp: balance_performance}   # intel_pstate
+
+# EUI-64 ULA on eno1, pinned by hand 2026-10-18 and kept as it was (#391).
+node_ip_v6: ['fd35:ace4:a929:1:b20c:d1ff:fe66:8b0e']

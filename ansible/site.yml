@@ -1,0 +1,67 @@
+# Node host configuration (#386). Phase 1 (#395): check-only. Run ./check.sh,
+# which is `ansible-playbook site.yml --check --diff` plus the drift report.
+
+- name: Cluster view and helper pods
+  hosts: k3s
+  gather_facts: false
+  tasks:
+    - name: Phase 1 only checks (#395); applying roles is phase 2 (#396)
+      ansible.builtin.assert:
+        that: ansible_check_mode
+        fail_msg: Run with --check (./check.sh). Nothing here applies changes yet; see #396.
+      run_once: true
+
+    - name: Read the Node objects
+      ansible.builtin.command: kubectl get nodes -o json
+      delegate_to: localhost
+      run_once: true
+      check_mode: false
+      changed_when: false
+      register: k8s_nodes
+
+    - name: Every inventory host is a Node, and every Node is in the inventory
+      vars:
+        names: "{{ (k8s_nodes.stdout | from_json)['items'] | map(attribute='metadata.name') | list }}"
+      ansible.builtin.assert:
+        that: names | sort == groups['k3s'] | sort
+        fail_msg: "Nodes {{ names | difference(groups['k3s']) }} missing from inventory; {{ groups['k3s'] | difference(names) }} not in the cluster"
+      run_once: true
+
+    - name: Start onnode's helper pod (exits after 15 idle minutes)
+      ansible.builtin.command: onnode {{ inventory_hostname }} --via pod true
+      delegate_to: localhost
+      check_mode: false
+      changed_when: false
+
+    - name: This node's Node object
+      ansible.builtin.set_fact:
+        node_object: "{{ (k8s_nodes.stdout | from_json)['items'] | selectattr('metadata.name', 'equalto', inventory_hostname) | first }}"
+
+    - name: Its InternalIP and memory
+      ansible.builtin.set_fact:
+        node_internal_ip: >-
+          {{ node_object.status.addresses | selectattr('type', 'equalto', 'InternalIP')
+             | map(attribute='address') | reject('search', ':') | first }}
+        node_memory_gib: "{{ (node_object.status.capacity.memory | regex_replace('Ki$', '') | int / 1048576) | round(1) }}"
+
+- name: Host configuration
+  hosts: k3s
+  gather_facts: false
+  # Read-only, so nodes needn't wait for each other task by task.
+  strategy: free
+  vars:
+    repo_root: "{{ playbook_dir }}/.."
+  roles:
+    - base
+    - hardening
+    - storage_clients
+    - earlyoom
+    - networking
+    - power
+    - k3s_node
+    - watchdogs
+    - role: laptop
+      when: inventory_hostname in groups['laptops']
+    - host_files
+    - cluster_labels
+    - unmanaged

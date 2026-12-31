@@ -1,0 +1,41 @@
+hardware:
+  model: Lenovo ThinkCentre (10VUS1EW00)
+  cpu: AMD Ryzen 3 PRO 2200G (4C/4T)
+  ram_gib: 38
+  nic: {name: enp9s0f0, driver: r8169, link: wired}
+  gpu: Radeon Vega 8 (/dev/dri/renderD128)
+  notes:
+    - local-path PVs (Postgres, Elasticsearch) live on a second disk mounted at
+      /var/lib/rancher/k3s/storage; k3s-agent requires that mount.
+
+swap: {kind: file, path: /swapfile}
+vm_swappiness: 10
+
+kubelet_args:
+  max-pods: '60'
+  eviction-hard: memory.available<512Mi,nodefs.available<1Gi
+  eviction-soft: memory.available<768Mi,nodefs.available<2Gi
+  eviction-soft-grace-period: memory.available=30s,nodefs.available=1m
+  kube-reserved: cpu=100m,memory=256Mi
+  system-reserved: cpu=100m,memory=512Mi
+
+# acpi-cpufreq: `powersave` here means minimum clocks, so the dynamic one is schedutil.
+power_profile: {governor: schedutil}
+
+host_files:
+  # Two drop-ins with the same RequiresMountsFor; one is enough (phase 2).
+  - path: /etc/systemd/system/k3s-agent.service.d/10-wait-for-storage.conf
+    content: |
+      # The local-path PV root lives on a separate disk (/dev/sdb1). Without this,
+      # k3s-agent can start before that mount lands and the kubelet sees an empty
+      # storage dir -- PVs fail to mount (or worse, get recreated empty).
+      [Unit]
+      RequiresMountsFor=/var/lib/rancher/k3s/storage
+  - path: /etc/systemd/system/k3s-agent.service.d/storage-mount.conf
+    content: |
+      [Unit]
+      # Never start the kubelet on a bare storage dir: local-path PVs (Postgres, ES) live on this mount.
+      RequiresMountsFor=/var/lib/rancher/k3s/storage
+
+retire_files:
+  - /etc/sysctl.d/99-talaria-swap.conf   # vm.swappiness=10, now vm_swappiness above

@@ -1,0 +1,54 @@
+# The security baseline (apply.py --hardening, harden.py). Policy file is the
+# one harden.py applies: infra/node-configuration/99-z-k3s-security.conf.
+
+- name: Security sysctls
+  ansible.builtin.copy:
+    src: "{{ repo_root }}/infra/node-configuration/99-z-k3s-security.conf"
+    dest: /etc/sysctl.d/99-z-k3s-security.conf
+    mode: '0644'
+
+- name: No host core dumps (they can hold credentials)
+  ansible.builtin.copy:
+    dest: /etc/systemd/coredump.conf.d/90-k3s-no-host-coredumps.conf
+    content: "[Coredump]\nStorage=none\nProcessSizeMax=0\n"
+    mode: '0644'
+
+- name: The July 2026 buildkit userns workaround is gone (harden.py SUPERSEDED)
+  ansible.builtin.file: {path: /etc/sysctl.d/60-buildkit-userns.conf, state: absent}
+
+- name: Read live kernel values and Apport
+  ansible.builtin.shell: |
+    python3 - <<'PY'
+    from pathlib import Path
+    policy = Path('/etc/sysctl.d/99-z-k3s-security.conf')
+    want = {{ lookup('file', repo_root ~ '/infra/node-configuration/99-z-k3s-security.conf').splitlines() | to_json }}
+    for line in want:
+        key, value = line.split('=', 1)
+        for p in sorted(Path('/proc/sys').glob(key.replace('.', '/'))):
+            got = p.read_text().strip()
+            if got != value:
+                print('%s=%s (want %s)' % ('.'.join(p.parts[3:]), got, value))
+    PY
+    systemctl is-enabled --quiet apport.service 2>/dev/null && echo 'apport enabled'
+    systemctl is-active --quiet apport.service 2>/dev/null && echo 'apport active'
+    true
+  register: hardening_live
+  check_mode: false
+  changed_when: false
+
+- name: Live kernel settings and Apport match the baseline
+  ansible.builtin.debug: {msg: "{{ hardening_live.stdout_lines }}"}
+  changed_when: true
+  when: hardening_live.stdout_lines | length > 0
+
+- name: Read the K3s config's mode
+  ansible.builtin.stat: {path: /etc/rancher/k3s/config.yaml, get_checksum: false}
+  register: hardening_k3s_config
+
+- name: K3s config is root-only
+  ansible.builtin.file: {path: /etc/rancher/k3s/config.yaml, mode: '0600'}
+  when: hardening_k3s_config.stat.exists
+
+- name: Record what this role manages
+  ansible.builtin.set_fact:
+    managed_paths: "{{ managed_paths | default([]) + ['/etc/sysctl.d/99-z-k3s-security.conf'] }}"

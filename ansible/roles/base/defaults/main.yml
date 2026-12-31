@@ -1,0 +1,30 @@
+base_packages:
+  # Storage clients are required: every PVC is iSCSI or NFS from the NAS.
+  - open-iscsi
+  - nfs-common
+  - jq
+  - btop
+  - smartmontools
+  - htop
+  - iotop
+  - iftop
+  - tcpdump
+  - lsof
+  - ncdu
+  - dnsutils
+  - net-tools
+  - rsync
+  - ethtool
+  - conntrack
+  - unattended-upgrades
+  - earlyoom
+base_absent_packages: [snapd]
+base_disabled_services:
+  - cups.service
+  - cups-browsed.service
+  - avahi-daemon.service
+  - ModemManager.service
+  - bluetooth.service
+  - switcheroo-control.service
+  - whoopsie.service
+  - kerneloops.service

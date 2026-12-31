@@ -12,87 +12,53 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / 'scripts/lib'))
 from node_exec import node_session
 
 LABEL = 'infra.zachd.dev/memory-tier'
-THRESHOLD = 6 * 1024**3
 
-# Nodes that host GitHub Actions runner pods (infra/actions-runner). The label is
-# what runner pods prefer; the PreferNoSchedule taint steers every long-lived
-# workload elsewhere, so CI bursts have room without starving anything. Both are
-# soft: a runner still falls back to a server when these are busy or down, and
-# nothing is evicted. laptop-6 is left out on purpose: it is on Wi-Fi and gets
-# unplugged, which would kill jobs mid-run.
+# Per-node desired state lives in the Ansible inventory (#386, #395):
+# ansible/inventory/group_vars/all.yml for fleet defaults and
+# ansible/inventory/host_vars/<node>.yml for each node, with the reasons and
+# benchmarks beside each value. This script reads it so both tools agree until
+# the Ansible roles take these steps over (#396, #397).
+INVENTORY = Path(__file__).resolve().parents[2] / 'ansible/inventory'
+
+
+def inventory():
+    """{node: merged vars} from group_vars/all.yml overlaid with each host_vars file."""
+    import yaml
+    defaults = yaml.safe_load((INVENTORY / 'group_vars/all.yml').read_text()) or {}
+    hosts = {}
+    for path in sorted((INVENTORY / 'host_vars').glob('*.yml')):
+        hosts[path.stem] = {**defaults, **(yaml.safe_load(path.read_text()) or {})}
+    return defaults, hosts
+
+
+DEFAULTS, HOSTS = inventory()
+THRESHOLD = DEFAULTS['memory_tier_threshold_gib'] * 1024**3
+
+# Nodes that host GitHub Actions runner pods (infra/actions-runner), from
+# host_vars `ci_runner`. The label is what runner pods prefer; the
+# PreferNoSchedule taint steers every long-lived workload elsewhere, so CI
+# bursts have room without starving anything. Both are soft.
 CI_KEY = 'infra.zachd.dev/ci-runner'
-CI_NODES = {'zachd-ubuntu-laptop', 'zachd-ubuntu-laptop-2'}
+CI_NODES = {name for name, v in HOSTS.items() if v.get('ci_runner')}
 
-# Per-node CPU power profiles, persisted as a boot-time systemd unit by
-# power_profile.py. A node not listed here has any installed profile removed.
-# Keys: pl1_w / pl2_w (RAPL long/short-term package limits, watts), governor, epp,
-# boost (bool), thermald ('off'; set it whenever pl1_w/pl2_w are set, see power_profile.py).
-#
-# zachd-ubuntu-2 is a 2018 Mac mini (i7-8700B). Linux can't drive its fan (the
-# T2 owns it), and it ran 75 C idle / 95-100 C under load with millions of
-# throttle events, because /etc/default/cpufrequtils pinned the `performance`
-# governor and RAPL allowed 100/125 W. Benchmarked 2026-12-30 (openssl sha256):
-# 45/55 W + powersave/balance_performance cut idle power 20 -> 10 W and idle temp
-# 75 -> 61 C, all-core throttles 128 -> 0, for -0.5% all-core and +3% single-core
-# throughput. Single-core turbo still touches 100 C; that is cooling (#381).
-#
-# The other upcycled nodes only drop the `performance` governor that a hand-written
-# /etc/default/cpufrequtils pinned on them (max clocks even at idle). Which
-# governor is the dynamic one depends on the driver: under intel_pstate (active)
-# and amd-pstate-epp it is `powersave` + an EPP hint; under acpi-cpufreq and
-# intel_cpufreq (passive) `powersave` means *minimum clocks*, so those use
-# `schedutil`.
-#
-# zachd-ubuntu-4 and -5 are the purpose-built servers; benchmarked 2026-12-30
-# (openssl sha256, under their normal load). ubuntu-4 (i9-13900H) gets the
-# balanced EPP only: idle 60 -> 50 W and 83 -> 78 C, single-core throttling gone,
-# all-core -2% (noise); a 45/65 W cap cost ~24% all-core, so no RAPL cap.
-# ubuntu-5 (Ryzen 9 9955HX) is left on `performance`: ollama-vision keeps it at
-# load ~25, balanced changed nothing, and boost off cost ~30% single-core. It sits
-# at ~94 C by AMD design (boost to the thermal limit; Tjmax 100 C).
-# zachd-ubuntu-6 (Ryzen 7 6800H, a cheap mini PC) ran pinned at ~92 C / ~50 W
-# package around the clock; boost off: idle 92 -> 61 C and 32 -> 12 W, all-core
-# 84 -> 63 C and 47 -> 24 W, for -20-25% peak CPU (3.2 GHz cap).
-BALANCED = {'governor': 'powersave', 'epp': 'balance_performance'}
-POWER_PROFILES = {
-    'zachd-ubuntu-1': {'governor': 'schedutil'},          # Ryzen 3 2200G, acpi-cpufreq
-    # thermald (no config) moves PL1 up to the 65 W TDP as a cooling knob, overriding
-    # the cap within half an hour; PROCHOT at Tjmax still protects the CPU.
-    'zachd-ubuntu-2': {'pl1_w': 45, 'pl2_w': 55, **BALANCED, 'thermald': 'off'},
-    'zachd-ubuntu-3': BALANCED,                            # i5-8500T, intel_pstate
-    'zachd-ubuntu-4': BALANCED,                            # i9-13900H, intel_pstate; no cap
-    'zachd-ubuntu-6': {**BALANCED, 'boost': False},       # Ryzen 7 6800H, amd-pstate-epp
-    'zachd-ubuntu-laptop-2': {'governor': 'schedutil'},   # i5-5300U, intel_cpufreq
-    'zachd-ubuntu-laptop-6': {'governor': 'schedutil'},   # Pentium N5030, intel_cpufreq
-}
+# Per-node CPU power profiles (host_vars `power_profile`), persisted as a
+# boot-time systemd unit by power_profile.py. A node with none has any
+# installed profile removed. The benchmarks behind each are in its host_vars.
+POWER_PROFILES = {name: v['power_profile'] for name, v in HOSTS.items() if v.get('power_profile')}
 POWER_SOURCE = (Path(__file__).resolve().parent / 'power_profile.py').read_text()
 
-# Tailscale exit nodes: a personal VPN home (#378). Each also advertises the
-# home LAN, so LAN-only devices (router, printer, TV) are reachable through it;
-# two of them make that route fail over on its own. Both are wired, always-on
-# workers with no stability history (not ubuntu-2's lockups, laptop-6's Wi-Fi
-# or bad RAM, or a control-plane node). The tailnet policy auto-approves both
-# (infra/provider-iac/tailscale/policy.hujson autoApprovers). A node not listed
-# here has any exit-node advertisement and its IPv6-forwarding sysctl removed.
-HOME_LAN = '192.168.4.0/22'
-EXIT_NODES = {
-    'zachd-ubuntu-4': {'routes': [HOME_LAN]},
-    'zachd-ubuntu-6': {'routes': [HOME_LAN]},
-}
+# Tailscale exit nodes (host_vars `exit_node`): a personal VPN home (#378).
+# Each also advertises the home LAN. The tailnet policy auto-approves them
+# (infra/provider-iac/tailscale/policy.hujson autoApprovers). A node with none
+# has any exit-node advertisement and its IPv6-forwarding sysctl removed.
+EXIT_NODES = {name: v['exit_node'] for name, v in HOSTS.items() if v.get('exit_node')}
 EXIT_SOURCE = (Path(__file__).resolve().parent / 'exit_node.py').read_text()
 
 # K3s node-ip pins (#391), written by `--node-ip` to
 # /etc/rancher/k3s/config.yaml.d/20-node-ip.yaml. Every node gets its IPv4
-# InternalIP. A node listed here also keeps a stable IPv6 address: EUI-64
-# (`...ff:fe...`), never a SLAAC privacy address, which rotates and expires.
-# These two were pinned by hand in October 2026 (scripts/k3s/README.md), and
-# keeping them as they are avoids restarting two of the three etcd members for
-# no gain. Any other node is IPv4-only: its only IPv6 candidates rotate, and
-# flannel, the network policies and infra/host-containment all key on IPv4.
-NODE_IP_V6 = {
-    'zachd-ubuntu-3': ['fd35:ace4:a929:1:b20c:d1ff:fe66:8b0e'],  # eno1
-    'zachd-ubuntu-5': ['fd35:ace4:a929:1:3a05:25ff:fe3a:5204'],  # enp4s0
-}
+# InternalIP; host_vars `node_ip_v6` adds a stable EUI-64 IPv6 address, never
+# a rotating SLAAC privacy address.
+NODE_IP_V6 = {name: v['node_ip_v6'] for name, v in HOSTS.items() if v.get('node_ip_v6')}
 NODE_IP_SOURCE = (Path(__file__).resolve().parent / 'node_ip.py').read_text()
 
 

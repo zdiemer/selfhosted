@@ -1,0 +1,30 @@
+hardware:
+  model: Dell Latitude E7250
+  cpu: Intel Core i5-5300U (2C/4T)
+  ram_gib: 8
+  nic: {name: eno1, driver: e1000e, link: wired}
+  gpu: Intel HD 5500 (/dev/dri/renderD128)
+  notes:
+    - No battery fitted.
+
+ci_runner: true
+
+swap: {kind: file, path: /swapfile}
+vm_swappiness: 10
+
+kubelet_args:
+  max-pods: '40'
+  eviction-hard: memory.available<512Mi,nodefs.available<1Gi
+  eviction-soft: memory.available<768Mi,nodefs.available<2Gi
+  eviction-soft-grace-period: memory.available=30s,nodefs.available=1m
+  kube-reserved: cpu=100m,memory=256Mi
+  system-reserved: cpu=100m,memory=512Mi
+
+power_profile: {governor: schedutil}   # intel_cpufreq (passive)
+
+vm_max_map_count: 1048576   # raised by hand; apply.py keeps a larger value
+
+k3s_resolv_conf: true
+
+retire_files:
+  - /etc/sysctl.d/99-talaria-swap.conf   # vm.swappiness=10, now vm_swappiness above

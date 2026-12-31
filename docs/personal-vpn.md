@@ -8,7 +8,8 @@ Both nodes also advertise the home LAN (`192.168.4.0/22`) as a subnet route, so
 LAN addresses work even without an exit node selected.
 
 Nothing new runs for this. It's the Tailscale client you already have. The node
-side is `EXIT_NODES` in
+side is `exit_node` in each node's
+[`ansible/inventory/host_vars`](../ansible/inventory/host_vars/) file, applied by
 [infra/node-configuration](../infra/node-configuration/README.md#tailscale-exit-nodes),
 and the auto-approval is in the
 [tailnet policy](../infra/provider-iac/tailscale/policy.hujson).
@@ -65,6 +66,7 @@ Linux.
   the home LAN. Tailscale's routing table is consulted before the main one on
   Linux, so that machine would send its own LAN traffic in a loop through the
   tailnet.
-- To move the exit elsewhere, edit `EXIT_NODES` and run `apply.py --apply` on
+- To move the exit elsewhere, move `exit_node` between the two nodes' host_vars
+  files and run `apply.py --apply` on
   both the old and the new node. The old one is withdrawn, and the new one is
   approved by policy. Prefer a wired, always-on node outside the control plane.

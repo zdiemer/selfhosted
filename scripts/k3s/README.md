@@ -180,7 +180,7 @@ that, zachd-ubuntu-3 (2026-10-18) and -5 (2026-10-19) were pinned by hand from
 files that lived here, to IPv4 plus their EUI-64 ULA, after automatic selection
 chose a rotating privacy address and kubelet logged `failed to validate
 secondaryNodeIP` every ten seconds. Those two pins are unchanged and now live in
-`NODE_IP_V6` in apply.py; every other node is pinned IPv4-only. See "K3s node-ip
+`node_ip_v6` in their `ansible/inventory/host_vars` files; every other node is pinned IPv4-only. See "K3s node-ip
 pins" in `infra/node-configuration/README.md`.
 
 ## Bounded pod DNS upstreams

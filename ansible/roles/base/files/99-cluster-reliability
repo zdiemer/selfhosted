@@ -1,0 +1,8 @@
+// Bound stalled downloads; keep existing origin, kernel and reboot policy.
+Acquire::http::Timeout "30";
+Acquire::https::Timeout "30";
+Acquire::Retries "3";
+// Partial index refreshes must not be reported as successful.
+APT::Update::Error-Mode "any";
+// Record periodic outcomes in the journal (default verbosity hides errors).
+APT::Periodic::Verbose "1";

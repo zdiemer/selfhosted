@@ -1,0 +1,62 @@
+hardware:
+  model: Apple Mac mini 2018 (Macmini8,1)
+  cpu: Intel Core i7-8700B (6C/12T)
+  ram_gib: 32
+  nic: {name: enp4s0, driver: tg3, link: wired}
+  gpu: Intel UHD 630 (/dev/dri/renderD128)
+  notes:
+    - The T2 chip owns the fan; Linux cannot drive it. Hence the 45/55 W cap below.
+    - Prone to silent hard lockups (2026-07-25). The hardware watchdog is
+      BIOS-locked, so softdog plus panic-on-lockup sysctls reboot it instead.
+    - Not an exit node and not a CI runner because of those lockups.
+
+kubelet_args:
+  max-pods: '110'
+  eviction-hard: memory.available<512Mi,nodefs.available<1Gi
+  eviction-soft: memory.available<768Mi,nodefs.available<2Gi
+  eviction-soft-grace-period: memory.available=30s,nodefs.available=1m
+  kube-reserved: cpu=200m,memory=768Mi
+  system-reserved: cpu=200m,memory=1Gi
+
+# It ran 75 C idle / 95-100 C under load with millions of throttle events:
+# /etc/default/cpufrequtils pinned `performance` and RAPL allowed 100/125 W.
+# Benchmarked 2026-12-30 (openssl sha256): 45/55 W + powersave/
+# balance_performance cut idle power 20 -> 10 W and idle temp 75 -> 61 C,
+# all-core throttles 128 -> 0, for -0.5% all-core and +3% single-core
+# throughput. Single-core turbo still touches 100 C; that is cooling (#381).
+# thermald (no config) moves PL1 up to the 65 W TDP as a cooling knob,
+# overriding the cap within half an hour; PROCHOT at Tjmax still protects it.
+power_profile: {pl1_w: 45, pl2_w: 55, governor: powersave, epp: balance_performance, thermald: 'off'}
+
+host_files:
+  - path: /etc/sysctl.d/99-hang-recovery.conf
+    content: |
+      # Auto-recover from kernel hangs instead of wedging forever.
+      # Added after the 2026-07-25 03:54 silent hard-lockup (T2 Mac mini; HW watchdog BIOS-locked).
+      kernel.panic = 10            # reboot 10s after any panic (instead of hanging)
+      kernel.panic_on_oops = 1     # treat an oops as a panic -> reboot
+      kernel.hardlockup_panic = 1  # NMI-detected hard lockup -> panic -> reboot
+      kernel.softlockup_panic = 1  # 20s soft lockup -> panic -> reboot
+  - path: /etc/modules-load.d/softdog.conf
+    content: |
+      softdog
+  - path: /etc/systemd/system.conf.d/watchdog.conf
+    content: |
+      [Manager]
+      # systemd pets /dev/watchdog every RuntimeWatchdogSec/2; if systemd itself
+      # stops responding, the watchdog resets the box. RebootWatchdog bounds a
+      # hung shutdown so a reboot can't stall forever.
+      RuntimeWatchdogSec=30s
+      RebootWatchdogSec=2min
+  # The BCM4364 Wi-Fi (join-cluster.sh Step 0): the wl DKMS driver, rebuilt on
+  # every package change, with the in-kernel Broadcom drivers kept off it.
+  - path: /etc/apt/apt.conf.d/99-broadcom-dkms-rebuild
+    content: |
+      DPkg::Post-Invoke { "dkms autoinstall || true"; };
+  - path: /etc/modprobe.d/broadcom-blacklist.conf
+    content: |
+      blacklist b43
+      blacklist b43legacy
+      blacklist ssb
+      blacklist bcma
+      blacklist brcmsmac

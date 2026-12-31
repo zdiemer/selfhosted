@@ -1,0 +1,69 @@
+# Fleet defaults. A host_vars file overrides any of these for one node, and
+# says why next to the override.
+
+# --- Role in the cluster ---------------------------------------------------
+# Nodes below this get infra.zachd.dev/memory-tier=low, others standard
+# (soft scheduling preferences; replaced Talaria's node-labeler).
+memory_tier_threshold_gib: 6
+# Label and PreferNoSchedule taint for infra/actions-runner's runner pods.
+ci_runner: false
+
+# --- Kernel and sysctl -----------------------------------------------------
+# 99-k3s-node.conf (join-cluster.sh Step 6). 0 with no swap, 180 with zram;
+# nodes with a disk swapfile set 10 in host_vars.
+vm_swappiness: 0
+# Elasticsearch's floor. A node that needs more sets it in host_vars;
+# 70-shared-search.conf never lowers a larger value (apply.py).
+vm_max_map_count: 262144
+# Swap: none, file (a disk swapfile) or zram. join-cluster.sh disables disk
+# swap; the nodes that kept or added one say so in host_vars.
+swap:
+  kind: none
+
+# GRUB_CMDLINE_LINUX_DEFAULT is "quiet splash" plus these, then the node's
+# grub_cmdline_extra. panic=10 reboots a panicked headless node; the others
+# keep the console and USB NICs awake (join-cluster.sh, kernel.sh --protect).
+grub_cmdline: [consoleblank=0, usbcore.autosuspend=-1, panic=10]
+grub_cmdline_extra: []
+grub_recordfail_timeout: 5
+
+# --- Power ---------------------------------------------------------------
+# selfhosted-power-profile.service (power_profile.py). null = no profile, and
+# any installed one is removed. Keys: pl1_w, pl2_w, governor, epp, boost,
+# thermald ('off' whenever pl1_w/pl2_w are set).
+power_profile: null
+# /etc/default/cpufrequtils. join-cluster.sh wrote GOVERNOR="performance"
+# everywhere; power profiles replaced that (#381, #386). null = the file
+# should not exist. The profile unit runs after cpufrequtils, so a leftover
+# file is overridden at boot, but it is still the opposite of the inventory.
+cpufrequtils_governor: null
+
+# --- Network ---------------------------------------------------------------
+# Tailscale exit node + subnet routes (exit_node.py). null = none.
+exit_node: null
+# Stable IPv6 addresses pinned as K3s node-ip besides the IPv4 InternalIP
+# (node_ip.py, #391). Most nodes have only rotating SLAAC addresses.
+node_ip_v6: []
+
+# --- k3s -------------------------------------------------------------------
+# kubelet flags in the k3s unit's ExecStart (--kubelet-arg). Every node lists
+# its own in host_vars: the reservations differ by node and by join date.
+kubelet_args: {}
+# config.yaml's kubelet-arg list (join-cluster.sh Step 10, container logs).
+k3s_config_kubelet_args:
+  - container-log-max-size=10Mi
+  - container-log-max-files=3
+# k3s-resolv-conf.{py,service,timer}: bounds pod DNS upstreams to three
+# (scripts/k3s/README.md). Installed where DHCP handed out too many.
+k3s_resolv_conf: false
+
+# --- Per-node extras -----------------------------------------------------
+# Files that exist on one node for a reason recorded beside them:
+#   - {path, content, mode?}
+host_files: []
+# Hand-made files that the inventory now covers some other way. Phase 2
+# (#396) deletes them; until then they show as drift.
+retire_files: []
+# Files that are known and allowed in the directories the unmanaged-files
+# check scans, beyond the ones a role writes.
+allowed_unmanaged: []

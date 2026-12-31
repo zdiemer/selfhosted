@@ -1,0 +1,13 @@
+# Managed by selfhosted/infra/node-configuration (power_profile.py)
+[Unit]
+Description=selfhosted CPU power profile (RAPL limits, governor, EPP)
+After=cpufrequtils.service loadcpufreq.service
+Before=thermald.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/local/sbin/selfhosted-power-profile
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,27 @@
+hardware:
+  model: Minisforum MS-A2
+  cpu: AMD Ryzen 9 9955HX (16C/32T)
+  ram_gib: 64
+  nic: {name: enp4s0, driver: igc, link: wired}
+  gpu: Radeon 610M (/dev/dri/renderD128); RTX 3050 planned (#217)
+  notes:
+    - Purpose-built server; runs ollama-vision.
+    - 2026-12-03 took a fresh DHCP lease (.29) with .21 hand-added as a
+      secondary. Pin its address with a router reservation, never by hand.
+
+kubelet_args:
+  max-pods: '110'
+  eviction-hard: memory.available<512Mi,nodefs.available<1Gi
+  eviction-soft: memory.available<768Mi,nodefs.available<2Gi
+  eviction-soft-grace-period: memory.available=30s,nodefs.available=1m
+  kube-reserved: cpu=200m,memory=2560Mi
+  system-reserved: cpu=200m,memory=1Gi
+
+# No power profile: ollama-vision keeps it at load ~25, balanced changed
+# nothing and boost off cost ~30% single-core (2026-12-30). It sits at ~94 C
+# by AMD design (boost to the thermal limit; Tjmax 100 C). The `performance`
+# governor it runs comes from cpufrequtils, so that file is kept here.
+cpufrequtils_governor: performance
+
+# EUI-64 ULA on enp4s0, pinned by hand 2026-10-19 and kept as it was (#391).
+node_ip_v6: ['fd35:ace4:a929:1:3a05:25ff:fe3a:5204']

@@ -1,0 +1,153 @@
+# Everything join-cluster.sh Steps 6, 7 and 10 set that is not specific to
+# k3s, storage or power. Sources are cited per task; where join-cluster.sh
+# and infra/node-configuration disagree, the newer infra/ decision wins.
+
+- name: Read installed packages and CPU vendor
+  ansible.builtin.shell: |
+    dpkg-query -W -f='${Package} ${db:Status-Status}\n' 2>/dev/null | awk '$2 == "installed" {print $1}'
+    echo "vendor=$(awk -F': ' '/^vendor_id/ {print $2; exit}' /proc/cpuinfo)"
+  register: base_probe
+  check_mode: false
+  changed_when: false
+
+- name: Work out package drift
+  ansible.builtin.set_fact:
+    base_installed: "{{ base_probe.stdout_lines | reject('match', '^vendor=') | list }}"
+    base_want: >-
+      {{ base_packages + (['intel-microcode'] if 'GenuineIntel' in base_probe.stdout else ['amd64-microcode']) }}
+
+- name: Packages (join-cluster.sh Steps 6, 7 and 10; earlyoom from apply.py)
+  ansible.builtin.debug:
+    msg: "would install: {{ base_want | difference(base_installed) | join(' ') }}"
+  changed_when: true
+  when: base_want | difference(base_installed) | length > 0
+
+- name: Packages that must stay off the node
+  ansible.builtin.debug:
+    msg: "would purge: {{ base_absent_packages | intersect(base_installed) | join(' ') }}"
+  changed_when: true
+  when: base_absent_packages | intersect(base_installed) | length > 0
+
+- name: Kernel tuning (join-cluster.sh Step 6)
+  ansible.builtin.template:
+    src: 99-k3s-node.conf.j2
+    dest: /etc/sysctl.d/99-k3s-node.conf
+    mode: '0644'
+
+- name: Elasticsearch's vm.max_map_count floor (apply.py)
+  ansible.builtin.copy:
+    dest: /etc/sysctl.d/70-shared-search.conf
+    content: |
+      # Managed by selfhosted/infra/node-configuration
+      vm.max_map_count = {{ vm_max_map_count }}
+    mode: '0644'
+
+- name: File descriptor and process limits
+  ansible.builtin.copy: {src: limits-99-k3s.conf, dest: /etc/security/limits.d/99-k3s.conf, mode: '0644'}
+
+- name: Cap journald storage
+  ansible.builtin.copy: {src: journald-size-limit.conf, dest: /etc/systemd/journald.conf.d/size-limit.conf, mode: '0644'}
+
+- name: Kernels never upgrade unattended (scripts/k3s/README.md)
+  ansible.builtin.copy: {src: 50unattended-upgrades-local, dest: /etc/apt/apt.conf.d/50unattended-upgrades-local, mode: '0644'}
+
+- name: APT reliability (scripts/k3s/apt-harden.sh)
+  ansible.builtin.copy: {src: "{{ item.src }}", dest: "{{ item.dest }}", mode: '0644'}
+  loop:
+    - {src: 99-cluster-reliability, dest: /etc/apt/apt.conf.d/99-cluster-reliability}
+    - {src: apt-daily-cluster-reliability.conf, dest: /etc/systemd/system/apt-daily.service.d/cluster-reliability.conf}
+    - {src: apt-daily-upgrade-cluster-reliability.conf, dest: /etc/systemd/system/apt-daily-upgrade.service.d/cluster-reliability.conf}
+  loop_control: {label: "{{ item.dest }}"}
+
+- name: APT timers run
+  ansible.builtin.systemd_service: {name: "{{ item }}", enabled: true, state: started}
+  loop: [apt-daily.timer, apt-daily-upgrade.timer]
+
+- name: snapd can't come back as a dependency
+  ansible.builtin.copy: {src: no-snapd, dest: /etc/apt/preferences.d/no-snapd, mode: '0644'}
+
+- name: NetworkManager and tailscaled restart on any exit; NetworkManager is upheld
+  ansible.builtin.copy: {src: "{{ item.src }}", dest: "{{ item.dest }}", mode: '0644'}
+  loop:
+    - {src: networkmanager-restart.conf, dest: /etc/systemd/system/NetworkManager.service.d/restart.conf}
+    - {src: uphold-networkmanager.conf, dest: /etc/systemd/system/multi-user.target.d/uphold-networkmanager.conf}
+    - {src: tailscaled-restart.conf, dest: /etc/systemd/system/tailscaled.service.d/restart.conf}
+  loop_control: {label: "{{ item.dest }}"}
+
+- name: Never sleep
+  ansible.builtin.systemd_service: {name: "{{ item }}", masked: true}
+  loop: [sleep.target, suspend.target, hibernate.target, hybrid-sleep.target]
+
+- name: Ignore the lid and the power key
+  ansible.builtin.lineinfile:
+    path: /etc/systemd/logind.conf
+    regexp: '^#?{{ item }}='
+    line: '{{ item }}=ignore'
+  loop: [HandleLidSwitch, HandleLidSwitchDocked, HandleLidSwitchExternalPower, HandlePowerKey]
+
+- name: Read boot target, NTP and desktop services
+  ansible.builtin.shell: |
+    echo "target=$(systemctl get-default)"
+    echo "ntp=$(timedatectl show -p NTP --value 2>/dev/null)"
+    systemctl list-unit-files --no-legend {{ base_disabled_services | join(' ') }} 2>/dev/null | awk '{print "unit=" $1 "=" $2}'
+  register: base_units
+  check_mode: false
+  changed_when: false
+
+- name: Boot headless (multi-user.target)
+  ansible.builtin.debug: {msg: "would set-default multi-user.target"}
+  changed_when: true
+  when: "'target=multi-user.target' not in base_units.stdout_lines"
+
+- name: Time sync on
+  ansible.builtin.debug: {msg: "would timedatectl set-ntp true"}
+  changed_when: true
+  when: "'ntp=yes' not in base_units.stdout_lines"
+
+- name: Desktop services off (join-cluster.sh Step 10)
+  ansible.builtin.systemd_service: {name: "{{ item.split('=')[1] }}", enabled: false, state: stopped}
+  loop: "{{ base_units.stdout_lines | select('match', '^unit=') | reject('search', '=(disabled|masked|static|alias|indirect)$') | list }}"
+  loop_control: {label: "{{ item.split('=')[1] }}"}
+
+- name: Weekly fstrim
+  ansible.builtin.systemd_service: {name: fstrim.timer, enabled: true}
+
+- name: Kernel command line (join-cluster.sh, kernel.sh --protect)
+  ansible.builtin.lineinfile:
+    path: /etc/default/grub
+    regexp: '^GRUB_CMDLINE_LINUX_DEFAULT='
+    line: 'GRUB_CMDLINE_LINUX_DEFAULT="quiet splash {{ (grub_cmdline + grub_cmdline_extra) | join(" ") }}"'
+  notify: update-grub
+
+- name: Never wait at the boot menu after a failed boot
+  ansible.builtin.lineinfile:
+    path: /etc/default/grub
+    regexp: '^GRUB_RECORDFAIL_TIMEOUT='
+    line: 'GRUB_RECORDFAIL_TIMEOUT={{ grub_recordfail_timeout }}'
+  notify: update-grub
+
+- name: Read the running kernel command line
+  ansible.builtin.command: cat /proc/cmdline
+  register: base_cmdline
+  check_mode: false
+  changed_when: false
+
+- name: Running kernel has the command line (else a reboot is pending)
+  ansible.builtin.debug:
+    msg: "running kernel lacks: {{ (grub_cmdline + grub_cmdline_extra) | map('replace', '\\\\', '') | difference(base_cmdline.stdout.split()) | join(' ') }}"
+  changed_when: true
+  when: (grub_cmdline + grub_cmdline_extra) | map('replace', '\\', '') | difference(base_cmdline.stdout.split()) | length > 0
+
+- name: Swap matches the inventory
+  ansible.builtin.include_tasks: swap.yml
+
+- name: Record what this role manages
+  ansible.builtin.set_fact:
+    managed_paths: >-
+      {{ managed_paths | default([]) + [
+        '/etc/sysctl.d/99-k3s-node.conf', '/etc/sysctl.d/70-shared-search.conf',
+        '/etc/systemd/system/NetworkManager.service.d/restart.conf',
+        '/etc/systemd/system/multi-user.target.d/uphold-networkmanager.conf',
+        '/etc/systemd/system/tailscaled.service.d/restart.conf',
+        '/etc/systemd/system/apt-daily.service.d/cluster-reliability.conf',
+        '/etc/systemd/system/apt-daily-upgrade.service.d/cluster-reliability.conf'] }}

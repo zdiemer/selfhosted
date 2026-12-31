@@ -1,0 +1,73 @@
+# k3s on the host: unit drop-ins, kubelet flags and config, node-ip, pod DNS.
+
+- name: k3s waits for Tailscale and always restarts
+  ansible.builtin.copy:
+    src: tailscale.conf
+    dest: /etc/systemd/system/{{ k3s_service }}.service.d/tailscale.conf
+    mode: '0644'
+
+- name: Images unused for a week are removed (KubeletConfiguration only; no flag exists)
+  ansible.builtin.copy:
+    src: 50-image-gc.conf
+    dest: /var/lib/rancher/k3s/agent/etc/kubelet.conf.d/50-image-gc.conf
+    mode: '0644'
+
+- name: Read kubelet flags and config.yaml's kubelet-arg
+  ansible.builtin.command:
+    cmd: python3 - {{ k3s_service }}
+    stdin: "{{ lookup('file', 'k3s_flags.py') }}"
+  register: k3s_flags_probe
+  check_mode: false
+  changed_when: false
+
+- name: Parse them
+  ansible.builtin.set_fact:
+    k3s_flags: "{{ k3s_flags_probe.stdout | from_json }}"
+
+- name: Kubelet flags in the unit match host_vars kubelet_args
+  ansible.builtin.debug:
+    msg:
+      unit: "{{ k3s_flags.unit_kubelet_args }}"
+      inventory: "{{ kubelet_args }}"
+  changed_when: true
+  when: k3s_flags.unit_kubelet_args != kubelet_args
+
+- name: Container log rotation in config.yaml
+  ansible.builtin.debug:
+    msg: "config.yaml kubelet-arg: {{ k3s_flags.config_kubelet_args }}, want at least {{ k3s_config_kubelet_args }}"
+  changed_when: true
+  when: k3s_config_kubelet_args | difference(k3s_flags.config_kubelet_args) | length > 0
+
+- name: Node-ip pin (node_ip.py check, unchanged)
+  ansible.builtin.command:
+    cmd: python3 - check {{ ([node_internal_ip] + node_ip_v6) | to_json | quote }}
+    stdin: "{{ lookup('file', repo_root ~ '/infra/node-configuration/node_ip.py') }}"
+  register: k3s_node_ip
+  check_mode: false
+  changed_when: "'DRIFT' in k3s_node_ip.stdout"
+  failed_when: k3s_node_ip.rc != 0
+
+- name: Pod DNS upstreams bounded to three (scripts/k3s/k3s-resolv-conf.*)
+  when: k3s_resolv_conf
+  block:
+    - name: k3s-resolv-conf files
+      ansible.builtin.copy: {src: "{{ repo_root }}/{{ item.src }}", dest: "{{ item.dest }}", mode: "{{ item.mode | default('0644') }}"}
+      loop:
+        - {src: scripts/k3s/k3s-resolv-conf.py, dest: /usr/local/sbin/k3s-resolv-conf.py, mode: '0755'}
+        - {src: scripts/k3s/k3s-resolv-conf.service, dest: /etc/systemd/system/k3s-resolv-conf.service}
+        - {src: scripts/k3s/k3s-resolv-conf.timer, dest: /etc/systemd/system/k3s-resolv-conf.timer}
+        - {src: scripts/k3s/k3s-resolv-conf-dependency.conf, dest: "/etc/systemd/system/{{ k3s_service }}.service.d/30-resolv-conf.conf"}
+        - {src: scripts/k3s/node-configs/common/30-resolv-conf.yaml, dest: /etc/rancher/k3s/config.yaml.d/30-resolv-conf.yaml}
+      loop_control: {label: "{{ item.dest }}"}
+    - name: k3s-resolv-conf.timer runs
+      ansible.builtin.systemd_service: {name: k3s-resolv-conf.timer, enabled: true, state: started}
+
+- name: Record what this role manages
+  ansible.builtin.set_fact:
+    managed_paths: >-
+      {{ managed_paths | default([]) + [
+        '/etc/systemd/system/' ~ k3s_service ~ '.service.d/tailscale.conf',
+        '/var/lib/rancher/k3s/agent/etc/kubelet.conf.d/50-image-gc.conf',
+        '/etc/rancher/k3s/config.yaml.d/20-node-ip.yaml'] + ([
+        '/etc/systemd/system/' ~ k3s_service ~ '.service.d/30-resolv-conf.conf',
+        '/etc/rancher/k3s/config.yaml.d/30-resolv-conf.yaml'] if k3s_resolv_conf else []) }}

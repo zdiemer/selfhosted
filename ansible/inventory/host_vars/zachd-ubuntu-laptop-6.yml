@@ -1,0 +1,37 @@
+hardware:
+  model: Dell Latitude 3190
+  cpu: Intel Pentium Silver N5030 (4C/4T)
+  ram_gib: 8
+  nic: {name: wlp1s0, driver: iwlwifi, link: wifi}
+  gpu: Intel UHD 605 (/dev/dri/renderD128)
+  notes:
+    - Wi-Fi only, and a toddler sometimes unplugs it. Short NotReady blips are that.
+    - Confirmed bad DRAM column (0x1ae7xxx in every 32 MB stride). memtest=4 and
+      the memmap fence in grub_cmdline_extra hold it off; replace the RAM.
+    - Not a CI runner or exit node because of the above. Wi-Fi cannot wake on LAN.
+
+swap: {kind: file, path: /swapfile}   # a swapfile.swap unit, not an fstab line
+vm_swappiness: 10
+
+kubelet_args:
+  max-pods: '40'
+  eviction-hard: memory.available<512Mi,nodefs.available<1Gi
+  eviction-soft: memory.available<768Mi,nodefs.available<2Gi
+  eviction-soft-grace-period: memory.available=30s,nodefs.available=1m
+  kube-reserved: cpu=100m,memory=384Mi
+  system-reserved: cpu=100m,memory=640Mi
+
+power_profile: {governor: schedutil}   # intel_cpufreq (passive)
+
+# The bad-RAM fence. The backslashes are literal in /etc/default/grub: grub's
+# shell quoting needs \$ to survive into the kernel command line.
+grub_cmdline_extra: ['memtest=4', 'memmap=0x15000000\\\$0x223000000']
+
+k3s_resolv_conf: true
+
+host_files:
+  # Apport used ~6 GiB on this 8 GiB host processing one crash (2026-09-24).
+  - {path: /etc/sysctl.d/90-no-host-coredumps.conf, src: scripts/k3s/node-configs/zachd-ubuntu-laptop-6/90-no-host-coredumps.conf}
+
+retire_files:
+  - /etc/sysctl.d/99-talaria-swap.conf   # vm.swappiness=10, now vm_swappiness above
