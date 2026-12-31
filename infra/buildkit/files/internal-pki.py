@@ -43,9 +43,13 @@ def main():
         issue('buildkit','buildkit-server-tls','buildkitd','DNS:buildkitd.buildkit.svc.cluster.local,DNS:buildkitd.buildkit.svc,DNS:localhost,IP:127.0.0.1','serverAuth')
         issue('infra','registry-internal-tls','registry','IP:10.43.200.10,DNS:registry.infra.svc.cluster.local,DNS:registry.zachd.duckdns.org','serverAuth')
         namespaces=json.loads(run(['kubectl','get','namespaces','-o','json']))['items']
+        failed=[]
         for ns in namespaces:
             name=ns['metadata']['name']
             if name=='claude' or 'actions-runner.zachd/repo' in ns['metadata'].get('labels',{}):
-                issue(name,'buildkit-client-tls',name,'URI:urn:homelab:builder:'+name,'clientAuth')
+                # One unreadable namespace must not stop the rest from renewing.
+                try:issue(name,'buildkit-client-tls',name,'URI:urn:homelab:builder:'+name,'clientAuth')
+                except Exception as e:print('FAIL: '+name+': '+str(e),flush=True);failed.append(name)
+        if failed:raise SystemExit('Client TLS not renewed in: '+', '.join(failed))
     print('Internal TLS certificates ready (90-day leaves; renew with this command).')
 if __name__=='__main__':main()

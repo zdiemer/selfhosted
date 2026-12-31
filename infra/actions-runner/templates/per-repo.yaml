@@ -39,5 +39,35 @@ metadata:
   labels:
     {{- include "actions-runner.labels" $ | nindent 4 }}
 automountServiceAccountToken: false
+{{- with $.Values.buildkitPki }}
+---
+# infra/buildkit's renewal CronJob keeps this namespace's buildkit-client-tls
+# fresh; it finds the namespace by the label above. The grant lives here, with
+# the namespace, so adding a repo grants it too (#370 added
+# arc-holyg and the job failed daily on it, skipping every namespace after it).
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: build-pki-client
+  namespace: {{ $ns }}
+  labels:
+    {{- include "actions-runner.labels" $ | nindent 4 }}
+rules:
+  - apiGroups: [""]
+    resources: [secrets]
+    resourceNames: [buildkit-client-tls]
+    verbs: [get, patch]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: build-pki-client
+  namespace: {{ $ns }}
+  labels:
+    {{- include "actions-runner.labels" $ | nindent 4 }}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: build-pki-client}
+subjects:
+  - {kind: ServiceAccount, name: {{ .serviceAccount }}, namespace: {{ .namespace }}}
+{{- end }}
 {{- end }}
 {{- end }}
