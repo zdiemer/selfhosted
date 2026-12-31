@@ -520,7 +520,10 @@ def main():
                 if not result.startswith('power profile: ') or 'FAILED' in result:
                     raise RuntimeError(f'{name}: power profile step failed: {result}')
                 print(f'  {result}', flush=True)
-                result = execute(['python3', '-c', EARLYOOM_CODE, EARLYOOM_ARGS]).decode().strip()
+                # Through onnode's helper pod, not this Job: the Job's 128Mi limit
+                # SIGKILLs `apt-get update` (zachd-ubuntu-1, 2026-12-31).
+                result = subprocess.run(['onnode', name, '--via', 'pod', '--', 'python3', '-c', EARLYOOM_CODE,
+                                         EARLYOOM_ARGS], capture_output=True, text=True).stdout.strip()
                 if not result.startswith('earlyoom: active'):
                     raise RuntimeError(f'{name}: earlyoom step failed: {result}')
                 print(f'  {result}', flush=True)

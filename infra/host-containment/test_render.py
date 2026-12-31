@@ -20,6 +20,9 @@ class Render(unittest.TestCase):
         self.assertIn('set nodes6 { type ipv6_addr; }', rules)
         self.assertIn('set control6 { type ipv6_addr; }', rules)
         self.assertNotIn('elements = {  }', rules)
+        # Stale set members must not survive a reinstall: replace, don't flush.
+        self.assertLess(rules.index('add table'), rules.index('delete table'))
+        self.assertNotIn('flush table', rules)
         self.assertIn('set nodes { type ipv4_addr; elements = { 192.168.4.21, 192.168.4.22 }; }', rules)
 
     def test_stable_ipv6_pins_are_kept(self):
