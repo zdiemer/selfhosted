@@ -257,6 +257,25 @@ grafana api POST /api/annotations '{…}' --edit
   `selfhosted/infra/alloy/README.md` before concluding nothing happened. The
   `grafana` skill and `selfhosted/infra/grafana/README.md` have the rest.
 
+## Missing something? `feature-request`
+
+When a task hits a gap in the workspace (a tool you had to install by hand, a
+command not found, access you lacked, a capability that would have helped),
+work around it, finish, and then decide whether to file it:
+
+```bash
+feature-request search ffmpeg
+feature-request file --kind tool --name ffmpeg --title "ffmpeg in the image" \
+  --need "what the task needed" --workaround "what you did" --suggest "the change"
+```
+
+It opens a labelled issue in `zdiemer/selfhosted`, or adds a +1 to an open one.
+Kinds are `tool`, `access`, `capability` and `friction`. File when another
+session would plausibly hit the same gap. Skip repo dependencies (they go in the
+repo's lockfile), one-offs (`uv run --with`), and anything you can fix in a PR
+yourself. The repo is public, so never put a secret in the text. The CLI
+refuses one anyway. The `feature-request` skill has the full guidance.
+
 ## Waiting: wait on the event, don't `sleep`
 
 A foreground `sleep` holds your turn while nothing happens, and the owner's

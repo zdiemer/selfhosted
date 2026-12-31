@@ -318,6 +318,64 @@ different version, still installs its browser into `~/.cache/ms-playwright`.
 That now works without extra libraries, because the image build ran
 `playwright install --with-deps`.
 
+### Feature requests
+
+`feature-request` lets any agent in the pod (Happy, Rex, `/term`, the Signal
+and WhatsApp gateway, codex and gemini through `AGENTS.md`) ask for a change
+to the workspace by opening a structured GitHub issue in this repo. It exists
+because agents kept installing the same tools by hand, one session at a time,
+and the owner never heard about it. Whether to file is the agent's call; the
+[`feature-request` skill](../../docs/agent-skills/feature-request/SKILL.md)
+says when it is worth it.
+
+```bash
+feature-request file --kind tool --name ffmpeg --title "ffmpeg in the image" \
+  --need "what the task needed" --workaround "what I did" --suggest "Dockerfile line"
+feature-request search ffmpeg        # open and closed requests that match
+feature-request list                 # open requests
+```
+
+| Kind | For | Label |
+|---|---|---|
+| `tool` | a CLI, runtime, library or font missing from the image (`--name` required) | `request:tool` |
+| `access` | a credential, permission, network path or RBAC verb | `request:access` |
+| `capability` | a new workspace feature, integration or surface ability | `request:capability` |
+| `friction` | works, but costs every session time | `request:friction` |
+
+Every issue also gets `agent-request`, `enhancement` and an `area:` label
+(`--area`, default `workspace`). The labels are created on first use. Triage is
+the owner's: add a P-label, or close as **not planned** with a reason, which
+stops agents refiling it.
+
+What the CLI enforces, since agents run it unattended:
+
+- **Dedupe.** A hidden key in the body (`tool:<name>`, else the kind plus the
+  title's significant words) matches open and closed requests. An open match
+  gets a +1 comment with the new session's context, at most once per session.
+  A lookalike title stops with exit 3 and the candidates, and the agent chooses
+  `--dup-of N` or `--new`. A closed match is reported, not refiled, without
+  `--new`.
+- **Redaction.** This repo is public. Text that looks like a token, private
+  key, JWT, `OP_SESSION_*`, password assignment or e-mail address is refused
+  (exit 2) without echoing it. `op://` references pass.
+- **Volume.** `FEATURE_REQUEST_DAILY_CAP` (default 5) new issues per rolling
+  24 h, counted from GitHub, so every container shares one budget.
+- **Context.** Surface, agent, container, working directory and Claude session
+  id go into a table, so the owner can find the conversation.
+
+It talks through `gh` as the owner's account, so issues show up as filed by
+`zdiemer` and the body says an agent filed it. The gateway allows
+`Bash(feature-request:*)` without a phone round-trip (`messaging.allowedTools`),
+because the point is that agents decide. A delegated instance has no `gh`
+login on its own PVC, so there it fails at `gh` rather than filing as the owner.
+
+A managed-settings hook ([`feature-request/install-nudge.py`](feature-request/install-nudge.py),
+PostToolUse and PostToolUseFailure on Bash) adds one line of context when an
+agent installs something outside a repo (`uv tool install`, `npm i -g`,
+`apt-get download`, `pip install` outside a venv, `curl | sh`, …) or hits
+`command not found`. Once per name per session; it never blocks, and repo
+dependency work (`uv sync`, `uv add`, `npm install` without `-g`) is ignored.
+
 ### One-time setup (from `/term`)
 
 1. **Tailscale**: `tailscale up --ssh=false --hostname=claude-workspace

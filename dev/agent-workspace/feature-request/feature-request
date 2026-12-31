@@ -1,0 +1,598 @@
+#!/usr/bin/env python3
+"""feature-request — file a structured, labelled GitHub issue asking the owner to
+change the workspace: a tool baked into the image, access a task needed, a new
+capability, or friction worth removing.
+
+    feature-request file --kind KIND --title T --need TEXT [options]
+    feature-request search TEXT      open and closed agent requests that match
+    feature-request list             open agent requests
+
+Kinds:
+    tool        a CLI, runtime, library or font missing from the image
+                (needs --name: the package or binary, e.g. ffmpeg)
+    access      a credential, permission, network path or cluster right
+    capability  a new workspace feature, integration or surface ability
+    friction    something that works but costs every session time
+
+Options for `file`:
+    --need TEXT        what the task needed, and why it was not available (required)
+    --name NAME        the thing itself (required for --kind tool); used to dedupe
+    --suggest TEXT     the change you would make (Dockerfile line, chart value, ...)
+    --workaround TEXT  what you did instead, so the owner can judge the cost
+    --area AREA        area label in the repo (default: workspace)
+    --dup-of N         add your context to issue N instead of opening a new one
+    --new              open a new issue even though similar ones exist
+    --dry-run          print what would be filed; write nothing
+    --json             print the result as JSON
+
+Filing never blocks the task: work around the gap, finish, and file.
+
+Deduplication. Every issue carries a hidden key (`tool:<name>`, else the
+normalised title). An open issue with the same key gets a +1 comment with this
+session's context instead of a twin, at most once per session. A similar but
+not identical open issue stops the command (exit 3) and lists the candidates,
+so you choose: --dup-of N, or --new. A closed one with the same key is
+reported and not refiled unless --new: it was either shipped or declined.
+
+Guards. The repo is public, so text that looks like a token, private key,
+password or e-mail address is refused (exit 2) without echoing it. At most
+FEATURE_REQUEST_DAILY_CAP (default 5) new issues are opened per rolling 24 h
+across every session, counted from GitHub itself; comments are not capped.
+
+Environment: FEATURE_REQUEST_REPO (default zdiemer/selfhosted),
+FEATURE_REQUEST_DAILY_CAP. Uses `gh`, which must be logged in.
+
+See dev/agent-workspace/README.md "Feature requests" in the selfhosted repo.
+"""
+
+import argparse
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+from datetime import UTC, datetime, timedelta
+
+REPO = os.environ.get("FEATURE_REQUEST_REPO", "zdiemer/selfhosted")
+DAILY_CAP = int(os.environ.get("FEATURE_REQUEST_DAILY_CAP", "5"))
+
+UMBRELLA = "agent-request"
+KINDS = {
+    "tool": "A CLI, runtime, library or font missing from the workspace image",
+    "access": "A credential, permission or network path an agent task needed",
+    "capability": "A new workspace feature, integration or surface ability",
+    "friction": "Works, but costs every agent session time",
+}
+LABEL_COLOR = {
+    "agent-request": "5319e7",
+    "request:tool": "c5def5",
+    "request:access": "f9d0c4",
+    "request:capability": "bfdadc",
+    "request:friction": "fef2c0",
+}
+LABEL_DESC = {
+    "agent-request": "Filed by an agent with the feature-request CLI",
+    **{f"request:{k}": v for k, v in KINDS.items()},
+}
+
+KEY_RE = re.compile(r"<!-- feature-request key=(\S+) -->")
+SESSION_RE = re.compile(r"<!-- feature-request session=(\S+) -->")
+
+# Refused outright, never echoed. The repo is public and an issue body is
+# indexed the moment it is posted, so "delete it afterwards" is not a fix.
+SECRET_PATTERNS = [
+    (
+        "GitHub token",
+        re.compile(r"\b(?:gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,})"),
+    ),
+    ("API key", re.compile(r"\bsk-(?:ant-)?[A-Za-z0-9_-]{20,}")),
+    ("AWS key", re.compile(r"\bAKIA[0-9A-Z]{16}\b")),
+    ("Slack token", re.compile(r"\bxox[abprs]-[A-Za-z0-9-]{10,}")),
+    ("private key", re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY-----")),
+    (
+        "JWT",
+        re.compile(r"\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}"),
+    ),
+    ("1Password session", re.compile(r"OP_SESSION_\w+=\S+")),
+    # A value, not a reference: op://… and $VAR / <placeholder> are fine to post.
+    (
+        "password assignment",
+        re.compile(
+            r"(?i)\b(?:password|passwd|secret|token)\s*[:=]\s*['\"]?(?!op://|\$|<)[^\s'\"<>`]{6,}"
+        ),
+    ),
+    # git@github.com and noreply addresses are not anybody's inbox.
+    (
+        "e-mail address",
+        re.compile(
+            r"\b(?!git@|noreply@)[A-Za-z0-9._%+-]+@(?![\w.-]*noreply)[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b"
+        ),
+    ),
+]
+
+STOPWORDS = {
+    *[
+        "a",
+        "an",
+        "the",
+        "and",
+        "or",
+        "of",
+        "to",
+        "in",
+        "on",
+        "for",
+        "with",
+        "is",
+        "are",
+        "be",
+        "by",
+        "at",
+        "from",
+        "as",
+        "it",
+        "its",
+        "this",
+        "that",
+    ],
+    *[
+        "workspace",
+        "image",
+        "agent",
+        "agents",
+        "missing",
+        "add",
+        "install",
+        "installed",
+        "need",
+        "needs",
+        "not",
+        "no",
+        "tool",
+        "tools",
+        "support",
+    ],
+}
+
+
+class Refused(Exception):
+    """A deliberate stop with its own exit code and message."""
+
+    def __init__(self, code, message):
+        super().__init__(message)
+        self.code = code
+
+
+# --- pure helpers (unit-tested) -------------------------------------------
+
+
+def normalise_name(name):
+    return re.sub(r"[^a-z0-9.+_-]+", "-", name.strip().lower()).strip("-")
+
+
+def words(text):
+    return {
+        w
+        for w in re.findall(r"[a-z0-9][a-z0-9.+_-]*", text.lower())
+        if w not in STOPWORDS and len(w) > 1
+    }
+
+
+def dedupe_key(kind, title, name):
+    if kind == "tool":
+        return f"tool:{normalise_name(name)}"
+    return f"{kind}:" + "-".join(sorted(words(title)))[:80]
+
+
+def full_title(kind, title):
+    title = title.strip()
+    return title if title.lower().startswith(f"{kind}:") else f"{kind}: {title}"
+
+
+def find_secret(*texts):
+    blob = "\n".join(t for t in texts if t)
+    for label, pattern in SECRET_PATTERNS:
+        if pattern.search(blob):
+            return label
+    return None
+
+
+def similarity(a, b):
+    wa, wb = words(a), words(b)
+    if not wa or not wb:
+        return 0.0
+    return len(wa & wb) / len(wa | wb)
+
+
+def classify(issues, key, kind, title, name):
+    """Split existing agent requests into exact-key matches and lookalikes."""
+    exact, similar = [], []
+    probe = f"{title} {name or ''}"
+    for issue in issues:
+        m = KEY_RE.search(issue.get("body") or "")
+        if m and m.group(1) == key:
+            exact.append(issue)
+            continue
+        if issue.get("state") != "OPEN":
+            continue
+        score = similarity(probe, issue["title"])
+        if name and normalise_name(name) in words(issue["title"]):
+            score = max(score, 0.6)
+        if score >= 0.5:
+            similar.append(issue)
+    return exact, similar
+
+
+def recent_count(issues, now=None):
+    now = now or datetime.now(UTC)
+    cutoff = now - timedelta(hours=24)
+    n = 0
+    for issue in issues:
+        created = datetime.fromisoformat(issue["createdAt"])
+        if created >= cutoff:
+            n += 1
+    return n
+
+
+def detect_context(env=None, cwd=None):
+    env = os.environ if env is None else env
+    cwd = cwd or os.getcwd()
+    home = env.get("HOME", "/home/node")
+    if any(k.startswith("GW_") for k in env):
+        surface = "Signal/WhatsApp gateway"
+    else:
+        surface = {
+            "rex": "Rex",
+            "happy-daemon": "Happy",
+            "term": "/term (ttyd)",
+        }.get(env.get("WORKSPACE_CONTAINER", ""), "unknown")
+    agent = env.get("AI_AGENT") or (
+        "claude-code" if env.get("CLAUDECODE") else "unknown"
+    )
+    session = env.get("CLAUDE_CODE_SESSION_ID") or env.get("CODEX_SESSION_ID") or ""
+    if cwd == home or cwd.startswith(home + "/"):
+        cwd = "~" + cwd[len(home) :]
+    return {
+        "surface": surface,
+        "agent": agent,
+        "session": session,
+        "cwd": cwd,
+        "container": env.get("WORKSPACE_CONTAINER", ""),
+    }
+
+
+def context_table(ctx, now):
+    rows = [
+        ("Surface", ctx["surface"]),
+        ("Agent", f"`{ctx['agent']}`"),
+        ("Container", f"`{ctx['container']}`" if ctx["container"] else "—"),
+        ("Working dir", f"`{ctx['cwd']}`"),
+        ("Session", f"`{ctx['session']}`" if ctx["session"] else "—"),
+        ("Filed", now.strftime("%Y-%m-%d %H:%M UTC")),
+    ]
+    return "| | |\n|---|---|\n" + "\n".join(f"| {k} | {v} |" for k, v in rows)
+
+
+def render_body(args, key, ctx, now):
+    parts = [f"## What was needed\n\n{args.need.strip()}"]
+    kind_line = f"**{args.kind}**" + (f" · `{args.name}`" if args.name else "")
+    parts.append(f"## Kind\n\n{kind_line}: {KINDS[args.kind]}")
+    if args.suggest:
+        parts.append(f"## Suggested change\n\n{args.suggest.strip()}")
+    parts.append(
+        "## Workaround used\n\n"
+        + (args.workaround.strip() if args.workaround else "None given.")
+    )
+    parts.append("## Context\n\n" + context_table(ctx, now))
+    parts.append(
+        "_Filed by an agent with `feature-request`. Owner triage: add a P-label, "
+        "or close as not planned with a reason so agents stop refiling._"
+    )
+    parts.append(
+        f"<!-- feature-request key={key} -->\n<!-- feature-request session={ctx['session'] or 'none'} -->"
+    )
+    return "\n\n".join(parts) + "\n"
+
+
+def render_comment(args, ctx, now):
+    parts = ["**Another session hit this.**", f"**Needed:** {args.need.strip()}"]
+    if args.workaround:
+        parts.append(f"**Workaround:** {args.workaround.strip()}")
+    if args.suggest:
+        parts.append(f"**Suggested:** {args.suggest.strip()}")
+    parts.append(context_table(ctx, now))
+    parts.append(f"<!-- feature-request session={ctx['session'] or 'none'} -->")
+    return "\n\n".join(parts) + "\n"
+
+
+# --- gh ----------------------------------------------------------------------
+
+
+def gh(*argv, stdin=None):
+    try:
+        proc = subprocess.run(
+            ["gh", *argv],
+            check=False,
+            input=stdin,
+            capture_output=True,
+            text=True,
+            timeout=60,
+        )
+    except FileNotFoundError:
+        raise Refused(1, "gh is not installed") from None
+    if proc.returncode != 0:
+        raise Refused(
+            1,
+            f"gh {argv[0]} {argv[1] if len(argv) > 1 else ''} failed: {proc.stderr.strip()}",
+        )
+    return proc.stdout
+
+
+def fetch_requests():
+    out = gh(
+        "issue",
+        "list",
+        "-R",
+        REPO,
+        "--label",
+        UMBRELLA,
+        "--state",
+        "all",
+        "--limit",
+        "500",
+        "--json",
+        "number,title,state,stateReason,url,body,createdAt,labels",
+    )
+    return json.loads(out or "[]")
+
+
+def ensure_labels(names):
+    have = {
+        lbl["name"]
+        for lbl in json.loads(
+            gh("label", "list", "-R", REPO, "--limit", "300", "--json", "name")
+        )
+    }
+    for name in names:
+        if name in have:
+            continue
+        if name.startswith("area:"):
+            areas = ", ".join(sorted(n[5:] for n in have if n.startswith("area:")))
+            raise Refused(2, f"there is no {name} label; --area is one of: {areas}")
+        gh(
+            "label",
+            "create",
+            name,
+            "-R",
+            REPO,
+            "--color",
+            LABEL_COLOR.get(name, "ededed"),
+            "--description",
+            LABEL_DESC.get(name, ""),
+        )
+
+
+def already_commented(number, session):
+    if not session:
+        return False
+    data = json.loads(
+        gh("issue", "view", str(number), "-R", REPO, "--json", "body,comments")
+    )
+    texts = [data.get("body") or ""] + [
+        c.get("body") or "" for c in data.get("comments", [])
+    ]
+    return any(session in SESSION_RE.findall(t) for t in texts)
+
+
+# --- commands ---------------------------------------------------------------
+
+
+def emit(args, result, text):
+    print(json.dumps(result) if args.json else text)
+
+
+def cmd_file(args):
+    if args.kind == "tool" and not args.name:
+        raise Refused(
+            2, "--kind tool needs --name (the package or binary, e.g. --name ffmpeg)"
+        )
+    leaked = find_secret(
+        args.title, args.need, args.suggest, args.workaround, args.name
+    )
+    if leaked:
+        raise Refused(
+            2,
+            f"refused: the text contains what looks like a {leaked}. The repo is public; "
+            "describe it without the value (say which 1Password item, not its contents).",
+        )
+    if args.kind == "tool" and not args.new and shutil.which(args.name):
+        raise Refused(
+            3,
+            f"`{args.name}` is already on PATH at {shutil.which(args.name)}. If you need a "
+            "different version or a missing feature of it, say so in --need and add --new.",
+        )
+
+    now = datetime.now(UTC)
+    ctx = detect_context()
+    key = dedupe_key(args.kind, args.title, args.name)
+    title = full_title(args.kind, args.title)
+    labels = [UMBRELLA, f"request:{args.kind}", "enhancement", f"area:{args.area}"]
+
+    if args.dup_of:
+        return comment_on(args, args.dup_of, ctx, now)
+
+    try:
+        issues = fetch_requests()
+    except Refused:
+        if not args.dry_run:
+            raise
+        issues = []
+    exact, similar = classify(issues, key, args.kind, args.title, args.name)
+    open_exact = [i for i in exact if i["state"] == "OPEN"]
+    if open_exact and not args.new:
+        return comment_on(
+            args, open_exact[0]["number"], ctx, now, url=open_exact[0]["url"]
+        )
+    if exact and not args.new:
+        i = exact[0]
+        how = (
+            "declined (closed as not planned)"
+            if i.get("stateReason") == "NOT_PLANNED"
+            else "closed as done"
+        )
+        raise Refused(
+            3,
+            f"#{i['number']} asked for this and was {how}: {i['url']}\n"
+            "Read its comments first. If it shipped, the image you are on may predate it. "
+            "Refile with --new only if something has changed.",
+        )
+    if similar and not args.new:
+        lines = "\n".join(
+            f"  #{i['number']}  {i['title']}  {i['url']}" for i in similar[:5]
+        )
+        raise Refused(
+            3,
+            f"similar open requests:\n{lines}\n"
+            "Re-run with --dup-of N to add your context to one, or --new if yours is different.",
+        )
+
+    body = render_body(args, key, ctx, now)
+    if args.dry_run:
+        emit(
+            args,
+            {"action": "dry-run", "title": title, "labels": labels, "body": body},
+            f"would open in {REPO}:\n  title:  {title}\n  labels: {', '.join(labels)}\n\n{body}",
+        )
+        return 0
+
+    recent = recent_count(issues, now)
+    if recent >= DAILY_CAP:
+        raise Refused(
+            4,
+            f"{recent} agent requests were opened in the last 24 h (cap {DAILY_CAP}). "
+            "Add your context to an existing one with --dup-of, or mention it to the owner.",
+        )
+    ensure_labels(labels)
+    url = gh(
+        "issue",
+        "create",
+        "-R",
+        REPO,
+        "--title",
+        title,
+        "--body-file",
+        "-",
+        *[x for lbl in labels for x in ("--label", lbl)],
+        stdin=body,
+    ).strip()
+    emit(
+        args,
+        {"action": "opened", "url": url, "title": title, "labels": labels},
+        f"opened {url}",
+    )
+    return 0
+
+
+def comment_on(args, number, ctx, now, url=None):
+    url = url or f"https://github.com/{REPO}/issues/{number}"
+    comment = render_comment(args, ctx, now)
+    if args.dry_run:
+        emit(
+            args,
+            {"action": "dry-run-comment", "issue": number, "url": url, "body": comment},
+            f"would add a +1 comment to {url}:\n\n{comment}",
+        )
+        return 0
+    if already_commented(number, ctx["session"]):
+        emit(
+            args,
+            {"action": "already-recorded", "issue": number, "url": url},
+            f"this session is already recorded on {url}; nothing to add",
+        )
+        return 0
+    gh("issue", "comment", str(number), "-R", REPO, "--body-file", "-", stdin=comment)
+    emit(
+        args,
+        {"action": "commented", "issue": number, "url": url},
+        f"an open request already covers this; added this session's context to {url}",
+    )
+    return 0
+
+
+def cmd_search(args):
+    issues = fetch_requests()
+    if args.text:
+        probe = words(args.text)
+        scored = [
+            (len(probe & words(i["title"] + " " + (i.get("body") or ""))), i)
+            for i in issues
+        ]
+        hits = [i for n, i in sorted(scored, key=lambda p: -p[0]) if n]
+    else:
+        hits = [i for i in issues if i["state"] == "OPEN"]
+    if args.json:
+        print(
+            json.dumps(
+                [
+                    {
+                        k: i[k]
+                        for k in ("number", "title", "state", "stateReason", "url")
+                    }
+                    for i in hits
+                ]
+            )
+        )
+        return 0
+    if not hits:
+        print("no matching agent requests")
+    for i in hits[:20]:
+        state = i["state"].lower() + (
+            f"/{i['stateReason'].lower()}"
+            if i["state"] != "OPEN" and i.get("stateReason")
+            else ""
+        )
+        print(f"#{i['number']:<5} {state:<20} {i['title']}\n       {i['url']}")
+    return 0
+
+
+def main(argv=None):
+    p = argparse.ArgumentParser(
+        prog="feature-request",
+        description=__doc__.split("\n\n")[0],
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+        epilog=__doc__,
+    )
+    sub = p.add_subparsers(dest="cmd", required=True)
+    f = sub.add_parser("file", help="file (or +1) a request")
+    f.add_argument("--kind", required=True, choices=sorted(KINDS))
+    f.add_argument("--title", required=True)
+    f.add_argument("--need", required=True)
+    f.add_argument("--name")
+    f.add_argument("--suggest")
+    f.add_argument("--workaround")
+    f.add_argument("--area", default="workspace")
+    g = f.add_mutually_exclusive_group()
+    g.add_argument("--dup-of", type=int, metavar="N")
+    g.add_argument("--new", action="store_true")
+    f.add_argument("--dry-run", action="store_true")
+    f.add_argument("--json", action="store_true")
+    s = sub.add_parser("search", help="find existing requests")
+    s.add_argument("text", nargs="?", default="")
+    s.add_argument("--json", action="store_true")
+    ls = sub.add_parser("list", help="open requests")
+    ls.add_argument("--json", action="store_true")
+    args = p.parse_args(argv)
+    try:
+        if args.cmd == "file":
+            return cmd_file(args)
+        if args.cmd == "list":
+            args.text = ""
+        return cmd_search(args)
+    except Refused as e:
+        print(f"feature-request: {e}", file=sys.stderr)
+        return e.code
+
+
+if __name__ == "__main__":
+    sys.exit(main())
