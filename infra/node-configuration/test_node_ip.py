@@ -84,6 +84,13 @@ class Transaction(unittest.TestCase):
         self.assertEqual(node_ip.DROPIN.read_text(), LEGACY)
         self.assertEqual(calls, [node_ip.render([V4]), LEGACY])
 
+    def test_second_restart_needs_the_pin_in_place(self):
+        with self.assertRaisesRegex(RuntimeError, 'run apply first'):
+            node_ip.main('restart', [V4])
+        node_ip.main('apply', [V4])
+        node_ip.main('restart', [V4])
+        self.assertEqual(self.restarts, ['k3s-agent', 'k3s-agent'])
+
     def test_refusals(self):
         for addresses, reason in (([V6], 'IPv4'), (['192.168.4.30'], 'not on any'),
                                   (['192.168.4.99'], 'secondary'),

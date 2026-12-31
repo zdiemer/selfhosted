@@ -364,9 +364,48 @@ def control_plane_ready():
     return len(ready) == len(servers) and etcd, f'{len(ready)}/{len(servers)} servers Ready, etcd ok={etcd}'
 
 
+def run_node_ip_unit(name, action, want):
+    """Run node_ip.py under systemd-run on the host and return its last line.
+    The helper pod's exec stream drops while kubelet restarts; keep asking."""
+    script = '/run/selfhosted-node-ip.py'
+    subprocess.run(['onnode', name, '--via', 'pod', '-f', '-', '--', 'sh', '-c',
+                    f'umask 077; cat > {script}'], input=NODE_IP_SOURCE, text=True, check=True)
+    unit = f'selfhosted-node-ip-{action}-{int(time.time())}'
+    subprocess.run(['onnode', name, '--via', 'pod', '--unit', unit,
+                    shlex.join(['python3', script, action, want])], check=True, stdout=subprocess.DEVNULL)
+    deadline, shown = time.monotonic() + 600, 0
+    while time.monotonic() < deadline:
+        time.sleep(10)
+        probe = subprocess.run(
+            ['onnode', name, '--via', 'pod', '--',
+             'sh', '-c', f'systemctl is-active {unit} || true; journalctl -u {unit} -o cat --no-pager'],
+            capture_output=True, text=True)
+        if probe.returncode:
+            continue
+        state, _, log = probe.stdout.partition('\n')
+        lines = [l for l in log.splitlines() if l.startswith('node-ip: ')]
+        for line in lines[shown:]:
+            print('  ' + line, flush=True)
+        shown = len(lines)
+        if state.strip() not in ('active', 'activating') and lines:
+            return lines[-1]
+    raise SystemExit(f"{name}: {unit} gave no result within 10 minutes; onnode {name} 'journalctl -u {unit}'")
+
+
+def wait_control_plane(name):
+    for _ in range(18):
+        ok, why = control_plane_ready()
+        if ok:
+            break
+        time.sleep(10)
+    print(f'  control plane: {why}', flush=True)
+    if not ok:
+        raise SystemExit(f'{name}: control plane unhealthy after restart: {why}')
+
+
 def node_ip_change(node, action):
     """check runs in the helper pod; apply/rollback restart k3s, so they run under
-    systemd-run on the host and this polls the unit's journal for the outcome."""
+    systemd-run on the host (run_node_ip_unit)."""
     name = node['metadata']['name']
     want = json.dumps(node_ips(node))
     if action == 'check':
@@ -378,57 +417,34 @@ def node_ip_change(node, action):
         ok, why = control_plane_ready()
         if not ok:
             raise SystemExit(f'{name}: refusing to restart an etcd member: {why}')
-    script = '/run/selfhosted-node-ip.py'
-    subprocess.run(['onnode', name, '--via', 'pod', '-f', '-', '--', 'sh', '-c',
-                    f'umask 077; cat > {script}'], input=NODE_IP_SOURCE, text=True, check=True)
-    unit = f'selfhosted-node-ip-{int(time.time())}'
-    subprocess.run(['onnode', name, '--via', 'pod', '--unit', unit,
-                    shlex.join(['python3', script, action, want])], check=True)
-    # The helper pod's exec stream drops while kubelet restarts; keep asking.
-    deadline, last = time.monotonic() + 600, ''
-    while time.monotonic() < deadline:
-        time.sleep(10)
-        probe = subprocess.run(
-            ['onnode', name, '--via', 'pod', '--',
-             'sh', '-c', f'systemctl is-active {unit} || true; journalctl -u {unit} -o cat --no-pager'],
-            capture_output=True, text=True)
-        if probe.returncode:
-            continue
-        state, _, log = probe.stdout.partition('\n')
-        lines = [l for l in log.splitlines() if l.startswith('node-ip: ')]
-        for line in lines[len(last.splitlines()):]:
-            print('  ' + line, flush=True)
-        last = '\n'.join(lines)
-        if state.strip() not in ('active', 'activating') and lines:
-            break
-    else:
-        raise SystemExit(f'{name}: {unit} gave no result within 10 minutes; '
-                         f"onnode {name} 'journalctl -u {unit}'")
-    if not last.splitlines()[-1].startswith(('node-ip: verified', 'node-ip: rolled back')):
-        raise SystemExit(f'{name}: {last.splitlines()[-1]}')
+    last = run_node_ip_unit(name, action, want)
+    if not last.startswith(('node-ip: verified', 'node-ip: rolled back')):
+        raise SystemExit(f'{name}: {last}')
     subprocess.run(['kubectl', 'wait', '--for=condition=Ready', f'node/{name}', '--timeout=180s'],
                    check=True, stdout=subprocess.DEVNULL)
-    if action == 'apply':
-        # K3s's embedded cloud controller rewrites status.addresses on its own
-        # sync, minutes after kubelet is up; a dropped IPv6 lingers until then.
-        for _ in range(42):
-            current = json.loads(subprocess.check_output(['kubectl', 'get', 'node', name, '-o', 'json']))
-            got = [a['address'] for a in current['status']['addresses'] if a['type'] == 'InternalIP']
-            if got == node_ips(node):
-                break
-            time.sleep(10)
-        else:
-            raise SystemExit(f'{name}: Node InternalIPs still {got} after 7 minutes, expected {node_ips(node)}')
-        print(f'  InternalIP: {", ".join(got)}', flush=True)
     if server:
-        for _ in range(18):
-            ok, why = control_plane_ready()
-            if ok:
-                break
-            time.sleep(10)
-        print(f'  control plane: {why}', flush=True)
-        if not ok:
-            raise SystemExit(f'{name}: control plane unhealthy after restart: {why}')
+        wait_control_plane(name)
+    if action != 'apply' or 'restarted' not in last:
+        return
+    # K3s's embedded cloud controller rewrites status.addresses on its own
+    # sync, minutes after kubelet is up; a dropped IPv6 lingers until then.
+    for _ in range(42):
+        current = json.loads(subprocess.check_output(['kubectl', 'get', 'node', name, '-o', 'json']))
+        got = [a['address'] for a in current['status']['addresses'] if a['type'] == 'InternalIP']
+        if got == node_ips(node):
+            break
+        time.sleep(10)
+    else:
+        raise SystemExit(f'{name}: Node InternalIPs still {got} after 7 minutes, expected {node_ips(node)}')
+    print(f'  InternalIP: {", ".join(got)}', flush=True)
+    # Then restart once more, so nothing in k3s starts from the stale Node.
+    last = run_node_ip_unit(name, 'restart', want)
+    if not last.startswith('node-ip: verified'):
+        raise SystemExit(f'{name}: {last}')
+    subprocess.run(['kubectl', 'wait', '--for=condition=Ready', f'node/{name}', '--timeout=180s'],
+                   check=True, stdout=subprocess.DEVNULL)
+    if server:
+        wait_control_plane(name)
 
 
 def apply_ci_role(node):
@@ -457,6 +473,8 @@ def main():
                         help='only check Wake-on-LAN on the default-route interface')
     parser.add_argument('--node-ip', action='store_true',
                         help='only check the K3s node-ip pin (#391); --apply restarts k3s on that node')
+    parser.add_argument('--restart', action='store_true',
+                        help='with --node-ip: one plain k3s restart on a node whose pin is in place')
     parser.add_argument('--rollback', action='store_true',
                         help='undo the last --hardening, --wake-on-lan or --node-ip change before reboot')
     args = parser.parse_args()
@@ -473,8 +491,11 @@ def main():
         missing = set(args.node) - {n['metadata']['name'] for n in nodes}
         if missing:
             raise SystemExit('unknown node(s): ' + ', '.join(sorted(missing)))
+    if args.restart and not (args.node_ip and len(args.node or []) == 1 and not (args.apply or args.rollback)):
+        parser.error('--restart takes --node-ip and exactly one --node')
     if args.node_ip:
-        action = 'rollback' if args.rollback else 'apply' if args.apply else 'check'
+        action = ('restart' if args.restart else 'rollback' if args.rollback
+                  else 'apply' if args.apply else 'check')
         for node in nodes:
             print(node['metadata']['name'], 'node-ip', action, flush=True)
             node_ip_change(node, action)

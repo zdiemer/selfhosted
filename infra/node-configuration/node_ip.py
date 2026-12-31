@@ -12,9 +12,13 @@ it only at start, so a changed pin restarts k3s or k3s-agent (KillMode=process:
 pods keep running) and waits for kubelet to answer again. If it doesn't, the
 previous drop-in is put back and the unit restarted again.
 
-Usage: node_ip.py check|apply|rollback '["192.168.4.22", ...]'
+Usage: node_ip.py check|apply|restart|rollback '["192.168.4.22", ...]'
 `apply` restarts k3s, so run it under systemd-run (onnode --unit), never in the
-helper pod's exec stream, which a kubelet restart cuts.
+helper pod's exec stream, which a kubelet restart cuts. `restart` is the plain
+second restart apply.py does once the Node's InternalIPs have converged: a k3s
+component reads the Node at startup, while the old IPv6 is still on it, and
+logs "NodeIPs changed" against that stale copy about once a minute until k3s
+restarts again (seen on all eight re-pinned nodes, 2026-12-31).
 """
 import ipaddress
 import json
@@ -144,6 +148,12 @@ def main(action, addresses):
     current = pinned(text) if text is not None else []
     print(f'node-ip: unit={name} pinned={",".join(current) or "none"} want={",".join(addresses)}',
           flush=True)
+    if action == 'restart':
+        if current != addresses:
+            raise RuntimeError('pin is not in place; run apply first')
+        restart(name)
+        print('node-ip: verified (restarted ' + name + ' on the converged Node)')
+        return
     if action == 'rollback':
         state = json.loads(BACKUP.read_text())
         put_back(state['text'])

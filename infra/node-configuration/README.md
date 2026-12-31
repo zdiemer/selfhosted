@@ -163,6 +163,13 @@ again. `apply.py` then waits for the Node to be Ready with exactly the pinned
 InternalIPs. Before restarting a control-plane node it requires every server
 Ready and etcd healthy, and it checks the same again afterwards. Same addresses
 means no restart. `KillMode=process` keeps pods running across the restart.
+
+A pin that drops an IPv6 address restarts twice. The cloud controller removes
+the old address from the Node a minute or so after the first restart, but a
+k3s component has already read the Node by then and logs `NodeIPs changed`
+against that stale copy about once a minute, indefinitely. So once the Node's
+InternalIPs match the pin, `--apply` restarts once more. `--node-ip --restart
+--node NODE` does just that second restart.
 Reapply after a node's IPv4 changes (a new DHCP reservation, #168).
 
 ## earlyoom
