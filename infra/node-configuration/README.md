@@ -189,6 +189,51 @@ NetworkManager: the kernel's OOM kill of dbus on zachd-ubuntu-3 (2026-12-24)
 stopped NetworkManager and lost the DHCP lease. systemd-oomd is left as Ubuntu
 ships it (active on the nodes with swap, scoped to user sessions and swap).
 
+## Tailscale exit nodes
+
+`EXIT_NODES` in `apply.py` makes zachd-ubuntu-4 and -6 Tailscale exit nodes,
+each also advertising the home LAN `192.168.4.0/22` as a subnet route. That is
+the personal VPN: how to use it from a phone or laptop is in
+[docs/personal-vpn.md](../../docs/personal-vpn.md). Both are wired, always-on
+workers, so neither ubuntu-2 (lockups), laptop-6 (Wi-Fi, bad RAM) nor a
+control-plane node carries tailnet clients' traffic. Two exit nodes mean the
+subnet route fails over by itself, and a client can pick the other exit.
+
+`exit_node.py` turns on IPv6 forwarding (IPv4 forwarding is already on for
+k3s) and runs `tailscale set --advertise-exit-node --advertise-routes=...`.
+Turning on IPv6 forwarding makes the kernel ignore Router Advertisements
+unless the interface's `accept_ra` is 2. These nodes take their IPv6 address and
+default route from RAs the kernel handles (NetworkManager's `ipv6.method` is
+`ignore`). Without that setting the route would expire about 30 minutes later
+and take the node's IPv6 with it. So `/etc/sysctl.d/80-selfhosted-exit-node.conf`
+sets `accept_ra = 2` on the default-route interface first, then
+`net.ipv6.conf.all.forwarding = 1`. The step refuses if a sysctl file read later
+would undo either key at boot. The advertisement persists in tailscaled's state.
+A node removed from the map has both withdrawn on the next `--apply`. On every
+other node the step is a no-op.
+
+The tailnet policy (`infra/provider-iac/tailscale/policy.hujson`)
+auto-approves the exit and the LAN route for members' own devices, so a reinstalled
+or newly added exit node needs no click in the admin console. Tagged hosts such
+as the Whatnow droplet can't approve themselves. Only the member grant
+reaches the internet or the LAN through them. Shared users and tagged devices
+cannot. The exit nodes don't touch gluetun or the qBit pod, whose VPN lives in
+its own network namespace. Tailscale's own rules masquerade and accept
+the forwarded traffic, alongside k3s's FORWARD chains.
+
+Check a node:
+
+```sh
+onnode zachd-ubuntu-4 'tailscale debug prefs | grep -A3 AdvertiseRoutes;
+  sysctl net.ipv6.conf.all.forwarding net.ipv6.conf.enp88s0.accept_ra;
+  ip -6 route show default'
+```
+
+The IPv6 default route's `expires` should keep resetting toward 1800 s. If it
+counts down to zero, RAs are not being accepted. Tailscale's admin console may
+note that UDP GRO forwarding is off on the NIC. That only limits throughput
+above what the home uplink can carry anyway.
+
 ## Existing-node security baseline
 
 Run from this directory. This mode uses onnode's pod route and does not run

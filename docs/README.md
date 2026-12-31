@@ -10,6 +10,7 @@ Put service-specific operating guidance beside that service's chart.
 |---|---|
 | [Disaster recovery](disaster-recovery.md) | Recovery dependencies, bootstrap order, and backup checks |
 | [K3s upgrades](k3s-upgrade.md) | One-node upgrade procedure and failure recovery |
+| [Personal VPN](personal-vpn.md) | Browsing through home from a phone or laptop via the Tailscale exit nodes |
 | [Notification routing](notification-routing.md) | Topics, fallback policy, and public webhook configuration |
 | [SMS gateway recovery](sms-gateway-recovery.md) | Handset checks and delivery verification |
 | [Shared repository instructions](code-tree-CLAUDE.md) | Source for the parent code-tree CLAUDE.md |
