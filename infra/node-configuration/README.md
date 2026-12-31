@@ -209,6 +209,18 @@ Disable Apport where present because its startup rewrites both core_pattern
 and suid_dumpable. Existing dump files are left alone. K3s config permissions
 are restricted where the file exists. No network or k3s restart is needed.
 
+The baseline also sets `kernel.apparmor_restrict_unprivileged_userns=1`,
+Ubuntu 24.04's default. It was `0` on six nodes from July 2026, set fleet-wide
+so rootless buildkit could run Unconfined. buildkit has had a named AppArmor
+profile since 2026-10-21, as has steam-headless, and both grant `userns`
+themselves. Ordinary pods run under containerd's default profile, which the
+restriction does not affect, so the Firefox scrapers (Talaria, money) keep
+their sandbox namespaces. The restriction only stops an *unconfined*,
+unprivileged process: a privileged or AppArmor-Unconfined container running as
+non-root, or a host process with no profile. Give such a workload its own
+profile with `userns,` rather than lowering this. `--apply` also removes the
+superseded `/etc/sysctl.d/60-buildkit-userns.conf`, and `--rollback` restores it.
+
 An apply failure restores prior settings. Before reboot, the latest change
 can also be undone with `python3 apply.py --hardening --node NODE --rollback`.
 The root-only snapshot in /run records settings, drop-ins and the config mode,

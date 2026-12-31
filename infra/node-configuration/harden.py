@@ -11,6 +11,12 @@ DUMPS = Path('/etc/systemd/coredump.conf.d/90-k3s-no-host-coredumps.conf')
 CONFIG = Path('/etc/rancher/k3s/config.yaml')
 PROC = Path('/proc/sys')
 BACKUP = Path('/run/k3s-hardening-172.json')
+# July 2026's buildkit workaround set the userns restriction to 0 here on every
+# node. buildkit has had its own AppArmor profile since 2026-10-21 and the
+# baseline now sets 1 (99-z sorts after 60-, so it wins either way), but a file
+# that says 0 is a trap for whoever reads it next. Removed on apply, restored
+# on rollback.
+SUPERSEDED = (Path('/etc/sysctl.d/60-buildkit-userns.conf'),)
 DUMP_POLICY = '[Coredump]\nStorage=none\nProcessSizeMax=0\n'
 
 
@@ -44,7 +50,7 @@ def settings(policy):
 
 
 def restore(state):
-    for path in (SYSCTL, DUMPS):
+    for path in (SYSCTL, DUMPS, *SUPERSEDED):
         original = state['files'][str(path)]
         if original is None:
             path.unlink(missing_ok=True)
@@ -68,7 +74,7 @@ def main(action, policy):
         BACKUP.unlink()
         return
     files = {SYSCTL: policy, DUMPS: DUMP_POLICY}
-    for path in (*files, CONFIG):
+    for path in (*files, *SUPERSEDED, CONFIG):
         if path.is_symlink() or (path.exists() and not path.is_file()):
             raise RuntimeError(f'Unexpected file type: {path}')
     expected = settings(policy)
@@ -80,12 +86,13 @@ def main(action, policy):
             raise RuntimeError(f'Stronger existing protection: {p}')
     changed = [p for p, v in expected.items() if current[str(p)] != v]
     pending = [p for p, v in files.items() if not p.exists() or p.read_text() != v]
+    stale = [p for p in SUPERSEDED if p.exists()]
     mode = CONFIG.stat().st_mode & 0o777 if CONFIG.exists() else None
     active, enabled = service('is-active'), service('is-enabled')
-    print(f'{len(changed)} kernel changes, {len(pending)} drop-ins, '
+    print(f'{len(changed)} kernel changes, {len(pending)} drop-ins, {len(stale)} superseded, '
           f'k3s mode={oct(mode) if mode is not None else "absent"}, '
           f'apport active={active} enabled={enabled}', flush=True)
-    if not (changed or pending or mode not in (None, 0o600) or active or enabled):
+    if not (changed or pending or stale or mode not in (None, 0o600) or active or enabled):
         print('baseline verified')
         return
     if action == 'check':
@@ -97,7 +104,7 @@ def main(action, policy):
         current[str(limit)] = limit.read_text().strip()
     state = dict(mode=mode, active=active, enabled=enabled, values=current,
                  files={str(p): [p.read_text(), p.stat().st_mode & 0o777]
-                        if p.exists() else None for p in files})
+                        if p.exists() else None for p in (*files, *SUPERSEDED)})
     write(BACKUP, json.dumps(state), 0o600)
     try:
         if enabled:
@@ -106,6 +113,8 @@ def main(action, policy):
             run('systemctl', 'stop', 'apport.service')
         for path in pending:
             write(path, files[path])
+        for path in stale:
+            path.unlink()
         if mode is not None:
             CONFIG.chmod(0o600)
         run('/usr/lib/systemd/systemd-sysctl', str(SYSCTL))
