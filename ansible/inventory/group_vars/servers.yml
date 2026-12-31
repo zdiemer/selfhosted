@@ -1,0 +1,2 @@
+k3s_service: k3s
+etcd_voter: true

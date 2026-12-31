@@ -1,5 +1,12 @@
 # Shared node prerequisites
 
+Per-node desired state (CI runners, power profiles, exit nodes, node-ip IPv6
+pins, the memory-tier threshold) is read from the Ansible inventory,
+[`ansible/inventory`](../../ansible/inventory/), not from constants here.
+`ansible/check.sh` reports every node's drift from that inventory across
+everything this script and `k3s-cluster/join-cluster.sh` set. The Ansible
+roles take these steps over in #396 and #397.
+
 Run `python3 infra/node-configuration/apply.py` to review the inventory, then
 add `--apply` when enrolling a node or changing its memory. The operator needs
 cluster administrator access. No application holds node-write credentials and
@@ -60,11 +67,11 @@ and restarts every 10 s with no start limit. The hand-made copy had
 default 5-starts-per-10-s limit applied. The step writes it under `[Unit]` and
 runs only `systemctl daemon-reload`, then checks k3s's main PID did not change.
 
-`CI_NODES` (`zachd-ubuntu-laptop`, `-laptop-2`) are labelled
+Nodes with `ci_runner: true` in host_vars (`zachd-ubuntu-laptop`, `-laptop-2`) are labelled
 `infra.zachd.dev/ci-runner=preferred` and tainted with the same key as
 `PreferNoSchedule`. The label is what `infra/actions-runner` runner pods prefer.
 The taint steers other new pods elsewhere without evicting anything, so the
-laptops keep room for CI bursts. Removing a node from `CI_NODES` clears both on
+laptops keep room for CI bursts. Setting it back to false clears both on
 the next `--apply`.
 
 The maintenance Job pins `nodeName`, bypassing the scheduler, so on a node whose
@@ -81,7 +88,7 @@ belongs to `infra/cluster-status`.
 
 ## CPU power profiles
 
-`POWER_PROFILES` in `apply.py` gives a node RAPL package limits (`pl1_w`,
+A node's `power_profile` in host_vars gives it RAPL package limits (`pl1_w`,
 `pl2_w`), a cpufreq governor and an EPP hint. `--apply` installs them as a
 oneshot unit, `selfhosted-power-profile.service`, which runs
 `/usr/local/sbin/selfhosted-power-profile`. The unit applies them immediately
@@ -96,14 +103,14 @@ it back on. ubuntu-2's 45 W cap crept to 100 W, and after a thermald restart to
 61-65 W, within half an hour. Profiles that only change the governor restart a
 running thermald instead. `boost: False` disables turbo/boost
 (`cpufreq/boost`, or `intel_pstate/no_turbo` on Intel). If a
-node is removed from the map, the next `--apply` removes its unit, and firmware
+node's profile is set to null, the next `--apply` removes its unit, and firmware
 defaults come back at the following boot. Check a node with
 `systemctl status selfhosted-power-profile` and
 `cat /sys/class/powercap/intel-rapl:0/constraint_*_power_limit_uw`.
 
 Only zachd-ubuntu-2, a 2018 Mac mini whose fan Linux can't control, has one:
 45/55 W, `powersave`, `balance_performance`. The benchmark numbers are in the
-comment above `POWER_PROFILES` and in #381. Measure before you add a profile.
+comment above its `power_profile` and in #381. Measure before you add a profile.
 On ubuntu-2 the cooler was the limit at 52 W, far below the 100 W PL1, so the
 65 W cap the issue first suggested would never have engaged.
 
@@ -155,7 +162,7 @@ Kubelet kept the expired one, logged `failed to validate secondaryNodeIP` every
 host guard's IPv6 allowlist went stale behind it (#408).
 
 `--node-ip` writes `/etc/rancher/k3s/config.yaml.d/20-node-ip.yaml` (mode 0600)
-with the node's IPv4 InternalIP, plus the stable IPv6 address in `NODE_IP_V6`
+with the node's IPv4 InternalIP, plus the stable IPv6 address in host_vars `node_ip_v6`
 for the nodes that have one (zachd-ubuntu-3 and -5, EUI-64, pinned by hand in
 October). It refuses an address that isn't on an interface, is a secondary, or
 is a temporary or deprecated IPv6 address, and refuses if `node-ip` is also set
@@ -198,7 +205,7 @@ ships it (active on the nodes with swap, scoped to user sessions and swap).
 
 ## Tailscale exit nodes
 
-`EXIT_NODES` in `apply.py` makes zachd-ubuntu-4 and -6 Tailscale exit nodes,
+`exit_node` in host_vars makes zachd-ubuntu-4 and -6 Tailscale exit nodes,
 each also advertising the home LAN `192.168.4.0/22` as a subnet route. That is
 the personal VPN: how to use it from a phone or laptop is in
 [docs/personal-vpn.md](../../docs/personal-vpn.md). Both are wired, always-on
@@ -216,7 +223,7 @@ and take the node's IPv6 with it. So `/etc/sysctl.d/80-selfhosted-exit-node.conf
 sets `accept_ra = 2` on the default-route interface first, then
 `net.ipv6.conf.all.forwarding = 1`. The step refuses if a sysctl file read later
 would undo either key at boot. The advertisement persists in tailscaled's state.
-A node removed from the map has both withdrawn on the next `--apply`. On every
+A node whose `exit_node` is null has both withdrawn on the next `--apply`. On every
 other node the step is a no-op.
 
 The tailnet policy (`infra/provider-iac/tailscale/policy.hujson`)

@@ -1,0 +1,22 @@
+# What join-cluster.sh's laptop block left that still applies with no
+# battery fitted. The charge-cap and battery watchdog parts only matter with
+# a battery; a host_vars `battery: true` will bring them in (#396).
+
+- name: Bluetooth radio stays off
+  ansible.builtin.copy: {src: blacklist-bluetooth.conf, dest: /etc/modprobe.d/blacklist-bluetooth.conf, mode: '0644'}
+
+- name: Read TLP
+  ansible.builtin.command: dpkg-query -W -f='${db:Status-Status}' tlp
+  register: laptop_tlp
+  check_mode: false
+  changed_when: false
+  failed_when: false
+
+- name: TLP installed
+  ansible.builtin.debug: {msg: "would install: tlp"}
+  changed_when: true
+  when: laptop_tlp.stdout | default('') != 'installed'
+
+- name: TLP runs
+  ansible.builtin.systemd_service: {name: tlp, enabled: true}
+  when: laptop_tlp.stdout | default('') == 'installed'

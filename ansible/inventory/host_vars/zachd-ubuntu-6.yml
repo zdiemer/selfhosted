@@ -1,0 +1,23 @@
+hardware:
+  model: Getorli GT103 mini PC
+  cpu: AMD Ryzen 7 6800H (8C/16T)
+  ram_gib: 28
+  nic: {name: enp2s0, driver: r8169, link: wired}
+  gpu: Radeon 680M (/dev/dri/renderD128)
+  notes:
+    - Tailscale exit node (#378).
+
+kubelet_args:
+  max-pods: '110'
+  eviction-hard: memory.available<512Mi,nodefs.available<1Gi
+  eviction-soft: memory.available<768Mi,nodefs.available<2Gi
+  eviction-soft-grace-period: memory.available=30s,nodefs.available=1m
+  kube-reserved: cpu=200m,memory=768Mi
+  system-reserved: cpu=200m,memory=1Gi
+
+# Ran pinned at ~92 C / ~50 W package around the clock. Boost off: idle
+# 92 -> 61 C and 32 -> 12 W, all-core 84 -> 63 C and 47 -> 24 W, for -20-25%
+# peak CPU (3.2 GHz cap). amd-pstate-epp.
+power_profile: {governor: powersave, epp: balance_performance, boost: false}
+
+exit_node: {routes: [192.168.4.0/22]}

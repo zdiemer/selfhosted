@@ -1,0 +1,25 @@
+#!/bin/sh
+# Managed by selfhosted/infra/node-configuration (power_profile.py)
+set -e
+{% set rapl = '/sys/class/powercap/intel-rapl:0' %}
+{% set cpus = '/sys/devices/system/cpu' %}
+{% if power_profile.pl1_w is defined %}
+echo {{ power_profile.pl1_w * 1000000 }} > {{ rapl }}/constraint_0_power_limit_uw
+{% endif %}
+{% if power_profile.pl2_w is defined %}
+echo {{ power_profile.pl2_w * 1000000 }} > {{ rapl }}/constraint_1_power_limit_uw
+{% endif %}
+{% if power_profile.governor is defined or power_profile.epp is defined %}
+for c in {{ cpus }}/cpu[0-9]*/cpufreq; do
+{% if power_profile.governor is defined %}
+  echo {{ power_profile.governor }} > "$c/scaling_governor"
+{% endif %}
+{% if power_profile.epp is defined %}
+  echo {{ power_profile.epp }} > "$c/energy_performance_preference"
+{% endif %}
+done
+{% endif %}
+{% if power_profile.boost is defined %}
+{% set on = 1 if power_profile.boost else 0 %}
+if [ -e {{ cpus }}/cpufreq/boost ]; then echo {{ on }} > {{ cpus }}/cpufreq/boost; else echo {{ 1 - on }} > {{ cpus }}/intel_pstate/no_turbo; fi
+{% endif %}

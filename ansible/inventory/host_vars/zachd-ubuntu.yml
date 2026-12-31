@@ -1,0 +1,36 @@
+# The original node: first control-plane member (cluster-init), and the host
+# the selfhosted timers and Docker daemon run on.
+hardware:
+  model: HP ProDesk 400 G2 Mini
+  cpu: Intel Core i3-6100T (2C/4T)
+  ram_gib: 16
+  nic: {name: enp1s0, driver: r8169, link: wired}
+  gpu: Intel HD 530 (/dev/dri/renderD128)
+  notes:
+    - Runs a separate Docker daemon (docker-cache-prune.timer) beside k3s's containerd.
+    - Hosts selfhosted-tailscale-expiry and the scripts/systemd timers.
+
+# A 4 GiB /swap.img from the Ubuntu installer, still active. Never revisited
+# when join-cluster.sh started disabling swap; 99-k3s-node.conf says 0.
+swap: {kind: file, path: /swap.img}
+
+# Older unit than the other two servers: lower reservations, no eviction-soft,
+# no max-pods (110 default).
+kubelet_args:
+  eviction-hard: memory.available<256Mi,nodefs.available<1Gi
+  kube-reserved: cpu=100m,memory=2560Mi
+  system-reserved: cpu=100m,memory=256Mi
+
+k3s_resolv_conf: true
+
+host_files:
+  # Docker build-cache prune (scripts/k3s/README.md "Docker build-cache retention").
+  - {path: /etc/systemd/system/docker-cache-prune.service, src: scripts/systemd/docker-cache-prune.service}
+  - {path: /etc/systemd/system/docker-cache-prune.timer, src: scripts/systemd/docker-cache-prune.timer}
+
+# Operator tools on the primary host, installed by hand outside apt.
+allowed_unmanaged:
+  - /usr/local/bin/buf
+  - /usr/local/bin/helm
+  - /usr/local/bin/sops
+  - /usr/local/bin/starship

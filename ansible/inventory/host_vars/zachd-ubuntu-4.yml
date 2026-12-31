@@ -1,0 +1,30 @@
+hardware:
+  model: Minisforum Venus Series
+  cpu: Intel Core i9-13900H (14C/20T)
+  ram_gib: 32
+  nic: {name: enp88s0, driver: igc, link: wired}
+  gpu: Intel Iris Xe (/dev/dri/renderD128)
+  notes:
+    - Purpose-built server. Tailscale exit node (#378).
+    - 2026-09-11 thrashed page cache 19 min at load 189 with no OOM kill (earlyoom, #171).
+
+swap: {kind: file, path: /swapfile}
+vm_swappiness: 10
+
+kubelet_args:
+  max-pods: '110'
+  eviction-hard: memory.available<512Mi,nodefs.available<1Gi
+  eviction-soft: memory.available<768Mi,nodefs.available<2Gi
+  eviction-soft-grace-period: memory.available=30s,nodefs.available=1m
+  kube-reserved: cpu=200m,memory=768Mi
+  system-reserved: cpu=200m,memory=1Gi
+
+# Benchmarked 2026-12-30 under its normal load: the balanced EPP took idle
+# 60 -> 50 W and 83 -> 78 C, removed single-core throttling, all-core -2%
+# (noise). A 45/65 W cap cost ~24% all-core, so no RAPL cap.
+power_profile: {governor: powersave, epp: balance_performance}
+
+exit_node: {routes: [192.168.4.0/22]}
+
+retire_files:
+  - /etc/sysctl.d/99-swapfile.conf   # vm.swappiness=10, now vm_swappiness above

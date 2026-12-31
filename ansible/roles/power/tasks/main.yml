@@ -1,0 +1,38 @@
+# CPU power profiles (power_profile.py, #381). The template and unit must
+# render byte-for-byte what power_profile.py writes; tests/test_power_template.py
+# holds them to that.
+
+- name: Profile script and unit
+  when: power_profile is not none
+  block:
+    - name: Profile script
+      ansible.builtin.template: {src: selfhosted-power-profile.j2, dest: /usr/local/sbin/selfhosted-power-profile, mode: '0755'}
+    - name: Profile unit
+      ansible.builtin.copy: {src: selfhosted-power-profile.service, dest: /etc/systemd/system/selfhosted-power-profile.service, mode: '0644'}
+    - name: Profile applies at boot
+      ansible.builtin.systemd_service: {name: selfhosted-power-profile.service, enabled: true}
+
+- name: No profile, so no profile files
+  ansible.builtin.file: {path: "{{ item }}", state: absent}
+  loop: [/usr/local/sbin/selfhosted-power-profile, /etc/systemd/system/selfhosted-power-profile.service]
+  when: power_profile is none
+
+- name: cpufrequtils' boot-time governor
+  ansible.builtin.copy:
+    dest: /etc/default/cpufrequtils
+    content: |
+      GOVERNOR="{{ cpufrequtils_governor }}"
+    mode: '0644'
+  when: cpufrequtils_governor is not none
+
+- name: No cpufrequtils governor pin (the power profile owns the governor)
+  ansible.builtin.file: {path: /etc/default/cpufrequtils, state: absent}
+  when: cpufrequtils_governor is none
+
+- name: Live values match the profile (power_profile.py's own verification)
+  ansible.builtin.command:
+    cmd: python3 - {{ power_profile | default({}, true) | to_json | quote }}
+    stdin: "{{ lookup('file', 'power_live.py') }}"
+  register: power_live
+  check_mode: false
+  changed_when: power_live.stdout | length > 0

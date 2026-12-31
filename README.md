@@ -29,6 +29,9 @@ install/upgrade scripts. Per-project secrets live in a gitignored
 The exception is [`scripts/k3s/`](scripts/k3s/), which isn't a project: it
 operates on the nodes themselves (health, disk cleanup, rolling restarts, OS
 and k3s upgrades) over `tailscale ssh`, so it lives at the repo root.
+[`ansible/`](ansible/) is the nodes' host configuration: one inventory with
+every node's hardware and desired state, and a drift check against the fleet
+(#386).
 
 [`plans/`](plans/) is the other non-project folder: designs that are decided but
 not yet deployed, usually blocked on hardware or a maintenance window. A plan is

@@ -1,0 +1,27 @@
+# Hand edits: config files that nothing in the repo declares (#386 step 2).
+# Runs last, after every role has added to managed_paths.
+
+- name: Find undeclared config files
+  vars:
+    known: >-
+      {{ (managed_paths | default([])) + (unmanaged_other_owners.keys() | list) + allowed_unmanaged
+         + retire_files + ['/usr/local/sbin/selfhosted-power-profile',
+                           '/etc/systemd/system/selfhosted-power-profile.service',
+                           '/usr/local/bin/tailscale-watchdog', '/usr/local/bin/wifi-watchdog',
+                           '/usr/local/sbin/k3s-resolv-conf.py', '/etc/systemd/system/k3s-resolv-conf.service',
+                           '/etc/systemd/system/k3s-resolv-conf.timer', '/etc/default/earlyoom',
+                           '/etc/security/limits.d/99-k3s.conf', '/etc/systemd/journald.conf.d/size-limit.conf',
+                           '/etc/systemd/coredump.conf.d/90-k3s-no-host-coredumps.conf',
+                           '/etc/apt/apt.conf.d/50unattended-upgrades-local',
+                           '/etc/apt/apt.conf.d/99-cluster-reliability', '/etc/apt/preferences.d/no-snapd',
+                           '/etc/modprobe.d/blacklist-bluetooth.conf'] }}
+  ansible.builtin.command:
+    cmd: python3 - {{ known | to_json | quote }}
+    stdin: "{{ lookup('file', 'unmanaged.py') }}"
+  register: unmanaged_found
+  check_mode: false
+  changed_when: unmanaged_found.stdout_lines | length > 0
+
+- name: Undeclared files (declare them in host_vars, or retire them)
+  ansible.builtin.debug: {msg: "{{ unmanaged_found.stdout_lines }}"}
+  when: unmanaged_found.stdout_lines | length > 0

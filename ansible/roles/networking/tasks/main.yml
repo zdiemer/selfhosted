@@ -1,0 +1,123 @@
+# DNS, NetworkManager, the node's address, the exit node and Wake-on-LAN
+# (apply.py TAILSCALE_CODE, RESOLV_CODE, NM_CODE, ADDRESS_CODE, exit_node.py,
+# wake_on_lan.py). The why of each is in infra/node-configuration/README.md.
+
+- name: NetworkManager never manages cni0, flannel or pod veths
+  ansible.builtin.copy:
+    dest: /etc/NetworkManager/conf.d/90-selfhosted-k8s-unmanaged.conf
+    content: |
+      # Managed by selfhosted/infra/node-configuration
+      [keyfile]
+      unmanaged-devices=interface-name:cni0;interface-name:flannel*;interface-name:veth*
+    mode: '0644'
+
+- name: Host DNS goes straight to resolved's upstreams, never the svclb stub path
+  ansible.builtin.file:
+    path: /etc/resolv.conf
+    src: ../run/systemd/resolve/resolv.conf
+    state: link
+    force: true
+
+- name: Read live network state
+  ansible.builtin.shell: |
+    python3 - <<'PY'
+    import json, subprocess
+    out = lambda *a: subprocess.run(a, capture_output=True, text=True).stdout
+    route = out('ip', '-4', 'route', 'get', '1.1.1.1').split()
+    dev = route[route.index('dev') + 1]
+    src = route[route.index('src') + 1]
+    addrs = json.loads(out('ip', '-4', '-j', 'addr', 'show', 'dev', dev))[0]['addr_info']
+    held = [{'local': a['local'], 'secondary': bool(a.get('secondary'))}
+            for a in addrs if a.get('scope') == 'global']
+    try:
+        prefs = json.loads(out('tailscale', 'debug', 'prefs'))
+    except ValueError:
+        prefs = {}
+    ra = out('sysctl', '-n', 'net.ipv6.conf.%s.accept_ra' % dev).strip()
+    fwd = out('sysctl', '-n', 'net.ipv6.conf.all.forwarding').strip()
+    nm = out('nmcli', '-t', '-f', 'DEVICE,STATE', 'device')
+    managed = [d for d, _, s in (l.rpartition(':') for l in nm.splitlines())
+               if (d == 'cni0' or d.startswith(('flannel', 'veth'))) and s != 'unmanaged']
+    print(json.dumps({'dev': dev, 'src': src, 'held': held, 'corp_dns': prefs.get('CorpDNS'),
+                      'routes': sorted(prefs.get('AdvertiseRoutes') or []), 'accept_ra': ra,
+                      'ipv6_forwarding': fwd, 'nm_managed_k8s': managed}))
+    PY
+  register: net_probe
+  check_mode: false
+  changed_when: false
+
+- name: Parse it
+  ansible.builtin.set_fact:
+    net: "{{ net_probe.stdout | from_json }}"
+
+- name: Tailscale DNS is off (tailscale set --accept-dns=false)
+  ansible.builtin.debug: {msg: "CorpDNS is {{ net.corp_dns }}"}
+  changed_when: true
+  when: net.corp_dns is not false
+
+- name: NetworkManager reports no Kubernetes interface as managed
+  ansible.builtin.debug: {msg: "managed: {{ net.nm_managed_k8s | join(',') }}"}
+  changed_when: true
+  when: net.nm_managed_k8s | length > 0
+
+- name: Traffic leaves from the InternalIP, which is the interface's only address
+  vars:
+    mine: "{{ net.held | selectattr('local', 'equalto', node_internal_ip) | list }}"
+    others: "{{ net.held | rejectattr('local', 'equalto', node_internal_ip) | map(attribute='local') | list }}"
+  ansible.builtin.debug:
+    msg: >-
+      InternalIP {{ node_internal_ip }}: default source {{ net.src }} via {{ net.dev }}
+      {{- '; not on the interface' if mine | length == 0 else '' }}
+      {{- '; held as a secondary' if mine | length > 0 and mine[0].secondary else '' }}
+      {{- '; ' ~ net.dev ~ ' also holds ' ~ others | join(',') if others | length > 0 else '' }}.
+      Fix with a router reservation, never a hand-added address.
+  changed_when: true
+  when: net.src != node_internal_ip or mine | length == 0 or mine[0].secondary or others | length > 0
+
+- name: Exit node sysctls (exit_node.py)
+  ansible.builtin.copy:
+    dest: /etc/sysctl.d/80-selfhosted-exit-node.conf
+    content: |
+      # Managed by selfhosted/infra/node-configuration (exit_node.py)
+      # Tailscale exit node: forward IPv6 for tailnet clients.
+      {% if net.accept_ra in ['1', '2'] %}
+      # Keep taking RAs (address, default route) while forwarding.
+      net.ipv6.conf.{{ net.dev }}.accept_ra = 2
+      {% endif %}
+      net.ipv6.conf.all.forwarding = 1
+    mode: '0644'
+  when: exit_node is not none
+
+- name: Not an exit node, so no exit-node sysctls
+  ansible.builtin.file: {path: /etc/sysctl.d/80-selfhosted-exit-node.conf, state: absent}
+  when: exit_node is none
+
+- name: Tailscale advertises exactly the inventory's routes
+  vars:
+    want: "{{ (['0.0.0.0/0', '::/0'] + exit_node.routes) | sort if exit_node is not none else [] }}"
+  ansible.builtin.debug: {msg: "advertising {{ net.routes }}, inventory {{ want }}"}
+  changed_when: true
+  when: net.routes != want
+
+- name: Exit node's live IPv6 forwarding and RA acceptance
+  ansible.builtin.debug:
+    msg: "net.ipv6.conf.all.forwarding={{ net.ipv6_forwarding }}, {{ net.dev }}.accept_ra={{ net.accept_ra }}"
+  changed_when: true
+  when: exit_node is not none and (net.ipv6_forwarding != '1' or net.accept_ra == '1')
+
+- name: Wake-on-LAN check (wake_on_lan.py check, unchanged)
+  ansible.builtin.command:
+    cmd: python3 - check
+    stdin: "{{ lookup('file', repo_root ~ '/infra/node-configuration/wake_on_lan.py') }}"
+  register: net_wol
+  check_mode: false
+  changed_when: "'would change' in net_wol.stdout"
+  failed_when: net_wol.rc != 0 and 'REFUSED' not in (net_wol.stdout ~ net_wol.stderr)
+
+- name: Record what this role manages
+  ansible.builtin.set_fact:
+    managed_paths: >-
+      {{ managed_paths | default([]) + [
+        '/etc/NetworkManager/conf.d/90-selfhosted-k8s-unmanaged.conf',
+        '/etc/NetworkManager/conf.d/91-selfhosted-wake-on-lan.conf',
+        '/etc/sysctl.d/80-selfhosted-exit-node.conf'] }}

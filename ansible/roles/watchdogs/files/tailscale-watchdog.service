@@ -1,0 +1,7 @@
+[Unit]
+Description=Tailscale connectivity watchdog
+After=tailscaled.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/bin/tailscale-watchdog

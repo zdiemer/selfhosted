@@ -1,0 +1,14 @@
+- name: Read active swap
+  ansible.builtin.command: swapon --show=NAME --noheadings
+  register: base_swap
+  check_mode: false
+  changed_when: false
+
+- name: Swap is what the inventory says
+  vars:
+    want: >-
+      {{ [] if swap.kind == 'none' else (['/dev/zram0'] if swap.kind == 'zram' else [swap.path]) }}
+  ansible.builtin.debug:
+    msg: "swap active: {{ base_swap.stdout_lines }}, inventory: {{ want }} ({{ swap.kind }})"
+  changed_when: true
+  when: base_swap.stdout_lines | sort != want | sort

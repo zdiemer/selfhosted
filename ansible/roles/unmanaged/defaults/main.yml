@@ -1,0 +1,17 @@
+# Files another tool installs and owns. Reported by owner, never as drift.
+unmanaged_other_owners:
+  /etc/systemd/system/k3s.service: k3s installer
+  /etc/systemd/system/k3s-agent.service: k3s installer
+  /usr/local/bin/k3s: k3s installer
+  /usr/local/bin/k3s-killall.sh: k3s installer
+  /usr/local/bin/k3s-uninstall.sh: k3s installer
+  /usr/local/bin/k3s-agent-uninstall.sh: k3s installer
+  /var/lib/rancher/k3s/agent/etc/kubelet.conf.d/00-k3s-defaults.conf: k3s
+  /etc/systemd/system/k3s.service.d/40-host-guard.conf: infra/host-containment
+  /etc/systemd/system/k3s-agent.service.d/40-host-guard.conf: infra/host-containment
+  /etc/systemd/system/selfhosted-host-guard.service: infra/host-containment
+  /etc/systemd/system/selfhosted-tailscale-expiry.service: infra/tailscale-expiry
+  /etc/systemd/system/selfhosted-tailscale-expiry.timer: infra/tailscale-expiry
+  # Written by debconf from the unattended-upgrades package's questions.
+  /etc/apt/apt.conf.d/20auto-upgrades: unattended-upgrades (debconf)
+  /etc/apt/apt.conf.d/50unattended-upgrades: unattended-upgrades (debconf)

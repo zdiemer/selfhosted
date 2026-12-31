@@ -1,0 +1,40 @@
+hardware:
+  model: Dell XPS 13 9350
+  cpu: Intel Core i5-6200U (2C/4T)
+  ram_gib: 8
+  nic: {name: enx9c69d33ba255, driver: cdc_ncm, link: wired (USB-C adapter)}
+  gpu: Intel HD 520 (/dev/dri/renderD128)
+  notes:
+    - No battery fitted. The USB-C adapter cannot wake on a magic packet.
+
+ci_runner: true
+
+swap: {kind: zram}
+vm_swappiness: 180
+
+kubelet_args:
+  max-pods: '110'
+  eviction-hard: memory.available<512Mi,nodefs.available<1Gi
+  eviction-soft: memory.available<768Mi,nodefs.available<2Gi
+  eviction-soft-grace-period: memory.available=30s,nodefs.available=1m
+  kube-reserved: cpu=100m,memory=256Mi
+  system-reserved: cpu=100m,memory=512Mi
+
+# No power profile: intel_pstate already runs powersave (no cpufrequtils file).
+# Joined before the consoleblank/usbcore GRUB params; panic=10 only.
+
+vm_max_map_count: 1048576   # raised by hand; apply.py keeps a larger value
+
+k3s_resolv_conf: true
+
+host_files:
+  - path: /etc/systemd/zram-generator.conf
+    content: |
+      [zram0]
+      zram-size = ram / 2
+      compression-algorithm = zstd
+      swap-priority = 100
+      fs-type = swap
+
+retire_files:
+  - /etc/sysctl.d/99-zram-swappiness.conf   # vm.swappiness=180, now vm_swappiness above

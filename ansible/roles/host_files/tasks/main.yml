@@ -1,0 +1,17 @@
+# Per-node files declared in host_vars (host_files, retire_files).
+
+- name: Per-node files
+  ansible.builtin.copy:
+    dest: "{{ item.path }}"
+    content: "{{ item.content if item.content is defined else lookup('file', repo_root ~ '/' ~ item.src) ~ '\n' }}"
+    mode: "{{ item.mode | default('0644') }}"
+  loop: "{{ host_files }}"
+  loop_control: {label: "{{ item.path }}"}
+
+- name: "Files the inventory now covers another way (deleted in #396)"
+  ansible.builtin.file: {path: "{{ item }}", state: absent}
+  loop: "{{ retire_files }}"
+
+- name: Record what this role manages
+  ansible.builtin.set_fact:
+    managed_paths: "{{ managed_paths | default([]) + host_files | map(attribute='path') | list }}"

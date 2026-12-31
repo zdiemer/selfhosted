@@ -1,0 +1,12 @@
+# Userspace OOM killer (#171, apply.py EARLYOOM_*). See infra/node-configuration/README.md.
+
+- name: Thresholds below kubelet's eviction; never kill the node's own daemons
+  ansible.builtin.copy:
+    dest: /etc/default/earlyoom
+    content: |
+      # Managed by selfhosted/infra/node-configuration (#171)
+      EARLYOOM_ARGS="{{ earlyoom_args }}"
+    mode: '0644'
+
+- name: earlyoom runs
+  ansible.builtin.systemd_service: {name: earlyoom, enabled: true, state: started}

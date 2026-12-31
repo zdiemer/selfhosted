@@ -1,0 +1,3 @@
+earlyoom_args: >-
+  -m 3 -M 393216 -r 3600 --avoid
+  ^(k3s|k3s-server|k3s-agent|containerd|containerd-shim.*|tailscaled|sshd|systemd.*|dbus-daemon|dbus-broker|NetworkManager|earlyoom)$

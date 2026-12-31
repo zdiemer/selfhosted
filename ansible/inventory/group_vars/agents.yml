@@ -1,0 +1,2 @@
+k3s_service: k3s-agent
+etcd_voter: false
