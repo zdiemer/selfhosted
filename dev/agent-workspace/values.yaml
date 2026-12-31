@@ -231,7 +231,10 @@ image:
   # v63: Signal can send [[send:]] files from $WORKSPACE_SCRATCH (#401):
   #      signal-cli mounts scratch read-only, and the gateway refuses a path
   #      signal-cli can't see with a reason instead of relaying ENOENT.
-  tag: "v63"
+  # v64: feature-request on PATH: agents file labelled, deduped GitHub issues
+  #      asking for a tool, access or capability, plus a hook that nudges them
+  #      when they install something by hand or hit "command not found".
+  tag: "v64"
   # Static tag, so always re-pull on pod (re)start to pick up rebuilds.
   pullPolicy: Always
 
@@ -618,9 +621,14 @@ messaging:
   # else round-trips "Claude wants: … reply 1/2/3". `!auto on` allows those
   # unprompted too — but a question or a plan still reaches the chat, because
   # an auto-allowed question comes back unanswered and silently vanishes.
+  # feature-request is the one write here: it opens or +1s a labelled issue in
+  # selfhosted, and the owner asked that agents decide that for themselves
+  # rather than round-trip it to the phone. Its own guards (dedupe, redaction,
+  # a daily cap) are the backstop; see README "Feature requests".
   allowedTools: >-
     Read Glob Grep LS WebFetch WebSearch TodoWrite
     Bash(git status:*) Bash(git log:*) Bash(git diff:*) Bash(ls:*) Bash(rg:*)
+    Bash(feature-request:*)
   # Model and reasoning depth for every run. `!model` / `!effort` override per
   # chat at runtime; these are the defaults every chat starts from.
   model: claude-opus-5-5

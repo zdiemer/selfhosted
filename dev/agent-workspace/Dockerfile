@@ -291,6 +291,13 @@ RUN su node -s /bin/sh -c 'cat /etc/claude-code/managed-settings.d/50-sleep-guar
       && test -x /usr/local/libexec/claude-hooks/sleep-guard.py' \
  && [ "$(stat -c %a /etc/claude-code)" = 755 ] \
  && [ "$(stat -c %a /etc/claude-code/managed-settings.d)" = 755 ]
+# Feature-request nudge (feature-request/): a PostToolUse(+Failure) hook that,
+# when an agent installs something by hand or hits "command not found", adds
+# one line pointing at `feature-request`. Never blocks; once per name per session.
+COPY --chmod=0755 feature-request/install-nudge.py /usr/local/libexec/claude-hooks/install-nudge.py
+COPY --chmod=0644 feature-request/60-feature-request-nudge.json /etc/claude-code/managed-settings.d/60-feature-request-nudge.json
+RUN su node -s /bin/sh -c 'cat /etc/claude-code/managed-settings.d/60-feature-request-nudge.json >/dev/null \
+      && echo "{}" | /usr/local/libexec/claude-hooks/install-nudge.py'
 
 # The messaging gateway (Signal/WhatsApp → headless claude, see gateway/ and
 # README "Messaging surface"). In-repo app baked into this image;
@@ -331,6 +338,11 @@ RUN su node -s /bin/sh -c 'cat /usr/local/share/selfhosted/truenas-api.crt >/dev
 # the raw HTTP API, with a Viewer token by default and an Editor one on --edit.
 COPY --chmod=0755 grafana-cli /usr/local/bin/grafana
 RUN su node -s /bin/sh -c 'grafana --help >/dev/null'
+# feature-request: agents file structured, labelled GitHub issues asking for a
+# tool, access or capability in the workspace (feature-request/, README
+# "Feature requests"). gh does the talking; the CLI dedupes and redacts.
+COPY --chmod=0755 feature-request/feature-request /usr/local/bin/feature-request
+RUN su node -s /bin/sh -c 'feature-request --help >/dev/null'
 
 # shot: real headless Chromium for agents (shot/). "I couldn't check how it
 # looks, this workspace can't run a browser" was the commonest complaint after
