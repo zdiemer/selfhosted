@@ -1,0 +1,68 @@
+{{- range $node := .Values.servers }}
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: etcd-backup-{{ $node }}
+  labels:
+    {{- include "etcd-backup.labels" $ | nindent 4 }}
+    etcd-backup.zachd/node: {{ $node }}
+spec:
+  schedule: {{ $.Values.schedule | quote }}
+  timeZone: {{ $.Values.timeZone }}
+  concurrencyPolicy: Forbid
+  # A missed run (node down at :30) is caught by the next one, 12 h later.
+  startingDeadlineSeconds: 3600
+  successfulJobsHistoryLimit: 1
+  failedJobsHistoryLimit: 2
+  jobTemplate:
+    spec:
+      backoffLimit: 2
+      activeDeadlineSeconds: 1800
+      template:
+        metadata:
+          labels:
+            {{- include "etcd-backup.labels" $ | nindent 12 }}
+            etcd-backup.zachd/node: {{ $node }}
+        spec:
+          restartPolicy: Never
+          automountServiceAccountToken: false
+          nodeSelector:
+            kubernetes.io/hostname: {{ $node }}
+          tolerations:
+            - {key: node-role.kubernetes.io/control-plane, operator: Exists, effect: NoSchedule}
+          # Root, because the snapshots are root:root 0600 and root as owner
+          # reads them without any capability. Nothing else: every capability
+          # dropped, read-only root, the host directory mounted read-only.
+          securityContext:
+            runAsUser: 0
+            runAsGroup: 0
+            seccompProfile: {type: RuntimeDefault}
+          containers:
+            - name: copy
+              image: {{ $.Values.image }}
+              command: [python3, /script/copy.py]
+              env:
+                - {name: NODE_NAME, value: {{ $node | quote }}}
+                - {name: KEEP_SCHEDULED, value: {{ $.Values.retention.scheduled | quote }}}
+                - {name: KEEP_OTHER, value: {{ $.Values.retention.other | quote }}}
+                - {name: MAX_SOURCE_AGE, value: {{ mul $.Values.maxSourceAgeHours 3600 | quote }}}
+                - {name: PYTHONDONTWRITEBYTECODE, value: "1"}
+              securityContext:
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities: {drop: [ALL]}
+              resources:
+                {{- toYaml $.Values.resources | nindent 16 }}
+              volumeMounts:
+                - {name: snapshots, mountPath: /snapshots, readOnly: true}
+                - {name: backup, mountPath: /backup}
+                - {name: script, mountPath: /script, readOnly: true}
+          volumes:
+            - name: snapshots
+              hostPath: {path: {{ $.Values.snapshotDir }}, type: Directory}
+            - name: backup
+              persistentVolumeClaim: {claimName: etcd-snapshots}
+            - name: script
+              configMap: {name: etcd-backup-script}
+{{- end }}

@@ -14,6 +14,7 @@
   "exceptions": {
     "crowdsec": "Agent reads host log files using hostPath mounts.",
     "democratic-csi": "Storage drivers require privileged containers, host networking and host device mounts.",
+    "etcd-backup": "Snapshot copy reads each k3s server's etcd snapshot directory through a read-only hostPath (root, no capabilities, no network). Nothing else may run here: the namespace holds the snapshots' only off-node copy.",
     "games": "Steam Sunshine requires host ports; other applications inherit this namespace exception until it is isolated.",
     "infra": "Node exporter uses host networking/PID/mounts; short-lived node-maintenance jobs require privilege.",
     "kube-system": "CNI/service load-balancers, storage and device plugins require host access.",

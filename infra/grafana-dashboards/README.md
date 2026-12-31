@@ -106,6 +106,7 @@ do not fall through to the default notification policy. See
 | CronJob overdue | a schedule stopped advancing (see below) |
 | Job failed | a run happened and failed |
 | Talaria database backup is overdue | a Talaria pg_dump CronJob has not succeeded in 8 days (weekly full) or 26 hours (daily user tables); pages |
+| etcd snapshots have not reached the NAS | an `etcd-backup` CronJob (infra/etcd-backup) has not succeeded in 26 hours: the copy is failing or k3s stopped snapshotting |
 | CrowdSec overflow spike | >20 threshold crossings in 15m |
 | CrowdSec parser failing | elevated unparsed Traefik input; investigate access-log failures and mixed-in service warnings |
 | TLS certificate expiring | under 14 days |

@@ -1,0 +1,26 @@
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: etcd-snapshots
+  labels:
+    {{- include "etcd-backup.labels" . | nindent 4 }}
+  annotations:
+    # Uninstalling the chart must never take the backups with it. upgrade.sh
+    # also sets the bound PV to Retain, since the class's policy is Delete.
+    helm.sh/resource-policy: keep
+spec:
+  accessModes: [ReadWriteMany]
+  storageClassName: {{ .Values.storage.storageClass }}
+  resources:
+    requests:
+      storage: {{ .Values.storage.size }}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: etcd-backup-script
+  labels:
+    {{- include "etcd-backup.labels" . | nindent 4 }}
+data:
+  copy.py: |
+    {{- .Files.Get "files/copy.py" | nindent 4 }}

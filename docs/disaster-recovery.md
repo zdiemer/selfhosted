@@ -13,7 +13,8 @@ check or capacity inventory is not evidence that a restore will work.
   tolerates one member failure. Confirm membership and healthy API endpoints.
   If only one server is left, follow
   [etcd-single-survivor.md](etcd-single-survivor.md). It is not rehearsed yet
-  (#355), and snapshots exist only on each server's own disk (#356).
+  (#355). Snapshots are copied off-node to the NAS every 12 h, and the restore
+  keys are in 1Password ([infra/etcd-backup](../infra/etcd-backup/README.md)).
 - NAS-backed application volumes, registry storage, and restic repositories
   share the TrueNAS failure domain. A backup on the same NAS does not protect
   against losing it. Verify an independent copy before relying on NAS recovery.
@@ -37,7 +38,10 @@ scripts/k3s/drain-preflight.sh --all
 ## Recovery material
 
 Keep server configuration, matching K3s server tokens, encryption configuration,
-etcd snapshots, and application backups outside the failed node. Credentials
+etcd snapshots, and application backups outside the failed node. etcd snapshots
+go to the NAS volume `etcd-backup/etcd-snapshots`, one directory per server, and
+the token and `encryption-config.json` are in the 1Password document
+`infra-etcd-restore-keys` ([infra/etcd-backup](../infra/etcd-backup/README.md)). Credentials
 must remain private and outside Git. Verify checksums and retrieve the archives
 without depending on the Kubernetes API before maintenance.
 
@@ -98,7 +102,9 @@ in favor of [provider IaC](../infra/provider-iac/README.md); recovery remains un
 ## Improvements to plan
 
 - A tested first-server bootstrap procedure and stable API entry point.
-- An isolated etcd snapshot restore test.
+- Implemented: an isolated etcd snapshot restore test
+  (`infra/etcd-backup/restore-test.py`): the newest NAS copy plus the vault's
+  keys restore into a throwaway k3s whose Secrets match the live cluster.
 - Enough schedulable headroom and redundant placement for critical services.
 - Implemented: [Node3 PostgreSQL storage](../infra/postgres-storage/README.md) reduces
   disk contention but does not provide PostgreSQL high availability.

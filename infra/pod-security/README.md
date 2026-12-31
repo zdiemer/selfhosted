@@ -32,7 +32,7 @@ restricted namespaces must also reject a pod missing restricted security fields.
 
 ## Exceptions and limitations
 
-The nine namespace exceptions and their reasons are explicit in `policy.json`.
+The ten namespace exceptions and their reasons are explicit in `policy.json`.
 They cover storage/device/virtualization agents and a few application-specific
 requirements (Steam host ports, Gluetun NET_ADMIN, Minecraft hostPath, Talaria
 restore capabilities). **PSA privileged is not a security boundary**:

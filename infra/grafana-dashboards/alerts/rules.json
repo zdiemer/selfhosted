@@ -1585,6 +1585,86 @@
     ]
   },
   {
+    "uid": "sh-etcd-backup-overdue",
+    "title": "etcd snapshots have not reached the NAS",
+    "condition": "C",
+    "ruleGroup": "selfhosted",
+    "for": "15m",
+    "isPaused": false,
+    "noDataState": "NoData",
+    "execErrState": "Error",
+    "labels": {
+      "severity": "critical",
+      "cluster": "home-k3s"
+    },
+    "annotations": {
+      "summary": "A k3s server's etcd snapshot copy (infra/etcd-backup) has not succeeded in 26 hours, two missed 12-hourly runs. The value is the fraction of that allowance used. Either k3s stopped snapshotting on that server (the copy fails on purpose when the newest scheduled snapshot is over 13 h old) or the copy to the NAS is failing; `kubectl -n etcd-backup get jobs` and the job log say which.",
+      "description": "A CronJob that has never succeeded counts from its creation. These are the only off-node etcd snapshots (#356)."
+    },
+    "notification_settings": {
+      "receiver": "unwired"
+    },
+    "data": [
+      {
+        "refId": "A",
+        "relativeTimeRange": {
+          "from": 600,
+          "to": 0
+        },
+        "datasourceUid": "__PROM_UID__",
+        "model": {
+          "refId": "A",
+          "expr": "(time() - max by (cronjob) (kube_cronjob_status_last_successful_time{cluster=\"home-k3s\",namespace=\"etcd-backup\",cronjob=~\"etcd-backup-.+\"} or kube_cronjob_created{cluster=\"home-k3s\",namespace=\"etcd-backup\",cronjob=~\"etcd-backup-.+\"})) / 93600",
+          "instant": true,
+          "range": false,
+          "editorMode": "code",
+          "intervalMs": 60000,
+          "maxDataPoints": 43200
+        }
+      },
+      {
+        "refId": "C",
+        "relativeTimeRange": {
+          "from": 600,
+          "to": 0
+        },
+        "datasourceUid": "__expr__",
+        "model": {
+          "refId": "C",
+          "type": "threshold",
+          "datasource": {
+            "type": "__expr__",
+            "uid": "__expr__"
+          },
+          "expression": "A",
+          "conditions": [
+            {
+              "evaluator": {
+                "params": [
+                  1
+                ],
+                "type": "gt"
+              },
+              "operator": {
+                "type": "and"
+              },
+              "query": {
+                "params": [
+                  "C"
+                ]
+              },
+              "reducer": {
+                "params": [],
+                "type": "last"
+              },
+              "type": "query"
+            }
+          ]
+        }
+      }
+    ]
+  },
+  {
     "uid": "sh-backup-observer",
     "title": "Backup status collection failed",
     "condition": "C",

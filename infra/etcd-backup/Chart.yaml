@@ -1,0 +1,9 @@
+apiVersion: v2
+name: etcd-backup
+description: Copies each k3s server's etcd snapshots off the node to the NAS (#356)
+type: application
+version: 0.1.0
+# No image of our own: a stdlib Python script on the upstream image.
+appVersion: "3.14.7"
+maintainers:
+  - name: zachd
