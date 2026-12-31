@@ -133,6 +133,62 @@ allocatable, check that the node's current requests still fit under it:
 the kubelet re-admits running pods when it restarts. Verify with
 `kubectl get --raw /api/v1/nodes/<n>/proxy/configz`.
 
+## K3s node-ip pins
+
+```bash
+python3 apply.py --node-ip                                  # check every node
+python3 apply.py --node-ip --apply --node zachd-ubuntu-laptop
+python3 apply.py --node-ip --rollback --node zachd-ubuntu-laptop
+```
+
+Without a pin, kubelet picks a secondary IPv6 InternalIP by itself, and on most
+nodes the only candidates are SLAAC privacy addresses that rotate and expire.
+Kubelet kept the expired one, logged `failed to validate secondaryNodeIP` every
+~10 s and flipped between ULA and GUA addresses about once a minute (#391). The
+host guard's IPv6 allowlist went stale behind it (#408).
+
+`--node-ip` writes `/etc/rancher/k3s/config.yaml.d/20-node-ip.yaml` (mode 0600)
+with the node's IPv4 InternalIP, plus the stable IPv6 address in `NODE_IP_V6`
+for the nodes that have one (zachd-ubuntu-3 and -5, EUI-64, pinned by hand in
+October). It refuses an address that isn't on an interface, is a secondary, or
+is a temporary or deprecated IPv6 address, and refuses if `node-ip` is also set
+in `config.yaml`, another drop-in or the unit's flags.
+
+A changed pin needs a k3s or k3s-agent restart, so `--apply` copies `node_ip.py`
+to `/run` and runs it under `onnode --unit`: the helper pod's exec stream drops
+while kubelet restarts, and a unit survives that. The unit restarts the service,
+waits up to 180 s for kubelet's `127.0.0.1:10248/healthz` (and, on a server,
+the local `/readyz`), and on failure puts the previous drop-in back and restarts
+again. `apply.py` then waits for the Node to be Ready with exactly the pinned
+InternalIPs. Before restarting a control-plane node it requires every server
+Ready and etcd healthy, and it checks the same again afterwards. Same addresses
+means no restart. `KillMode=process` keeps pods running across the restart.
+
+A pin that drops an IPv6 address restarts twice. The cloud controller removes
+the old address from the Node a minute or so after the first restart, but a
+k3s component has already read the Node by then and logs `NodeIPs changed`
+against that stale copy about once a minute, indefinitely. So once the Node's
+InternalIPs match the pin, `--apply` restarts once more. `--node-ip --restart
+--node NODE` does just that second restart.
+Reapply after a node's IPv4 changes (a new DHCP reservation, #168).
+
+## earlyoom
+
+`--apply` installs earlyoom on every node, configured in `/etc/default/earlyoom`
+(written before the package, which is installed with `--force-confold`, so it
+never starts on the package default of `-m 10`). It sends SIGTERM at the lower
+of 3% and 384 MiB available, SIGKILL at half that, and on a node with swap only
+once free swap is also under 10%. That sits below kubelet's eviction thresholds
+(soft 768Mi, hard 512Mi, see below), so kubelet still evicts first. earlyoom is
+the backstop for the case kubelet is too slow for: a fast allocation that drives
+the kernel into page-cache thrash with no OOM kill (zachd-ubuntu-4, 2026-09-11:
+19 minutes at load 189). It picks by `oom_score`, which includes kubelet's
+per-QoS `oom_score_adj`, so BestEffort pods go first and k3s (-999) never does.
+`--avoid` also protects containerd, tailscaled, sshd, systemd, dbus and
+NetworkManager: the kernel's OOM kill of dbus on zachd-ubuntu-3 (2026-12-24)
+stopped NetworkManager and lost the DHCP lease. systemd-oomd is left as Ubuntu
+ships it (active on the nodes with swap, scoped to user sessions and swap).
+
 ## Existing-node security baseline
 
 Run from this directory. This mode uses onnode's pod route and does not run

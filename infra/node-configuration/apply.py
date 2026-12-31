@@ -3,8 +3,10 @@
 import argparse
 import json
 from pathlib import Path
+import shlex
 import subprocess
 import sys
+import time
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / 'scripts/lib'))
 from node_exec import node_session
@@ -64,6 +66,20 @@ POWER_PROFILES = {
     'zachd-ubuntu-laptop-6': {'governor': 'schedutil'},   # Pentium N5030, intel_cpufreq
 }
 POWER_SOURCE = (Path(__file__).resolve().parent / 'power_profile.py').read_text()
+
+# K3s node-ip pins (#391), written by `--node-ip` to
+# /etc/rancher/k3s/config.yaml.d/20-node-ip.yaml. Every node gets its IPv4
+# InternalIP. A node listed here also keeps a stable IPv6 address: EUI-64
+# (`...ff:fe...`), never a SLAAC privacy address, which rotates and expires.
+# These two were pinned by hand in October 2026 (scripts/k3s/README.md), and
+# keeping them as they are avoids restarting two of the three etcd members for
+# no gain. Any other node is IPv4-only: its only IPv6 candidates rotate, and
+# flannel, the network policies and infra/host-containment all key on IPv4.
+NODE_IP_V6 = {
+    'zachd-ubuntu-3': ['fd35:ace4:a929:1:b20c:d1ff:fe66:8b0e'],  # eno1
+    'zachd-ubuntu-5': ['fd35:ace4:a929:1:3a05:25ff:fe3a:5204'],  # enp4s0
+}
+NODE_IP_SOURCE = (Path(__file__).resolve().parent / 'node_ip.py').read_text()
 
 
 def memory_bytes(value):
@@ -265,11 +281,170 @@ else:
 """
 
 
+# A userspace OOM killer (#171). With no swap on most nodes, the kernel's own
+# OOM killer fires late: on 2026-09-11 zachd-ubuntu-4 thrashed page cache for
+# 19 minutes at load 189 with no kill, and on 2026-12-24 the kernel's eventual
+# kill took dbus on zachd-ubuntu-3, which stopped NetworkManager and lost the
+# DHCP lease. earlyoom picks by oom_score, which already includes kubelet's
+# per-QoS oom_score_adj (BestEffort first, Guaranteed last, kubelet and k3s
+# -999), so it kills pods in the order kubelet would evict them.
+# Thresholds sit below kubelet's eviction (soft 768Mi, hard 512Mi), so kubelet
+# still gets to evict gracefully first: SIGTERM at the lower of 3% and 384 MiB
+# available, SIGKILL at half that. On a node with swap, earlyoom also waits
+# until free swap is under 10%. --avoid keeps the node itself alive: k3s and
+# containerd, tailscaled, sshd, systemd and dbus/NetworkManager (the 12-24
+# failure). systemd-oomd stays as Ubuntu left it (active on the nodes with swap,
+# where it watches user sessions and swap); it does not act on kubepods.
+EARLYOOM_ARGS = ('-m 3 -M 393216 -r 3600 --avoid '
+                 '^(k3s|k3s-server|k3s-agent|containerd|containerd-shim.*|tailscaled|sshd'
+                 '|systemd.*|dbus-daemon|dbus-broker|NetworkManager|earlyoom)$')
+EARLYOOM_CODE = """
+import os, shutil, subprocess, sys, time
+from pathlib import Path
+args = sys.argv[1]
+conf = Path('/etc/default/earlyoom')
+content = ('# Managed by selfhosted/infra/node-configuration (#171)\\n'
+           'EARLYOOM_ARGS="%s"\\n' % args)
+changed = not conf.exists() or conf.read_text() != content
+if changed:
+    # Before the package, so its first start already uses these thresholds;
+    # --force-confold keeps this file instead of the package default (-m 10).
+    conf.write_text(content)
+    conf.chmod(0o644)
+env = dict(os.environ, DEBIAN_FRONTEND='noninteractive')
+if not shutil.which('earlyoom'):
+    install = ['apt-get', 'install', '-y', '--no-install-recommends', '-o', 'DPkg::Lock::Timeout=300',
+               '-o', 'Dpkg::Options::=--force-confold', 'earlyoom']
+    if subprocess.run(install, env=env, stdout=subprocess.DEVNULL).returncode:
+        subprocess.run(['apt-get', 'update', '-o', 'DPkg::Lock::Timeout=300'], env=env,
+                       stdout=subprocess.DEVNULL, check=True)
+        subprocess.run(install, env=env, stdout=subprocess.DEVNULL, check=True)
+    changed = True
+subprocess.run(['systemctl', 'enable', '--quiet', 'earlyoom'], check=True)
+if changed or subprocess.run(['systemctl', 'is-active', '--quiet', 'earlyoom']).returncode:
+    subprocess.run(['systemctl', 'restart', 'earlyoom'], check=True)
+# Right after a restart (or the package's own first start) MainPID can still
+# be 0 or the outgoing process: give the new one a few seconds to settle.
+want, argv = [a.encode() for a in args.split()], []
+for _ in range(20):
+    pid = subprocess.check_output(['systemctl', 'show', 'earlyoom', '-p', 'MainPID', '--value'], text=True).strip()
+    try:
+        argv = Path('/proc/%s/cmdline' % pid).read_bytes().split(b'\\0') if pid != '0' else []
+    except OSError:
+        argv = []
+    if argv[1:-1] == want:
+        break
+    time.sleep(0.5)
+else:
+    raise SystemExit('earlyoom: FAILED running with %r' % argv)
+print('earlyoom: active, %s' % ' '.join(args.split()[:4]) + ('' if changed else ' (unchanged)'))
+"""
+
+
 def internal_ip(node):
     for address in node['status']['addresses']:
         if address['type'] == 'InternalIP' and ':' not in address['address']:
             return address['address']
     raise RuntimeError(f"{node['metadata']['name']}: no IPv4 InternalIP")
+
+
+def node_ips(node):
+    """What --node-ip pins on this node: its IPv4 InternalIP, then NODE_IP_V6."""
+    return [internal_ip(node)] + NODE_IP_V6.get(node['metadata']['name'], [])
+
+
+def control_plane_ready():
+    """All control-plane nodes Ready and the API server's etcd check passing."""
+    nodes = json.loads(subprocess.check_output(['kubectl', 'get', 'nodes', '-o', 'json']))['items']
+    servers = [n for n in nodes if 'node-role.kubernetes.io/control-plane' in n['metadata']['labels']]
+    ready = [n['metadata']['name'] for n in servers
+             if any(c['type'] == 'Ready' and c['status'] == 'True' for c in n['status']['conditions'])]
+    readyz = subprocess.run(['kubectl', 'get', '--raw', '/readyz?verbose'], capture_output=True, text=True)
+    etcd = readyz.returncode == 0 and '[+]etcd ok' in readyz.stdout
+    return len(ready) == len(servers) and etcd, f'{len(ready)}/{len(servers)} servers Ready, etcd ok={etcd}'
+
+
+def run_node_ip_unit(name, action, want):
+    """Run node_ip.py under systemd-run on the host and return its last line.
+    The helper pod's exec stream drops while kubelet restarts; keep asking."""
+    script = '/run/selfhosted-node-ip.py'
+    subprocess.run(['onnode', name, '--via', 'pod', '-f', '-', '--', 'sh', '-c',
+                    f'umask 077; cat > {script}'], input=NODE_IP_SOURCE, text=True, check=True)
+    unit = f'selfhosted-node-ip-{action}-{int(time.time())}'
+    subprocess.run(['onnode', name, '--via', 'pod', '--unit', unit,
+                    shlex.join(['python3', script, action, want])], check=True, stdout=subprocess.DEVNULL)
+    deadline, shown = time.monotonic() + 600, 0
+    while time.monotonic() < deadline:
+        time.sleep(10)
+        probe = subprocess.run(
+            ['onnode', name, '--via', 'pod', '--',
+             'sh', '-c', f'systemctl is-active {unit} || true; journalctl -u {unit} -o cat --no-pager'],
+            capture_output=True, text=True)
+        if probe.returncode:
+            continue
+        state, _, log = probe.stdout.partition('\n')
+        lines = [l for l in log.splitlines() if l.startswith('node-ip: ')]
+        for line in lines[shown:]:
+            print('  ' + line, flush=True)
+        shown = len(lines)
+        if state.strip() not in ('active', 'activating') and lines:
+            return lines[-1]
+    raise SystemExit(f"{name}: {unit} gave no result within 10 minutes; onnode {name} 'journalctl -u {unit}'")
+
+
+def wait_control_plane(name):
+    for _ in range(18):
+        ok, why = control_plane_ready()
+        if ok:
+            break
+        time.sleep(10)
+    print(f'  control plane: {why}', flush=True)
+    if not ok:
+        raise SystemExit(f'{name}: control plane unhealthy after restart: {why}')
+
+
+def node_ip_change(node, action):
+    """check runs in the helper pod; apply/rollback restart k3s, so they run under
+    systemd-run on the host (run_node_ip_unit)."""
+    name = node['metadata']['name']
+    want = json.dumps(node_ips(node))
+    if action == 'check':
+        subprocess.run(['onnode', name, '--via', 'pod', '--', 'python3', '-c', NODE_IP_SOURCE, 'check', want],
+                       check=True)
+        return
+    server = 'node-role.kubernetes.io/control-plane' in node['metadata']['labels']
+    if server:
+        ok, why = control_plane_ready()
+        if not ok:
+            raise SystemExit(f'{name}: refusing to restart an etcd member: {why}')
+    last = run_node_ip_unit(name, action, want)
+    if not last.startswith(('node-ip: verified', 'node-ip: rolled back')):
+        raise SystemExit(f'{name}: {last}')
+    subprocess.run(['kubectl', 'wait', '--for=condition=Ready', f'node/{name}', '--timeout=180s'],
+                   check=True, stdout=subprocess.DEVNULL)
+    if server:
+        wait_control_plane(name)
+    if action != 'apply' or 'restarted' not in last:
+        return
+    # K3s's embedded cloud controller rewrites status.addresses on its own
+    # sync, minutes after kubelet is up; a dropped IPv6 lingers until then.
+    for _ in range(42):
+        current = json.loads(subprocess.check_output(['kubectl', 'get', 'node', name, '-o', 'json']))
+        got = [a['address'] for a in current['status']['addresses'] if a['type'] == 'InternalIP']
+        if got == node_ips(node):
+            break
+        time.sleep(10)
+    else:
+        raise SystemExit(f'{name}: Node InternalIPs still {got} after 7 minutes, expected {node_ips(node)}')
+    print(f'  InternalIP: {", ".join(got)}', flush=True)
+    # Then restart once more, so nothing in k3s starts from the stale Node.
+    last = run_node_ip_unit(name, 'restart', want)
+    if not last.startswith('node-ip: verified'):
+        raise SystemExit(f'{name}: {last}')
+    subprocess.run(['kubectl', 'wait', '--for=condition=Ready', f'node/{name}', '--timeout=180s'],
+                   check=True, stdout=subprocess.DEVNULL)
+    if server:
+        wait_control_plane(name)
 
 
 def apply_ci_role(node):
@@ -296,14 +471,18 @@ def main():
     parser.add_argument('--hardening', action='store_true', help='only check the host security baseline')
     parser.add_argument('--wake-on-lan', action='store_true',
                         help='only check Wake-on-LAN on the default-route interface')
+    parser.add_argument('--node-ip', action='store_true',
+                        help='only check the K3s node-ip pin (#391); --apply restarts k3s on that node')
+    parser.add_argument('--restart', action='store_true',
+                        help='with --node-ip: one plain k3s restart on a node whose pin is in place')
     parser.add_argument('--rollback', action='store_true',
-                        help='undo the last --hardening or --wake-on-lan change before reboot')
+                        help='undo the last --hardening, --wake-on-lan or --node-ip change before reboot')
     args = parser.parse_args()
-    if args.hardening and args.wake_on_lan:
-        parser.error('--hardening and --wake-on-lan are separate runs')
-    host_mode = args.hardening or args.wake_on_lan
+    if sum([args.hardening, args.wake_on_lan, args.node_ip]) > 1:
+        parser.error('--hardening, --wake-on-lan and --node-ip are separate runs')
+    host_mode = args.hardening or args.wake_on_lan or args.node_ip
     if args.rollback and (not host_mode or args.apply):
-        parser.error('--rollback requires --hardening or --wake-on-lan without --apply')
+        parser.error('--rollback requires --hardening, --wake-on-lan or --node-ip without --apply')
     if host_mode and (args.apply or args.rollback) and len(args.node or []) != 1:
         parser.error('select exactly one --node for a host change')
     nodes = json.loads(subprocess.check_output(['kubectl', 'get', 'nodes', '-o', 'json']))['items']
@@ -312,6 +491,15 @@ def main():
         missing = set(args.node) - {n['metadata']['name'] for n in nodes}
         if missing:
             raise SystemExit('unknown node(s): ' + ', '.join(sorted(missing)))
+    if args.restart and not (args.node_ip and len(args.node or []) == 1 and not (args.apply or args.rollback)):
+        parser.error('--restart takes --node-ip and exactly one --node')
+    if args.node_ip:
+        action = ('restart' if args.restart else 'rollback' if args.rollback
+                  else 'apply' if args.apply else 'check')
+        for node in nodes:
+            print(node['metadata']['name'], 'node-ip', action, flush=True)
+            node_ip_change(node, action)
+        return
     if host_mode:
         here = Path(__file__).resolve().parent
         policy = (here / '99-z-k3s-security.conf').read_text() if args.hardening else ''
@@ -329,7 +517,7 @@ def main():
         tier = 'low' if memory_bytes(node['status']['capacity']['memory']) < THRESHOLD else 'standard'
         print(f'{name}: {LABEL}={tier}; vm.max_map_count >= 262144; tailscale accept-dns=false; '
               'host resolv.conf -> resolved upstreams; NetworkManager leaves k8s interfaces; '
-              'source address == InternalIP' + ('; ci-runner node' if name in CI_NODES else '')
+              'earlyoom; source address == InternalIP' + ('; ci-runner node' if name in CI_NODES else '')
               + ('; power profile %s' % POWER_PROFILES[name] if name in POWER_PROFILES else ''), flush=True)
         if args.apply:
             with node_session(name) as execute:
@@ -352,6 +540,13 @@ def main():
                 result = execute(['python3', '-c', POWER_SOURCE, profile]).decode().strip()
                 if not result.startswith('power profile: ') or 'FAILED' in result:
                     raise RuntimeError(f'{name}: power profile step failed: {result}')
+                print(f'  {result}', flush=True)
+                # Through onnode's helper pod, not this Job: the Job's 128Mi limit
+                # SIGKILLs `apt-get update` (zachd-ubuntu-1, 2026-12-31).
+                result = subprocess.run(['onnode', name, '--via', 'pod', '--', 'python3', '-c', EARLYOOM_CODE,
+                                         EARLYOOM_ARGS], capture_output=True, text=True).stdout.strip()
+                if not result.startswith('earlyoom: active'):
+                    raise RuntimeError(f'{name}: earlyoom step failed: {result}')
                 print(f'  {result}', flush=True)
                 result = execute(['python3', '-c', ADDRESS_CODE, internal_ip(node)]).decode().strip()
                 print(f'  {result}', flush=True)

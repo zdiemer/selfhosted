@@ -43,5 +43,5 @@ print('Primary-node development listeners blocked', flush=True)
 with concurrent.futures.ThreadPoolExecutor(max_workers=12) as ex:
     print('Verified addresses:', sum(ex.map(check, TARGETS)))
 ''' % (repr(targets), repr(controls), repr(source_control))
-subprocess.run(['tailscale', 'ssh', 'root@'+args.source_node, 'python3 -'],
-               input=script, text=True, check=True, timeout=45)
+subprocess.run(['onnode', args.source_node, '-f', '-', '--', 'python3', '-'],
+               input=script, text=True, check=True, timeout=300)

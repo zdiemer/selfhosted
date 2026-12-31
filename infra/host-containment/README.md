@@ -19,6 +19,11 @@ python3 infra/host-containment/verify-workloads.py
 The installer reads node addresses and per-node pod CIDRs from Kubernetes,
 validates addresses, and installs a dedicated `inet selfhosted_host_guard`
 nftables table atomically. It never flushes the ruleset or another table.
+Each install deletes and redefines its own table in that one transaction, so a
+removed node or a changed address really leaves the allowlists. Until #408 it
+used `flush table`, which keeps named-set members, and stale addresses piled
+up (zachd-ubuntu-6 held 18 IPv6 entries for 10 nodes, plus a departed
+192.168.4.30). The installer and the verify scripts reach nodes with `onnode`.
 IPv4 and IPv6 drops run before the ordinary input filter, so later Tailscale or
 Kubernetes ACCEPT rules cannot bypass them. Application/NodePort forwarding,
 Storage data ports are unchanged; SSH and API access retain the existing LAN
