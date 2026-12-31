@@ -1,0 +1,32 @@
+{{- /*
+Kelsey's tunnel connector (web/kelsey-green), the last workload audit C2
+named. Its own zone, its own connector, and unlike infra's cloudflared its one
+origin is the site's Service directly, not Traefik:
+http://kelsey-green.web.svc.cluster.local:80 (pods on 8080), per the remote
+tunnel config cloudflared logs at startup. Egress only; the site's pods keep
+application-isolation's kelsey-green policy.
+*/ -}}
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: web-kelsey-green-cloudflared-egress
+  namespace: web
+spec:
+  podSelector:
+    matchLabels: {app.kubernetes.io/name: kelsey-green-cloudflared}
+  policyTypes: [Egress]
+  egress:
+    {{- include "shared-isolation.dns" . }}
+    - to:
+        - podSelector:
+            matchLabels: {app.kubernetes.io/name: kelsey-green, app.kubernetes.io/instance: kelsey-green}
+      ports:
+        - {port: 8080, protocol: TCP}
+    - to:
+        - ipBlock:
+            cidr: 0.0.0.0/0
+            except: {{ toJson .Values.publicExclusions }}
+      ports:
+        - {port: 7844, protocol: TCP}
+        - {port: 7844, protocol: UDP}
+        - {port: 443, protocol: TCP}
