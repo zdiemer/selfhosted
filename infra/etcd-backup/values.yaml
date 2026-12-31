@@ -1,0 +1,36 @@
+# The k3s servers. Each gets its own CronJob pinned to it, because each holds
+# its own snapshot directory. All three snapshot the same etcd; copying all of
+# them costs ~350 MB a run and means one server's failure loses no restore
+# points.
+servers: [zachd-ubuntu, zachd-ubuntu-3, zachd-ubuntu-5]
+
+# k3s's default etcd-snapshot-schedule-cron is "0 */12 * * *" in the server's
+# local time (America/Los_Angeles). Run half an hour after it.
+schedule: "30 0,12 * * *"
+timeZone: America/Los_Angeles
+
+snapshotDir: /var/lib/rancher/k3s/server/db/snapshots
+
+retention:
+  # 12-hourly snapshots kept per server: 14 = one week.
+  scheduled: 14
+  # pre-upgrade / upgrade / on-demand snapshots kept per server.
+  other: 4
+
+# Fail the run if the server's newest scheduled snapshot is older than this:
+# k3s has stopped snapshotting, and copying old files would look like success.
+maxSourceAgeHours: 13
+
+storage:
+  # NFS on TrueNAS: a different disk (and machine) from every server. Shared
+  # ReadWriteMany by the three CronJobs, one subdirectory per server.
+  storageClass: truenas-nfs
+  size: 20Gi
+
+image: python:3.14.7-alpine
+
+resources:
+  requests: {cpu: 50m, memory: 32Mi}
+  # copy.py flushes every 8 MiB; the headroom is for the NFS client's own
+  # write-back, which the 128 Mi first attempt didn't leave.
+  limits: {memory: 256Mi}

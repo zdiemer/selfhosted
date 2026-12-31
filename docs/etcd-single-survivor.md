@@ -71,7 +71,7 @@ journalctl -u k3s --since -15min --no-pager | grep -i -E 'etcd|quorum|leader' | 
 curl -s http://127.0.0.1:2381/health
 curl -s http://127.0.0.1:2381/metrics | grep -E '^etcd_server_(has|is)_leader|^etcd_network_active_peers'
 du -sh /var/lib/rancher/k3s/server/db/etcd
-ls -lt /var/lib/rancher/k3s/server/db/snapshots | head    # every 12 h, local only (#356)
+ls -lt /var/lib/rancher/k3s/server/db/snapshots | head    # every 12 h; copied to the NAS at :30
 ```
 
 Verified on a healthy server on 2026-12-29: `/health` gives `{"health":"true"}`,
@@ -83,7 +83,11 @@ runbook is for.
 **Copy the recovery material off the node before you change anything:**
 `db/snapshots/*`, `server/token` and `server/cred/encryption-config.json`
 (secrets encryption is on, and a snapshot cannot be restored without the
-matching token and key). Put them on the Pi or TrueNAS:
+matching token and key). The scheduled copies are already on the NAS and the
+keys are in 1Password (`infra-etcd-restore-keys`, see
+[infra/etcd-backup](../infra/etcd-backup/README.md)). Still take this copy:
+the survivor's newest data may be newer than the last 12-hourly snapshot.
+Put it on the Pi or TrueNAS:
 
 ```sh
 tar -C /var/lib/rancher/k3s/server -czf /root/etcd-recovery-$(hostname)-$(date +%F).tgz db/snapshots token cred/encryption-config.json
@@ -109,8 +113,11 @@ k3s server --cluster-reset --cluster-reset-restore-path=/var/lib/rancher/k3s/ser
 systemctl start k3s
 ```
 
-Snapshots are per node and local. Only use one taken by a server whose token and
-`encryption-config.json` you have; all three currently share the same key.
+Only use a snapshot taken by a server whose token and `encryption-config.json`
+you have; all three currently share the same key, and `infra/etcd-backup/vault-keys.py
+check` says whether the 1Password copy still matches. If the survivor's own
+snapshots are gone too, use the NAS copy (`etcd-backup/etcd-snapshots/<server>/`,
+each with a `.sha256`); `restore-test.py` in that chart has restored one.
 
 ## 4. Rejoin each other server, one at a time
 
@@ -164,5 +171,6 @@ Ready. Then `wake-cluster unhold` both.
 ## Afterwards
 
 - Restore the original join layout, or record the new one here.
-- Take a fresh `k3s etcd-snapshot save` on every server and copy it off-node (#356).
+- Take a fresh `k3s etcd-snapshot save` on every server and run
+  `infra/etcd-backup/upgrade.sh`, which copies it off-node and checks the vault keys.
 - Write down what happened and what this runbook got wrong.

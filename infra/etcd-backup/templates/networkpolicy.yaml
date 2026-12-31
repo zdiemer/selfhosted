@@ -1,0 +1,12 @@
+# The copy needs no network at all: the NFS mount is the kubelet's, made in the
+# host's network namespace, and the snapshot directory is a hostPath. Deny both
+# directions so a pod holding etcd snapshots can't send them anywhere.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: etcd-backup-deny-all
+  labels:
+    {{- include "etcd-backup.labels" . | nindent 4 }}
+spec:
+  podSelector: {}
+  policyTypes: [Ingress, Egress]
