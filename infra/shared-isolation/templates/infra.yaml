@@ -1,0 +1,262 @@
+{{- /*
+infra namespace egress (#173, audit C2). Egress only: ingress to these
+services is unchanged.
+
+infra-egress-baseline selects every pod in the namespace and allows DNS and
+nothing else. NetworkPolicies are additive, so each workload below adds only
+what its configuration and a socket sample (2026-12-31) showed it uses. A new
+infra workload therefore starts with DNS only and needs an entry here.
+
+Already covered by their own policies and unchanged: egress-proxy and registry
+(their charts), K8up jobs (k8up-worker-boundary). Host-network pods
+(node-exporter, egress-proxy-ipv6-relay) and node-maintenance Jobs, which run
+their commands in the host's network namespace, are outside NetworkPolicy.
+*/ -}}
+{{- define "shared-isolation.dns" }}
+    - to:
+        - namespaceSelector:
+            matchLabels: {kubernetes.io/metadata.name: kube-system}
+          podSelector:
+            matchLabels: {k8s-app: kube-dns}
+      ports:
+        - {port: 53, protocol: UDP}
+        - {port: 53, protocol: TCP}
+{{- end }}
+{{- define "shared-isolation.api" }}
+    - to:
+        {{- range .Values.apiAddresses }}
+        - ipBlock: {cidr: {{ . | quote }}}
+        {{- end }}
+      ports:
+        - {port: 443, protocol: TCP}
+        - {port: 6443, protocol: TCP}
+{{- end }}
+{{- define "shared-isolation.publicHTTPS" }}
+    - to:
+        - ipBlock:
+            cidr: 0.0.0.0/0
+            except: {{ toJson .Values.publicExclusions }}
+      ports:
+        - {port: 443, protocol: TCP}
+{{- end }}
+{{- define "shared-isolation.ntfy" }}
+    - to:
+        - podSelector:
+            matchLabels: {app.kubernetes.io/name: ntfy, app.kubernetes.io/component: ntfy}
+      ports:
+        # The pod's port: policies match after the Service (80) is translated.
+        - {port: 8080, protocol: TCP}
+{{- end }}
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: infra-egress-baseline
+  namespace: infra
+spec:
+  podSelector: {}
+  policyTypes: [Egress]
+  egress:
+    {{- include "shared-isolation.dns" . }}
+---
+# Every public hostname on the tunnel has the one origin, Traefik's websecure
+# entrypoint (infra/cloudflared/README.md). The edge: TCP and UDP 7844 (QUIC,
+# with http2 fallback), plus HTTPS for cloudflared's API calls.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: infra-cloudflared-egress
+  namespace: infra
+spec:
+  podSelector:
+    matchLabels: {app.kubernetes.io/name: cloudflared}
+  policyTypes: [Egress]
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels: {kubernetes.io/metadata.name: kube-system}
+          podSelector:
+            matchLabels: {app.kubernetes.io/name: traefik}
+      ports:
+        - {port: 8443, protocol: TCP}
+    - to:
+        - ipBlock:
+            cidr: 0.0.0.0/0
+            except: {{ toJson .Values.publicExclusions }}
+      ports:
+        - {port: 7844, protocol: TCP}
+        - {port: 7844, protocol: UDP}
+        - {port: 443, protocol: TCP}
+---
+# upstream-base-url (ntfy.sh) for iOS push.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: infra-ntfy-egress
+  namespace: infra
+spec:
+  podSelector:
+    matchLabels: {app.kubernetes.io/name: ntfy}
+  policyTypes: [Egress]
+  egress:
+    {{- include "shared-isolation.publicHTTPS" . }}
+---
+# ntfy, the in-cluster SMS gateway, and subscriber webhooks on public HTTPS.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: infra-sms-relay-egress
+  namespace: infra
+spec:
+  podSelector:
+    matchLabels: {app.kubernetes.io/name: sms-relay}
+  policyTypes: [Egress]
+  egress:
+    {{- include "shared-isolation.ntfy" . }}
+    - to:
+        - podSelector:
+            matchLabels: {app.kubernetes.io/name: sms-gate, app.kubernetes.io/component: server}
+      ports:
+        - {port: 3000, protocol: TCP}
+    {{- include "shared-isolation.publicHTTPS" . }}
+---
+# Server and worker share the database; both reach the upstream push service.
+# The database itself gets nothing beyond the baseline.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: infra-sms-gate-egress
+  namespace: infra
+spec:
+  podSelector:
+    matchExpressions:
+      - {key: app.kubernetes.io/name, operator: In, values: [sms-gate]}
+      - {key: app.kubernetes.io/component, operator: In, values: [server, worker]}
+  policyTypes: [Egress]
+  egress:
+    - to:
+        - podSelector:
+            matchLabels: {app.kubernetes.io/name: sms-gate, app.kubernetes.io/component: db}
+      ports:
+        - {port: 3306, protocol: TCP}
+    {{- include "shared-isolation.publicHTTPS" . }}
+---
+# The status page probes and catalogs the whole cluster: the API, every
+# kubelet (/stats/summary), uptime checks and favicons on any Service's pods,
+# a few LAN targets (statusLanTargets), and public URLs. "Any pod" is
+# deliberate: the catalog is derived from Ingresses and Services, so a
+# per-target list would break on every new service. LAN, tailnet, NAS and
+# metadata stay closed except the listed targets.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: infra-cluster-status-egress
+  namespace: infra
+spec:
+  podSelector:
+    matchLabels: {app.kubernetes.io/name: cluster-status}
+  policyTypes: [Egress]
+  egress:
+    {{- include "shared-isolation.api" . }}
+    - to:
+        - namespaceSelector: {}
+    - to:
+        {{- range .Values.monitoringNodes }}
+        - ipBlock: {cidr: {{ . | quote }}}
+        {{- end }}
+      ports:
+        - {port: 10250, protocol: TCP}
+    {{- range .Values.statusLanTargets }}
+    - to:
+        - ipBlock: {cidr: {{ .cidr | quote }}}
+      ports:
+        {{- range .ports }}
+        - {port: {{ . }}, protocol: TCP}
+        {{- end }}
+    {{- end }}
+    - to:
+        - ipBlock:
+            cidr: 0.0.0.0/0
+            except: {{ toJson .Values.publicExclusions }}
+      ports:
+        - {port: 80, protocol: TCP}
+        - {port: 443, protocol: TCP}
+---
+# The SMS gateway watchdog: sms-relay's health endpoint, ntfy, and the API for
+# its state ConfigMap. Its pods carry this label from infra/cluster-status.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: infra-sms-monitor-egress
+  namespace: infra
+spec:
+  podSelector:
+    matchLabels: {app.kubernetes.io/name: cluster-status-sms-monitor}
+  policyTypes: [Egress]
+  egress:
+    {{- include "shared-isolation.api" . }}
+    {{- include "shared-isolation.ntfy" . }}
+    - to:
+        - podSelector:
+            matchLabels: {app.kubernetes.io/name: sms-relay}
+      ports:
+        - {port: 8000, protocol: TCP}
+---
+# cluster-status for its snapshot, ntfy, Grafana Cloud, and the API (pod
+# lists, rollout restarts).
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: infra-hatch-egress
+  namespace: infra
+spec:
+  podSelector:
+    matchLabels: {app.kubernetes.io/name: hatch}
+  policyTypes: [Egress]
+  egress:
+    {{- include "shared-isolation.api" . }}
+    {{- include "shared-isolation.ntfy" . }}
+    - to:
+        - podSelector:
+            matchLabels: {app.kubernetes.io/name: cluster-status}
+      ports:
+        - {port: 8080, protocol: TCP}
+    {{- include "shared-isolation.publicHTTPS" . }}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: infra-health-exporter-egress
+  namespace: infra
+spec:
+  podSelector:
+    matchLabels: {app: health-exporter}
+  policyTypes: [Egress]
+  egress:
+    {{- include "shared-isolation.api" . }}
+    {{- include "shared-isolation.ntfy" . }}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: infra-kube-state-metrics-egress
+  namespace: infra
+spec:
+  podSelector:
+    matchLabels: {app.kubernetes.io/name: kube-state-metrics}
+  policyTypes: [Egress]
+  egress:
+    {{- include "shared-isolation.api" . }}
+---
+# www.duckdns.org, and the API for node addresses (tailnet mode).
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: infra-duckdns-egress
+  namespace: infra
+spec:
+  podSelector:
+    matchLabels: {app.kubernetes.io/name: duckdns}
+  policyTypes: [Egress]
+  egress:
+    {{- include "shared-isolation.api" . }}
+    {{- include "shared-isolation.publicHTTPS" . }}

@@ -58,6 +58,11 @@ spec:
       activeDeadlineSeconds: 50
       ttlSecondsAfterFinished: 86400
       template:
+        metadata:
+          labels:
+            # Selected by infra/shared-isolation's egress policy. Deliberately
+            # not cluster-status's labels, which its Service selects.
+            app.kubernetes.io/name: cluster-status-sms-monitor
         spec:
           serviceAccountName: {{ .Release.Name }}-sms-monitor
           restartPolicy: Never

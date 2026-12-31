@@ -1,0 +1,57 @@
+{{- /*
+finance namespace egress (#173, audit C2). Egress only: money's chart keeps
+its ingress policy (Traefik and itself on http).
+
+Every pod gets DNS. money (the app, and its two CronJobs, which carry the
+same labels and only POST to money's own Service) adds what MONEY_* in its
+deployment points at: Gamedex, FlareSolverr, the SMS relay, and public HTTPS
+for SimpleFIN and market data. K8up jobs keep k8up-worker-boundary.
+*/ -}}
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: finance-egress-baseline
+  namespace: finance
+spec:
+  podSelector: {}
+  policyTypes: [Egress]
+  egress:
+    {{- include "shared-isolation.dns" . }}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: finance-money-egress
+  namespace: finance
+spec:
+  podSelector:
+    matchLabels: {app.kubernetes.io/name: money, app.kubernetes.io/instance: money}
+  policyTypes: [Egress]
+  egress:
+    - to:
+        - podSelector:
+            matchLabels: {app.kubernetes.io/name: money, app.kubernetes.io/instance: money}
+      ports:
+        - {port: 8000, protocol: TCP}
+    - to:
+        - namespaceSelector:
+            matchLabels: {kubernetes.io/metadata.name: games}
+          podSelector:
+            matchLabels: {app.kubernetes.io/name: gamedex, app.kubernetes.io/instance: gamedex}
+      ports:
+        - {port: 8080, protocol: TCP}
+    - to:
+        - namespaceSelector:
+            matchLabels: {kubernetes.io/metadata.name: media}
+          podSelector:
+            matchLabels: {app.kubernetes.io/name: arr, app.kubernetes.io/component: flaresolverr}
+      ports:
+        - {port: 8191, protocol: TCP}
+    - to:
+        - namespaceSelector:
+            matchLabels: {kubernetes.io/metadata.name: infra}
+          podSelector:
+            matchLabels: {app.kubernetes.io/name: sms-relay}
+      ports:
+        - {port: 8000, protocol: TCP}
+    {{- include "shared-isolation.publicHTTPS" . }}
