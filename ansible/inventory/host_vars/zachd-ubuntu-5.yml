@@ -7,7 +7,8 @@ hardware:
   notes:
     - Purpose-built server; runs ollama-vision.
     - 2026-12-03 took a fresh DHCP lease (.29) with .21 hand-added as a
-      secondary. Pin its address with a router reservation, never by hand.
+      secondary. Since 2027-01-01 the eero reserves .21 for it (#168), and
+      the secondary and route stopgap are gone.
 
 # Approved kernel (group_vars/all.yml, Versions).
 kernel_version: 7.0.0-30-generic

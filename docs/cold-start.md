@@ -13,8 +13,12 @@ the incident record at the end).
 
 - **DHCP reservations for every node.** Node IPs come from the router's DHCP.
   After a power loss the router can hand out different leases, and every later
-  step goes wrong when that happens. Reserve each node's current
-  `kubectl get nodes -o wide` InternalIP against its MAC.
+  step goes wrong when that happens. **In place since 2027-01-01 (#168):** the
+  eero (Settings → Network settings → Reservations & port forwarding) reserves
+  all ten nodes, TrueNAS (.36), the wake-relay Pi (.20) and the SMS handset
+  (.24), each at its current address. The IPs and MACs are the ones in
+  `infra/wake-relay/nodes.json`. A new node needs a reservation before it
+  joins, at the address it will keep.
 - **BIOS: restore on AC power loss = Power On.** Otherwise a node waits for a
   button press. The laptops run without batteries on purpose (fire risk), so
   they have no ride-through and their firmware usually lacks that setting:
@@ -212,8 +216,6 @@ uncleanly. The owner powered machines back on from about 01:40 UTC.
 | laptop-2 would not boot | BIOS lost its boot entry | Owner, at the console |
 
 Still open:
-- DHCP reservations on the router (until they exist, any node can change
-  address on its next lease)
 - UPS and NUT
 - Vendor the Traefik plugin instead of downloading it at startup
 - A staleness check for the s2collector lock
