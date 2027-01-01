@@ -1,4 +1,5 @@
-# The original node: first control-plane member (cluster-init), and the host
+# The original node: first control-plane member (it ran cluster-init; since
+# #423 its config.yaml has `server:` pointing at -3 instead), and the host
 # the selfhosted timers and Docker daemon run on.
 hardware:
   model: HP ProDesk 400 G2 Mini

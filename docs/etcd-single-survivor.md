@@ -128,21 +128,31 @@ mv /var/lib/rancher/k3s/server/db /var/lib/rancher/k3s/server/db.pre-reset-$(dat
 ```
 
 Then make it join **the survivor**. The join addresses are a chain today, so
-check and edit both of these:
+check and edit the one on the node you're rejoining:
 
-- **zachd-ubuntu has `cluster-init: true` in `/etc/rancher/k3s/config.yaml`.**
-  Remove it before rejoining zachd-ubuntu. With an empty `db/` and that flag,
-  it initialises a brand-new empty cluster instead of joining.
-- **The `--server` flag in `/etc/systemd/system/k3s.service`:** -3 joins via
-  `https://192.168.4.26:6443` (zachd-ubuntu) and -5 via `https://192.168.4.25:6443`
-  (-3). zachd-ubuntu has none. Point it at the survivor's LAN IP. The CLI flag
-  overrides any `server:` in config.yaml, so edit the unit:
+- **-3 and -5: the `--server` flag in `/etc/systemd/system/k3s.service`.** -3
+  joins via `https://192.168.4.26:6443` (zachd-ubuntu) and -5 via
+  `https://192.168.4.25:6443` (-3). The CLI flag overrides any `server:` in
+  config.yaml, so edit the unit.
+- **zachd-ubuntu: `server:` in `/etc/rancher/k3s/config.yaml`.** It joins via
+  `https://192.168.4.25:6443` (-3). Its unit has no `--server` flag. Until
+  2027-01-01 it had `cluster-init: true` there instead, which on an empty
+  `db/` initialises a brand-new cluster (#423). No flag at all is just as
+  wrong: k3s then starts a new SQLite datastore. With etcd data on disk, k3s
+  ignores both and uses the data, and it doesn't need the join URL to answer
+  (`pkg/cluster/bootstrap.go`, "this will break cold cluster restart").
+
+Point it at the survivor's LAN IP (the API certificate covers the LAN IPs, not
+-3's or -5's tailnet IPs):
 
 ```sh
+# -3 / -5
 grep -n -A1 "'--server'" /etc/systemd/system/k3s.service
 sed -i "s#'https://192.168.4.[0-9]*:6443'#'https://<SURVIVOR_IP>:6443'#" /etc/systemd/system/k3s.service
-#   zachd-ubuntu only: add the flag instead, and drop cluster-init from config.yaml
 systemctl daemon-reload
+# zachd-ubuntu
+sed -i 's#^server: https://192.168.4.[0-9]*:6443#server: https://<SURVIVOR_IP>:6443#' /etc/rancher/k3s/config.yaml
+# then, on either
 systemctl enable --now k3s
 journalctl -u k3s -f       # wait for "etcd member added" / node Ready
 ```
