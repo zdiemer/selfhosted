@@ -13,6 +13,9 @@ hardware:
 swap: {kind: file, path: /swapfile}   # a swapfile.swap unit, not an fstab line
 vm_swappiness: 10
 
+# Approved kernel (group_vars/all.yml, Versions).
+kernel_version: 6.17.0-29-generic
+
 kubelet_args:
   max-pods: '40'
   eviction-hard: memory.available<512Mi,nodefs.available<1Gi

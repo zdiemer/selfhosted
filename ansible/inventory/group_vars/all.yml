@@ -27,6 +27,16 @@ grub_cmdline: [consoleblank=0, usbcore.autosuspend=-1, panic=10]
 grub_cmdline_extra: []
 grub_recordfail_timeout: 5
 
+# --- Versions (checked, never installed) ------------------------------------
+# The versions role reports any node that differs; it never upgrades. Kernels
+# change only through scripts/k3s/update.sh, one drained node at a time
+# (kernel.sh --no-auto-kernel), and each node records the kernel approved for
+# its hardware as kernel_version in host_vars. k3s goes through
+# scripts/k3s/k3s_upgrade.py --version, Tailscale through apt (its repo is not
+# an unattended-upgrades origin). Bump these once an upgrade has landed.
+k3s_version: v1.35.9+k3s1
+tailscale_version: 1.104.6
+
 # --- Power ---------------------------------------------------------------
 # selfhosted-power-profile.service (power_profile.py). null = no profile, and
 # any installed one is removed. Keys: pl1_w, pl2_w, governor, epp, boost,

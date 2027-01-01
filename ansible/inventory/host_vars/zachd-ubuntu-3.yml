@@ -11,6 +11,9 @@ hardware:
     - 2026-12-16 NotReady 25 h because ubuntu-5 sourced etcd traffic from the
       wrong address (the node-address check).
 
+# Approved kernel (group_vars/all.yml, Versions).
+kernel_version: 7.0.0-30-generic
+
 kubelet_args:
   max-pods: '60'
   eviction-hard: memory.available<512Mi,nodefs.available<1Gi

@@ -12,6 +12,9 @@ ci_runner: true
 swap: {kind: zram}
 vm_swappiness: 180
 
+# Approved kernel (group_vars/all.yml, Versions).
+kernel_version: 7.0.0-28-generic
+
 kubelet_args:
   max-pods: '110'
   eviction-hard: memory.available<512Mi,nodefs.available<1Gi

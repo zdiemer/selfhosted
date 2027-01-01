@@ -17,6 +17,9 @@ swap: {kind: file, path: /swap.img}
 
 # Older unit than the other two servers: lower reservations, no eviction-soft,
 # no max-pods (110 default).
+# Approved kernel (group_vars/all.yml, Versions).
+kernel_version: 7.0.0-28-generic
+
 kubelet_args:
   eviction-hard: memory.available<256Mi,nodefs.available<1Gi
   kube-reserved: cpu=100m,memory=2560Mi

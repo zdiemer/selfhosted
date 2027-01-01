@@ -110,7 +110,8 @@ class CallbackModule(CallbackBase):
             head = ['# Node apply report', '',
                     'From `./apply.sh` (`site.yml -e apply=true`), %s.' % when,
                     'Each line is a change made, or a report-only task that still differs.']
-        out = head + ['', '| Node | Changed | Failed |', '|---|---|---|']
+        column = 'Drifted' if context.CLIARGS.get('check') else 'Changed'
+        out = head + ['', '| Node | %s | Failed |' % column, '|---|---|---|']
         for h in hosts:
             out.append('| %s | %d | %d |' % (h, len(self.drift.get(h, [])), len(self.failed.get(h, []))))
         out.append('')

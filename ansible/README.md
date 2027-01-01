@@ -35,8 +35,25 @@ line. After an apply, `-after.md` should list only those, plus any pending
 change.
 
 Rollout order: workers first, one at a time, then the servers, one at a time.
-Kernels, k3s and Tailscale versions are not managed here yet (see
-`scripts/k3s/kernel.sh`, `k3s_upgrade.py`, `versions-report.sh`).
+
+### Versions
+
+The `versions` role checks, and never installs:
+
+- **Kernel:** each node's `kernel_version` (host_vars). The check compares it
+  with the running kernel and with the newest one in `/boot`, which is what
+  the next boot runs with `GRUB_DEFAULT=0`. Kernels are approved per machine,
+  because one that runs fine on one box has panicked another (`kernel.sh`).
+- **k3s:** `k3s_version` (group_vars), against the Node's kubelet version and
+  the binary on disk. If the two differ, a restart is pending.
+- **Tailscale:** `tailscale_version`, against the running daemon and the
+  package.
+
+Upgrades still go through the one-node tools: `scripts/k3s/update.sh` (with
+`kernel.sh --no-auto-kernel` keeping kernels out of unattended-upgrades),
+`scripts/k3s/k3s_upgrade.py --version`, and apt for Tailscale. Bump the
+inventory once an upgrade has landed, and the check flags any node that was
+missed. `scripts/k3s/versions-report.sh` still reports what is *available*.
 
 ## Layout
 
@@ -46,7 +63,7 @@ Kernels, k3s and Tailscale versions are not managed here yet (see
 | `inventory/group_vars/all.yml` | Fleet defaults, each with where it came from |
 | `inventory/host_vars/<node>.yml` | One node's hardware, quirks and every override, with the reason beside it |
 | `site.yml` | Reads the Node objects, starts the helper pods, runs the roles |
-| `roles/` | `base`, `hardening`, `storage_clients`, `earlyoom`, `networking`, `power`, `k3s_node`, `watchdogs`, `laptop`, `host_files`, `cluster_labels`, `unmanaged` |
+| `roles/` | `base`, `hardening`, `storage_clients`, `earlyoom`, `networking`, `power`, `k3s_node`, `versions`, `watchdogs`, `laptop`, `host_files`, `cluster_labels`, `unmanaged` |
 | `plugins/connection/nodehost.py` | The transport (below) |
 | `plugins/callback/drift.py` | Writes `drift-report.md` |
 
@@ -88,7 +105,8 @@ Everything `infra/node-configuration/apply.py` and
 
 Not here yet: `registries.yaml` (owned by `infra/registry/apply-node-config.py`),
 the host guard (`infra/host-containment`), battery charge caps (no node has a
-battery fitted), firmware settings (#330, #331, #333) and the k3s version (#397).
+battery fitted), firmware settings (#330, #331, #333), and *performing* kernel,
+k3s or Tailscale upgrades (checked above; a rolling `serial: 1` upgrade is #397).
 
 ## Transport
 

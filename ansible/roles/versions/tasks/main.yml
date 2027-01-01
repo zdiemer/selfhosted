@@ -1,0 +1,57 @@
+# Kernel (per node), k3s and Tailscale (fleet-wide) against the inventory.
+# Report-only in check and apply alike: upgrades stay with kernel.sh/update.sh,
+# scripts/k3s/k3s_upgrade.py and apt, one drained node at a time. After one
+# lands, bump the inventory; this then flags any node that was missed.
+
+- name: Read kernel, k3s and Tailscale versions
+  ansible.builtin.script: versions_probe.py
+  args: {executable: /usr/bin/python3}
+  register: versions_probe
+  check_mode: false
+  changed_when: false
+
+- name: Parse them
+  ansible.builtin.set_fact:
+    versions: "{{ versions_probe.stdout | from_json }}"
+
+- name: Running kernel is the approved one
+  ansible.builtin.debug:
+    msg: "running {{ versions.running }}; inventory approves {{ kernel_version }} (update.sh, kernel.sh)"
+  changed_when: true
+  when: versions.running != kernel_version
+
+- name: Next boot runs the approved kernel
+  ansible.builtin.debug:
+    msg: >-
+      {{ 'GRUB_DEFAULT=' ~ versions.grub_default ~ ', so the next kernel is not simply the newest installed'
+         if versions.grub_default not in ['0', '']
+         else 'next boot runs ' ~ versions.next ~ ' (newest in /boot); inventory approves ' ~ kernel_version }}
+  changed_when: true
+  when: versions.grub_default not in ['0', ''] or versions.next != kernel_version
+
+- name: Running k3s is the inventory's
+  ansible.builtin.debug:
+    msg: "running {{ node_object.status.nodeInfo.kubeletVersion }}; inventory has {{ k3s_version }} (k3s_upgrade.py)"
+  changed_when: true
+  when: node_object.status.nodeInfo.kubeletVersion != k3s_version
+
+- name: Installed k3s binary is the inventory's
+  ansible.builtin.debug:
+    msg: >-
+      binary is {{ versions.k3s_binary or 'missing' }}; inventory has {{ k3s_version }}
+      {{- ' (a restart is pending: it differs from the running one)'
+          if versions.k3s_binary != node_object.status.nodeInfo.kubeletVersion else '' }}
+  changed_when: true
+  when: versions.k3s_binary != k3s_version
+
+- name: Running tailscaled is the inventory's
+  ansible.builtin.debug:
+    msg: "daemon is {{ versions.tailscale_daemon or 'not answering' }}; inventory has {{ tailscale_version }}"
+  changed_when: true
+  when: versions.tailscale_daemon != tailscale_version
+
+- name: Installed Tailscale package is the inventory's
+  ansible.builtin.debug:
+    msg: "package is {{ versions.tailscale_package or 'not installed' }}; inventory has {{ tailscale_version }}"
+  changed_when: true
+  when: versions.tailscale_package != tailscale_version
