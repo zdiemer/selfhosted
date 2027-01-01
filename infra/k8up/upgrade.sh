@@ -84,6 +84,18 @@ kubectl get namespace "$NAMESPACE" >/dev/null 2>&1 || kubectl create namespace "
 echo "==> helm dependency update"
 helm dependency update "$HERE" >/dev/null
 
+# Helm installs a chart's crds/ on first install and never touches them again,
+# so a chart bump leaves the old schemas in place: new fields are pruned from
+# every Schedule and Backup the operator reads, with no error. Apply the CRDs
+# from the locked chart itself, server-side, before the operator upgrades.
+# --force-conflicts takes the fields over from Helm's original create.
+K8UP_VERSION="$(awk '/^- name: k8up$/{f=1} f&&/version:/{print $2; exit}' "$HERE/Chart.lock")"
+K8UP_CHART="$HERE/charts/k8up-${K8UP_VERSION}.tgz"
+[[ -n "$K8UP_VERSION" && -f "$K8UP_CHART" ]] || { echo "FAIL: no locked k8up chart at ${K8UP_CHART}"; exit 1; }
+echo "==> k8up ${K8UP_VERSION} CRDs (server-side apply)"
+helm show crds "$K8UP_CHART" | kubectl apply --server-side --force-conflicts --field-manager=k8up-upgrade -f - \
+  | sed 's/^/    /'
+
 echo "==> helm upgrade --install ${RELEASE} -n ${NAMESPACE}"
 helm upgrade --install "$RELEASE" "$HERE" -n "$NAMESPACE" -f "$VALUES" -f <(sv_fd) --cleanup-on-fail
 

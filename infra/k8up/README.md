@@ -274,8 +274,13 @@ operator retries forever, and the Backup sits at `PreBackupPodReady=True` with
 no job ever created and no error surfaced on the Backup itself.
 
 **Helm installs `crds/` on first install and never upgrades them.** Bumping the
-chart version does not update the CRDs — apply them by hand when upstream
-changes them.
+chart version alone would leave the old schemas, and the API server would prune
+any new field from every Schedule and Backup without an error. `upgrade.sh`
+therefore applies the CRDs from the locked chart (`helm show crds
+charts/k8up-<version>.tgz`) with a server-side apply before the Helm upgrade.
+There is no hand step. The first run, on 2027-01-01, brought the 4.10.1 fields
+(`bucketSecretKey` and `endpointSecretKey` on the S3 backends) onto CRDs from
+an older chart.
 
 ## Verify
 
