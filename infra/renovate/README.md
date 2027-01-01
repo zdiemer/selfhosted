@@ -17,8 +17,7 @@ repo that already has thirty of them.
   values.yaml edit, visible in git), and the PAT.
 - **`renovate/default.json`** (repo root) owns *how updates behave*
   everywhere: up to 50 open PRs and 50 branches per repo, no hourly cap,
-  and no minimum release age. Major updates require approval on
-  the dependency dashboard. Submodules and `ghcr.io/zdiemer/*` remain off-limits.
+  and no minimum release age. Major updates open PRs for review by default. Submodules and `ghcr.io/zdiemer/*` remain off-limits.
   Other repos extend it as `github>zdiemer/selfhosted//renovate/default`.
 - **Each repo's `renovate.json`** adds repo-specific managers — this repo's
   covers the `# renovate:` annotation comments on `CHART_VERSION=` pins,
@@ -58,8 +57,9 @@ normal signal is a PR appearing.
 Ten updates were parked there, including `cloudflared` 19 days after release
 against a 3-day soak, and `paperless-ngx` a full major behind. So the preset
 now drops `minimumReleaseAge` entirely and sets `internalChecksFilter: none`.
-The remaining gate is explicit and works: majors need dependency-dashboard
-approval, everything else opens a PR and waits for a human.
+Renovate opens PRs for eligible updates, including database majors.
+Minecraft still requires dashboard approval for its offline window.
+Backup dump images follow server majors manually.
 
 If you ever add Commit statuses RW to the PAT, you can restore the soak and
 un-null `statusCheckNames` together — but not one without the other.
