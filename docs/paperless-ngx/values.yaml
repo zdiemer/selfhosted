@@ -148,7 +148,7 @@ tika:
   # Extracts text + metadata from Office docs paperless can't OCR directly.
   image:
     repository: apache/tika
-    tag: "3.3.3.1-full"
+    tag: "3.4.0.0-full"
     pullPolicy: IfNotPresent
   service:
     port: 9998

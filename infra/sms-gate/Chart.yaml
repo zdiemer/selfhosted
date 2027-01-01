@@ -5,7 +5,7 @@ type: application
 version: 0.1.0
 # appVersion tracks the server image tag in values.yaml (image.tag).
 # renovate: image=ghcr.io/android-sms-gateway/server
-appVersion: "v1.54.0"
+appVersion: "v1.55.0"
 home: https://docs.sms-gate.app/getting-started/private-server/
 sources:
   - https://github.com/android-sms-gateway/server

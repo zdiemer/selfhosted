@@ -12,7 +12,7 @@ container_runtime: containerd
 # backport image (README.md, "Partial-line backport").
 image:
   repository: crowdsecurity/crowdsec
-  tag: v1.8.2
+  tag: v1.8.3
 
 # ---------------------------------------------------------------------------
 # Where decisions go

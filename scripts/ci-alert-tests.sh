@@ -10,7 +10,7 @@
 set -euo pipefail
 
 # renovate: datasource=github-releases depName=prometheus/prometheus
-PROMTOOL_VERSION=3.5.0
+PROMTOOL_VERSION=3.17.0
 
 cd "$(dirname "$0")/.."
 dir=$(mktemp -d)

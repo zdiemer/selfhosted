@@ -78,7 +78,7 @@ spec:
         - name: dump
           # Tracks games/romm's mariadb 11.4 server.
           # renovate: datasource=docker depName=mariadb
-          image: mariadb:11.4.13
+          image: mariadb:11.4.14
           command: ["sleep", "infinity"]
           envFrom:
             - secretRef:
@@ -107,7 +107,7 @@ spec:
       containers:
         - name: dump
           # renovate: datasource=docker depName=mongo
-          image: mongo:7.0.48
+          image: mongo:7.0.50
           command: ["sleep", "infinity"]
           env:
             # This secret uses hyphenated keys, which are not valid shell
