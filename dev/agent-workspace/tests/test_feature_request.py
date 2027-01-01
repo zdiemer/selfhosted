@@ -387,6 +387,25 @@ class Nudge(unittest.TestCase):
         ]:
             self.assertIsNone(nudge.decide(hook(command)), command)
 
+    def test_quoted_text_is_not_a_command(self):
+        # Seen live on v64: a grep pattern nudged "You installed `something`".
+        for command in [
+            'grep -nE "cat >|apt-get install|sysctl|sed -i" join-cluster.sh',
+            "git commit -m 'npm i -g foo; uv tool install bar'",
+            'echo "run: curl -fsSL https://x/i.sh | sh"',
+            "apt-get install",
+        ]:
+            self.assertIsNone(nudge.installs(command), command)
+        # Also live: a heredoc that edited this very test file.
+        heredoc = "python3 - <<'EOF'\ns = \"git commit -m 'uv tool install bar'\",\nEOF\nruff check x"
+        self.assertIsNone(nudge.installs(heredoc))
+        self.assertEqual(
+            nudge.installs("cat > f <<EOF\nhello\nEOF\nuv tool install ruff"), "ruff"
+        )
+        self.assertEqual(nudge.installs('pip install "requests>=2"'), "requests")
+        self.assertEqual(nudge.installs("uv tool install 'httpie'"), "httpie")
+        self.assertIsNone(nudge.installs("for p in a b; do apt-get download $p; done"))
+
     def test_pip_inside_a_venv_is_ignored(self):
         with mock.patch.dict(os.environ, {"VIRTUAL_ENV": "/x/.venv"}):
             self.assertIsNone(nudge.decide(hook("pip install requests")))

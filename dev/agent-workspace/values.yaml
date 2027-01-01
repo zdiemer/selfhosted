@@ -234,7 +234,9 @@ image:
   # v64: feature-request on PATH: agents file labelled, deduped GitHub issues
   #      asking for a tool, access or capability, plus a hook that nudges them
   #      when they install something by hand or hit "command not found".
-  tag: "v64"
+  # v65: the nudge ignores quoted text, heredoc bodies and $variables, which
+  #      fired it on grep patterns and scripts ("You installed `something`").
+  tag: "v65"
   # Static tag, so always re-pull on pod (re)start to pick up rebuilds.
   pullPolicy: Always
 
