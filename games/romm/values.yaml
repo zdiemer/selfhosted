@@ -1,6 +1,6 @@
 image:
   repository: rommapp/romm
-  tag: "5.4.1"
+  tag: "5.5.2"
   pullPolicy: IfNotPresent
 
 # RomM requires MariaDB. There is no SQLite option: ROMM_DB_DRIVER defaults to
