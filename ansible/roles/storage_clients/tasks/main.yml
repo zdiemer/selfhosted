@@ -1,6 +1,13 @@
 # iSCSI and NFS clients for democratic-csi (join-cluster.sh configure_iscsi_initiator).
 # Cross-node IQN uniqueness is scripts/k3s/iscsi-prereq.sh's job.
 
+# copy and template never create a parent directory, and --check can't tell
+# it is missing. The file module can, so a missing one shows as drift.
+- name: Directories this role writes into
+  ansible.builtin.file: {path: "{{ item }}", state: directory}
+  loop:
+    - /etc/systemd/system/iscsid.service.d
+
 - name: Read the initiator name
   ansible.builtin.command: cat /etc/iscsi/initiatorname.iscsi
   register: iscsi_iqn

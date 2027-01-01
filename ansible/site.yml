@@ -52,6 +52,20 @@
              | map(attribute='address') | reject('search', ':') | first }}
         node_memory_gib: "{{ (node_object.status.capacity.memory | regex_replace('Ki$', '') | int / 1048576) | round(1) }}"
 
+    # Every node's InternalIP, from the one Node list read above. A task that
+    # names other nodes (k3s_node's /etc/hosts block) must use this, not
+    # hostvars[h].node_internal_ip: that is only set for hosts inside --limit,
+    # and apply.sh always limits to one.
+    - name: Every node's InternalIP (safe under --limit)
+      vars:
+        items: "{{ (k8s_nodes.stdout | from_json)['items'] }}"
+      ansible.builtin.set_fact:
+        node_ips: >-
+          {{ dict(items | map(attribute='metadata.name')
+                  | zip(items | map(attribute='status.addresses')
+                        | map('selectattr', 'type', 'equalto', 'InternalIP')
+                        | map('map', attribute='address') | map('reject', 'search', ':') | map('first'))) }}
+
 - name: Host configuration
   hosts: k3s
   gather_facts: false

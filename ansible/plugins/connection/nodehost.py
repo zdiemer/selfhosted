@@ -77,7 +77,9 @@ ENTER = ('touch /tmp/last 2>/dev/null; '
 # error after output started is never retried.
 SETUP_ERRORS = (b'error sending request', b'proxy error', b'unable to upgrade connection',
                 b'502 Bad Gateway', b'connection reset by peer', b'broken pipe',
-                b'websocket: close 1006', b'unexpected EOF')
+                b'websocket: close 1006', b'unexpected EOF',
+                # kubectl could not reach the API server at all, so nothing started.
+                b'connect: connection refused', b'i/o timeout', b'TLS handshake timeout')
 TMPDIR_MKDIR = '&& mkdir "` echo '
 RETRIES = 3
 

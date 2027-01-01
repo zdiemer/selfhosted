@@ -2,6 +2,22 @@
 # k3s, storage or power. Sources are cited per task; where join-cluster.sh
 # and infra/node-configuration disagree, the newer infra/ decision wins.
 
+# copy and template never create a parent directory, and --check can't tell
+# it is missing. The file module can, so a missing one shows as drift.
+- name: Directories this role writes into
+  ansible.builtin.file: {path: "{{ item }}", state: directory}
+  loop:
+    - /etc/sysctl.d
+    - /etc/security/limits.d
+    - /etc/systemd/journald.conf.d
+    - /etc/apt/apt.conf.d
+    - /etc/apt/preferences.d
+    - /etc/systemd/system/apt-daily.service.d
+    - /etc/systemd/system/apt-daily-upgrade.service.d
+    - /etc/systemd/system/NetworkManager.service.d
+    - /etc/systemd/system/multi-user.target.d
+    - /etc/systemd/system/tailscaled.service.d
+
 - name: Read installed packages and CPU vendor
   ansible.builtin.shell: |
     dpkg-query -W -f='${Package} ${db:Status-Status}\n' 2>/dev/null | awk '$2 == "installed" {print $1}'

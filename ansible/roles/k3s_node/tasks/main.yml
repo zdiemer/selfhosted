@@ -1,5 +1,16 @@
 # k3s on the host: unit drop-ins, kubelet flags and config, node-ip, pod DNS.
 
+# copy and template never create a parent directory, and --check can't tell
+# it is missing. The file module can, so a missing one shows as drift.
+- name: Directories this role writes into
+  ansible.builtin.file: {path: "{{ item }}", state: directory}
+  loop:
+    - "/etc/systemd/system/{{ k3s_service }}.service.d"
+    - /var/lib/rancher/k3s/agent/etc/kubelet.conf.d
+    - /usr/local/sbin
+    - /etc/systemd/system
+    - /etc/rancher/k3s/config.yaml.d   # servers' join files (#424), and pod DNS
+
 - name: k3s waits for Tailscale and always restarts
   ansible.builtin.copy:
     src: tailscale.conf
@@ -71,7 +82,7 @@
     marker: "# {mark} selfhosted {{ k3s_api_name }}: ansible/roles/k3s_node (#424)"
     block: |
       {% for h in groups['servers'] | sort if h != inventory_hostname %}
-      {{ hostvars[h].node_internal_ip }} {{ k3s_api_name }}
+      {{ node_ips[h] }} {{ k3s_api_name }}
       {% endfor %}
 
 - name: "Servers join through {{ k3s_api_name }}, and it is in the API certificate (#424)"

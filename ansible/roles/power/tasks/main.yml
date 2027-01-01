@@ -2,6 +2,15 @@
 # render byte-for-byte what power_profile.py writes; tests/test_power_template.py
 # holds them to that.
 
+# copy and template never create a parent directory, and --check can't tell
+# it is missing. The file module can, so a missing one shows as drift.
+- name: Directories this role writes into
+  ansible.builtin.file: {path: "{{ item }}", state: directory}
+  loop:
+    - /usr/local/sbin
+    - /etc/systemd/system
+    - /etc/default
+
 - name: Profile script and unit
   when: power_profile is not none
   block:
