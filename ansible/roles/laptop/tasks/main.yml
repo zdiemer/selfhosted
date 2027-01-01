@@ -2,6 +2,13 @@
 # battery fitted. The charge-cap and battery watchdog parts only matter with
 # a battery; a host_vars `battery: true` will bring them in (#396).
 
+# copy and template never create a parent directory, and --check can't tell
+# it is missing. The file module can, so a missing one shows as drift.
+- name: Directories this role writes into
+  ansible.builtin.file: {path: "{{ item }}", state: directory}
+  loop:
+    - /etc/modprobe.d
+
 - name: Bluetooth radio stays off
   ansible.builtin.copy: {src: blacklist-bluetooth.conf, dest: /etc/modprobe.d/blacklist-bluetooth.conf, mode: '0644'}
 

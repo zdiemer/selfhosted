@@ -1,6 +1,14 @@
 # Reconnect watchdogs (join-cluster.sh Step 9). tailscale-watchdog's script is
 # the newer scripts/k3s/tailscale-watchdog.sh, which the hosts already run.
 
+# copy and template never create a parent directory, and --check can't tell
+# it is missing. The file module can, so a missing one shows as drift.
+- name: Directories this role writes into
+  ansible.builtin.file: {path: "{{ item }}", state: directory}
+  loop:
+    - /usr/local/bin
+    - /etc/systemd/system
+
 - name: Watchdog scripts
   ansible.builtin.copy: {src: "{{ item.src }}", dest: "{{ item.dest }}", mode: '0755'}
   loop:

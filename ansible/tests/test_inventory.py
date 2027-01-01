@@ -123,3 +123,44 @@ class PowerTemplate(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+class RoleFiles(unittest.TestCase):
+    """copy/template never create a parent directory, and --check can't see one
+    missing (zachd-ubuntu-2 had no tailscaled.service.d). Every role lists the
+    directories it writes into, so the file module makes them and --check
+    reports them."""
+
+    def _tasks(self, tasks):
+        for t in tasks or []:
+            yield t
+            for key in ('block', 'rescue', 'always'):
+                yield from self._tasks(t.get(key))
+
+    def test_every_destination_directory_is_created(self):
+        import os
+        for path in sorted((ANSIBLE / 'roles').glob('*/tasks/main.yml')):
+            role = path.parts[-3]
+            if role in ('host_files', 'upgrade'):
+                continue  # host_files maps its own paths; upgrade writes none
+            tasks = list(self._tasks(yaml.safe_load(path.read_text())))
+            listed = set()
+            for t in tasks:
+                if t.get('name') == 'Directories this role writes into':
+                    loop = t['loop']
+                    listed |= set(loop if isinstance(loop, list) else [])
+            for t in tasks:
+                for module in ('ansible.builtin.copy', 'ansible.builtin.template'):
+                    args = t.get(module)
+                    if not args:
+                        continue
+                    dests = [args['dest']]
+                    if '{{ item.dest }}' in args['dest']:
+                        dests = [i['dest'] for i in t['loop']]
+                    elif '{{ item }}' in args['dest']:
+                        dests = [args['dest'].replace('{{ item }}', i) for i in t['loop']]
+                    for dest in dests:
+                        d = os.path.dirname(dest.replace('{{k3s_service}}', '{{ k3s_service }}')
+                                            .replace('"{{ k3s_service }}"', '{{ k3s_service }}'))
+                        with self.subTest(role=role, dest=dest):
+                            self.assertIn(d, listed, f'{role}: add {d} to "Directories this role writes into"')

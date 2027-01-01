@@ -1,6 +1,14 @@
 # The security baseline (apply.py --hardening, harden.py). Policy file is the
 # one harden.py applies: infra/node-configuration/99-z-k3s-security.conf.
 
+# copy and template never create a parent directory, and --check can't tell
+# it is missing. The file module can, so a missing one shows as drift.
+- name: Directories this role writes into
+  ansible.builtin.file: {path: "{{ item }}", state: directory}
+  loop:
+    - /etc/sysctl.d
+    - /etc/systemd/coredump.conf.d
+
 - name: Security sysctls
   ansible.builtin.copy:
     src: "{{ repo_root }}/infra/node-configuration/99-z-k3s-security.conf"

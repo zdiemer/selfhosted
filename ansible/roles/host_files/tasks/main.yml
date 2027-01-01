@@ -1,5 +1,10 @@
 # Per-node files declared in host_vars (host_files, retire_files).
 
+# copy never creates a parent directory (see roles/base).
+- name: Directories the per-node files go into
+  ansible.builtin.file: {path: "{{ item }}", state: directory}
+  loop: "{{ host_files | map(attribute='path') | map('dirname') | unique | list }}"
+
 - name: Per-node files
   ansible.builtin.copy:
     dest: "{{ item.path }}"
