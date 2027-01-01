@@ -33,10 +33,24 @@
       {{ base_packages + (['intel-microcode'] if 'GenuineIntel' in base_probe.stdout else ['amd64-microcode']) }}
 
 - name: Packages (join-cluster.sh Steps 6, 7 and 10; earlyoom from apply.py)
-  ansible.builtin.debug:
-    msg: "would install: {{ base_want | difference(base_installed) | join(' ') }}"
-  changed_when: true
   when: base_want | difference(base_installed) | length > 0
+  block:
+    - name: Packages (drift)
+      ansible.builtin.debug:
+        msg: "would install: {{ base_want | difference(base_installed) | join(' ') }}"
+      changed_when: true
+      when: ansible_check_mode
+
+    # Install only. Purging (the next task) stays report-only: removing a
+    # package can take a running service with it.
+    - name: Packages (install the missing ones)
+      ansible.builtin.apt:
+        name: "{{ base_want | difference(base_installed) }}"
+        state: present
+        update_cache: true
+        cache_valid_time: 3600
+      environment: {DEBIAN_FRONTEND: noninteractive}
+      when: not ansible_check_mode
 
 - name: Packages that must stay off the node
   ansible.builtin.debug:

@@ -46,10 +46,25 @@
   when: k3s_flags.unit_kubelet_args != kubelet_args
 
 - name: Container log rotation in config.yaml
-  ansible.builtin.debug:
-    msg: "config.yaml kubelet-arg: {{ k3s_flags.config_kubelet_args }}, want at least {{ k3s_config_kubelet_args }}"
-  changed_when: true
   when: k3s_config_kubelet_args | difference(k3s_flags.config_kubelet_args) | length > 0
+  block:
+    - name: Container log rotation in config.yaml (drift)
+      ansible.builtin.debug:
+        msg: "config.yaml kubelet-arg: {{ k3s_flags.config_kubelet_args }}, want at least {{ k3s_config_kubelet_args }}"
+      changed_when: true
+      when: ansible_check_mode
+
+    # Adds the missing list entries in place (k3s_config_args.py keeps the rest
+    # of the file byte for byte). kubelet reads them when k3s restarts, which
+    # this role never does: the change stays pending until the next restart or
+    # reboot.
+    - name: Container log rotation in config.yaml (add the missing kubelet-arg entries)
+      ansible.builtin.command:
+        cmd: python3 - {{ k3s_config_kubelet_args | to_json | quote }}
+        stdin: "{{ lookup('file', 'k3s_config_args.py') }}"
+      register: k3s_config_args
+      changed_when: (k3s_config_args.stdout | from_json).added | length > 0
+      when: not ansible_check_mode
 
 - name: Node-ip pin (node_ip.py check, unchanged)
   ansible.builtin.command:
