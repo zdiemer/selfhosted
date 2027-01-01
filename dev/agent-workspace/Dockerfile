@@ -30,7 +30,7 @@ RUN apt-get update \
 FROM ghcr.io/astral-sh/uv:0.13.12 AS uv
 FROM ghcr.io/astral-sh/ruff:0.17.8 AS ruff
 
-FROM node:24-bookworm-slim
+FROM node:26-bookworm-slim
 
 # ttyd isn't packaged in bookworm; ship the static release binary. Pinned so
 # rebuilds are reproducible — bump deliberately (Renovate proposes, human merges).
@@ -41,7 +41,7 @@ ARG TTYD_VERSION=1.7.7
 # renovate: datasource=github-tags depName=kubernetes/kubernetes
 ARG KUBECTL_VERSION=v1.35.10
 # renovate: datasource=github-releases depName=helm/helm
-ARG HELM_VERSION=v3.22.1
+ARG HELM_VERSION=v4.3.3
 # tailscaled runs in-pod with userspace networking (no TUN, no root) so the
 # scripts/k3s maintenance scripts can `tailscale ssh root@<node>`.
 # renovate: datasource=github-releases depName=tailscale/tailscale extractVersion=^v(?<version>.+)$
