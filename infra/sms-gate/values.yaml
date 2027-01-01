@@ -36,7 +36,7 @@ db:
   # Upstream supports MySQL 8.0.13+ or MariaDB 10.2.7+ and recommends MariaDB
   # LTS. Same image and pin as games/romm, so one Renovate PR bumps both.
   # renovate: datasource=docker depName=mariadb
-  image: mariadb:11.4.13
+  image: mariadb:11.4.14
   name: sms
   user: sms
   password: ""        # values.local.yaml
