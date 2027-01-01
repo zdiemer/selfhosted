@@ -66,6 +66,12 @@ k3s_config_kubelet_args:
 # k3s-resolv-conf.{py,service,timer}: bounds pod DNS upstreams to three
 # (scripts/k3s/README.md). Installed where DHCP handed out too many.
 k3s_resolv_conf: false
+# One name for "a live server" (#424): /etc/hosts maps it to every server's
+# InternalIP (the eero reserves them, #168), and Go's dialer tries each address
+# until one connects. Servers join through it (config.yaml.d/10-join.yaml) and
+# it is a tls-san. On a server it lists only the other servers, so a wiped
+# server never tries to bootstrap from its own half-started listener.
+k3s_api_name: k3s-api
 
 # --- Per-node extras -----------------------------------------------------
 # Files that exist on one node for a reason recorded beside them:
