@@ -55,8 +55,10 @@ established etcd streams but cannot open new ones, so a lagging peer never
 receives the snapshot it needs to rejoin. On 2026-12-16 zachd-ubuntu-3 stayed
 NotReady for 25 h that way: zachd-ubuntu-5 sourced from a fresh DHCP lease
 (`.29`) with `.21` hand-added as a secondary after the 2026-12-03 reboot. Every
-node uses DHCP; pin each node's address with a router reservation, never a
-hand-added secondary address, which a reboot or `netplan apply` drops. The
+node uses DHCP, and since 2027-01-01 the eero reserves each node's address
+(#168, list in `docs/cold-start.md` step 0). Pin a new node's address the same
+way, never with a hand-added secondary address, which a reboot or
+`netplan apply` drops. The
 check also flags an InternalIP held only as a secondary, or any other IPv4 on
 the interface, so a live `ip route replace ... src` stopgap does not hide drift.
 
