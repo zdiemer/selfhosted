@@ -16,9 +16,22 @@
   failed_when: false
 
 - name: Initiator has an IQN
-  ansible.builtin.debug: {msg: "no InitiatorName=iqn. line in /etc/iscsi/initiatorname.iscsi"}
-  changed_when: true
   when: iscsi_iqn.stdout is not search('(?m)^InitiatorName=iqn\.')
+  block:
+    - name: Initiator has an IQN (drift)
+      ansible.builtin.debug: {msg: "no InitiatorName=iqn. line in /etc/iscsi/initiatorname.iscsi"}
+      changed_when: true
+      when: ansible_check_mode
+    # Only ever where there is none: changing a live node's IQN orphans its
+    # sessions and the NAS's extent mapping. iscsi-iname is random, so a
+    # duplicate (a cloned disk) is iscsi-prereq.sh's to catch, not this.
+    - name: Initiator has an IQN (generate one)
+      ansible.builtin.shell: |
+        set -e
+        printf 'InitiatorName=%s\n' "$(iscsi-iname)" > /etc/iscsi/initiatorname.iscsi.new
+        chmod 600 /etc/iscsi/initiatorname.iscsi.new
+        mv /etc/iscsi/initiatorname.iscsi.new /etc/iscsi/initiatorname.iscsi
+      when: not ansible_check_mode
 
 - name: Log back into targets after a reboot; ride out a 300 s NAS blip
   ansible.builtin.lineinfile:

@@ -1,0 +1,229 @@
+# Join a new node to the cluster (#397). Run through ./join.sh <node>, which
+# does the interactive tailnet SSH check first and hands over to ./apply.sh
+# once the Node is Ready.
+#
+# Before this: the host is in inventory/hosts.yml (under servers or agents,
+# and under joining) with a host_vars file, and k3s-cluster's bootstrap.sh has
+# run on it (network, hostname, Tailscale). Everything join-cluster.sh did
+# after that is here or in site.yml's roles.
+
+- name: Preflight and the join token
+  hosts: localhost
+  gather_facts: false
+  tasks:
+    - name: One joining host, not yet a Node
+      ansible.builtin.assert:
+        that:
+          - node is defined
+          - node in groups['joining'] | default([])
+          - node in groups['servers'] or node in groups['agents']
+        fail_msg: >-
+          ./join.sh <node>: the node must be in inventory/hosts.yml under joining,
+          and under servers or agents.
+
+    - name: Read the Node objects
+      ansible.builtin.command: kubectl get nodes -o json
+      check_mode: false
+      changed_when: false
+      register: join_nodes
+
+    - name: Work out the cluster side
+      vars:
+        items: "{{ (join_nodes.stdout | from_json)['items'] }}"
+      ansible.builtin.set_fact:
+        join_existing: "{{ items | map(attribute='metadata.name') | list }}"
+        join_node_ips: >-
+          {{ dict(items | map(attribute='metadata.name')
+                  | zip(items | map(attribute='status.addresses')
+                        | map('selectattr', 'type', 'equalto', 'InternalIP')
+                        | map('map', attribute='address') | map('reject', 'search', ':') | map('first'))) }}
+        join_ready_servers: >-
+          {% set out = [] %}{% for n in items if n.metadata.name in groups['servers'] and (n.status.conditions
+          | selectattr('type', 'equalto', 'Ready') | selectattr('status', 'equalto', 'True') | list) %}{% set _ =
+          out.append(n.metadata.name) %}{% endfor %}{{ out }}
+
+    - name: It isn't a Node already (use ./apply.sh for that)
+      ansible.builtin.assert:
+        that: node not in join_existing
+        fail_msg: "{{ node }} is already a Node. ./apply.sh {{ node }} configures it."
+
+    - name: A Ready server to read the token from
+      ansible.builtin.assert:
+        that: join_ready_servers | length > 0
+        fail_msg: No server is Ready.
+
+    # The server token joins both servers and agents. It is read at join time
+    # and never written anywhere but the new node's k3s unit env file (0600),
+    # which is where the k3s installer puts it on every node.
+    - name: Read the join token from {{ join_ready_servers[0] }}
+      ansible.builtin.command:
+        argv: [onnode, "{{ join_ready_servers[0] }}", --via, pod, --, cat, /var/lib/rancher/k3s/server/node-token]
+      check_mode: false
+      changed_when: false
+      no_log: true
+      register: join_token_read
+
+    - name: It looks like a k3s secure token
+      ansible.builtin.assert:
+        that: join_token_read.stdout | trim is match('^K10[0-9a-f]+::server:')
+        fail_msg: The node-token didn't read back as a K10 secure token.
+        quiet: true
+      no_log: true
+
+- name: Host configuration before k3s
+  hosts: "{{ node }}"
+  gather_facts: false
+  vars:
+    ansible_connection: tailssh
+    repo_root: "{{ playbook_dir }}/.."
+    # What site.yml reads from the Node list, for the roles that need it.
+    node_ips: "{{ hostvars['localhost'].join_node_ips }}"
+  pre_tasks:
+    - name: The host is the one bootstrap.sh named
+      ansible.builtin.command: hostname
+      register: join_hostname
+      check_mode: false
+      changed_when: false
+      failed_when: join_hostname.stdout != inventory_hostname
+
+    - name: Nothing of k3s is installed yet
+      ansible.builtin.stat: {path: /usr/local/bin/k3s}
+      register: join_k3s_bin
+      failed_when: join_k3s_bin.stat.exists
+  # The roles that need no Node object. networking, k3s_node, versions,
+  # cluster_labels and unmanaged follow in ./apply.sh once the Node exists.
+  roles:
+    - base
+    - hardening
+    - storage_clients
+    - earlyoom
+    - power
+    - watchdogs
+    - role: laptop
+      when: inventory_hostname in groups['laptops']
+    - host_files
+
+- name: Install k3s and join
+  hosts: "{{ node }}"
+  gather_facts: false
+  vars:
+    ansible_connection: tailssh
+    repo_root: "{{ playbook_dir }}/.."
+    join_server: "{{ inventory_hostname in groups['servers'] }}"
+  tasks:
+    - name: Directories
+      ansible.builtin.file: {path: "{{ item }}", state: directory}
+      loop:
+        - /etc/rancher/k3s/config.yaml.d
+        - /var/lib/rancher/k3s/agent/etc/kubelet.conf.d
+        - "/etc/systemd/system/{{ k3s_service }}.service.d"
+
+    - name: Read the address the default route leaves from (the InternalIP to be)
+      ansible.builtin.shell: ip -4 route get 1.1.1.1 | awk '{for (i = 1; i < NF; i++) if ($i == "src") print $(i + 1)}'
+      register: join_src
+      check_mode: false
+      changed_when: false
+      failed_when: join_src.stdout | trim | length == 0
+
+    # The same files k3s_node manages, in place before k3s first starts so
+    # the first start is already the final configuration.
+    - name: k3s config before the first start
+      ansible.builtin.copy:
+        dest: "{{ item.dest }}"
+        src: "{{ item.src | default(omit) }}"
+        content: "{{ item.content | default(omit) }}"
+        mode: "{{ item.mode | default('0644') }}"
+      loop:
+        - {dest: "/etc/systemd/system/{{ k3s_service }}.service.d/tailscale.conf", src: "{{ playbook_dir }}/roles/k3s_node/files/tailscale.conf"}
+        - {dest: /var/lib/rancher/k3s/agent/etc/kubelet.conf.d/50-image-gc.conf, src: "{{ playbook_dir }}/roles/k3s_node/files/50-image-gc.conf"}
+        - dest: /etc/rancher/k3s/config.yaml
+          mode: '0600'
+          content: |
+            {% if join_server %}
+            secrets-encryption: true
+            {% endif %}
+            kubelet-arg:
+            {% for a in k3s_config_kubelet_args %}
+              - "{{ a }}"
+            {% endfor %}
+        # node_ip.py's render(), byte for byte (tests/test_join.py).
+        - dest: /etc/rancher/k3s/config.yaml.d/20-node-ip.yaml
+          mode: '0600'
+          content: |
+            # Managed by selfhosted/infra/node-configuration (apply.py --node-ip, #391).
+            # IPv4 InternalIP first, then any stable (non-temporary) IPv6 address.
+            # Without a pin, kubelet adopts a rotating IPv6 privacy address.
+            node-ip:
+            {% for a in [join_src.stdout | trim] + node_ip_v6 %}
+              - {{ a }}
+            {% endfor %}
+      loop_control: {label: "{{ item.dest }}"}
+
+    - name: "/etc/hosts names every server as {{ k3s_api_name }} (#424)"
+      ansible.builtin.blockinfile:
+        path: /etc/hosts
+        marker: "# {mark} selfhosted {{ k3s_api_name }}: ansible/roles/k3s_node (#424)"
+        block: |
+          {% for h in groups['servers'] | sort if h != inventory_hostname and h in hostvars['localhost'].join_node_ips %}
+          {{ hostvars['localhost'].join_node_ips[h] }} {{ k3s_api_name }}
+          {% endfor %}
+
+    - name: A server joins through {{ k3s_api_name }}, which is in its certificate (#424)
+      ansible.builtin.copy:
+        dest: "/etc/rancher/k3s/config.yaml.d/{{ item.name }}"
+        content: "{{ item.content }}"
+        mode: '0600'
+      loop:
+        - name: 10-join.yaml
+          content: |
+            # Managed by ansible/roles/k3s_node (#424). With etcd data on disk k3s
+            # ignores this; a wiped server joins whichever other server answers.
+            server: https://{{ k3s_api_name }}:6443
+        - name: 40-tls-san.yaml
+          content: |
+            # Managed by ansible/roles/k3s_node (#424).
+            tls-san:
+              - {{ k3s_api_name }}
+      loop_control: {label: "{{ item.name }}"}
+      when: join_server
+
+    # get.k3s.io is the installer only; INSTALL_K3S_VERSION pins the binary,
+    # and the installer checks it against that release's sha256sum.
+    - name: The k3s installer
+      ansible.builtin.get_url: {url: https://get.k3s.io, dest: /root/k3s-install.sh, mode: '0700', force: true}
+
+    # Flags as every existing node's unit has them: k3s_node compares the
+    # unit's --kubelet-arg flags with host_vars kubelet_args.
+    - name: Install k3s {{ k3s_version }} as {{ 'a server' if join_server else 'an agent' }}
+      ansible.builtin.command:
+        argv: >-
+          {{ ['/root/k3s-install.sh', 'server' if join_server else 'agent']
+             + (kubelet_args | dict2items | map(attribute='key')
+                | zip(kubelet_args | dict2items | map(attribute='value'))
+                | map('join', '=') | map('regex_replace', '^', '--kubelet-arg=') | list)
+             + ['--protect-kernel-defaults=false'] }}
+      environment: >-
+        {{ {'INSTALL_K3S_VERSION': k3s_version,
+            'K3S_TOKEN': hostvars['localhost'].join_token_read.stdout | trim,
+            'K3S_NODE_NAME': inventory_hostname}
+           | combine({} if join_server else {'K3S_URL': 'https://' ~ k3s_api_name ~ ':6443'}) }}
+      no_log: true
+
+    - name: The installer is removed
+      ansible.builtin.file: {path: /root/k3s-install.sh, state: absent}
+
+- name: Wait for the Node
+  hosts: localhost
+  gather_facts: false
+  tasks:
+    - name: "{{ node }} registers"
+      ansible.builtin.command: kubectl get node {{ node }} -o name
+      register: join_registered
+      retries: 60
+      delay: 5
+      until: join_registered.rc == 0
+      changed_when: false
+
+    - name: "{{ node }} is Ready"
+      ansible.builtin.command: kubectl wait --for=condition=Ready node/{{ node }} --timeout=10m
+      changed_when: false

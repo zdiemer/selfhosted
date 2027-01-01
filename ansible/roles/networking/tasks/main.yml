@@ -59,10 +59,18 @@
   ansible.builtin.set_fact:
     net: "{{ net_probe.stdout | from_json }}"
 
-- name: Tailscale DNS is off (tailscale set --accept-dns=false)
-  ansible.builtin.debug: {msg: "CorpDNS is {{ net.corp_dns }}"}
-  changed_when: true
+# apply.py's TAILSCALE_CODE. CorpDNS unset means tailscaled gave no prefs
+# (down or logged out): report it, there is nothing to set.
+- name: Tailscale DNS is off
   when: net.corp_dns is not false
+  block:
+    - name: Tailscale DNS is off (drift)
+      ansible.builtin.debug: {msg: "CorpDNS is {{ net.corp_dns }}"}
+      changed_when: true
+      when: ansible_check_mode or net.corp_dns is none
+    - name: Tailscale DNS is off (tailscale set --accept-dns=false)
+      ansible.builtin.command: tailscale set --accept-dns=false
+      when: not ansible_check_mode and net.corp_dns is true
 
 - name: NetworkManager reports no Kubernetes interface as managed
   ansible.builtin.debug: {msg: "managed: {{ net.nm_managed_k8s | join(',') }}"}
@@ -103,12 +111,24 @@
   when: exit_node is none
   notify: reload sysctl
 
+# exit_node.py's advertise and withdraw. tailscaled persists it; the
+# tailnet policy's autoApprovers decide whether the routes are used.
 - name: Tailscale advertises exactly the inventory's routes
   vars:
     want: "{{ (['0.0.0.0/0', '::/0'] + exit_node.routes) | sort if exit_node is not none else [] }}"
-  ansible.builtin.debug: {msg: "advertising {{ net.routes }}, inventory {{ want }}"}
-  changed_when: true
-  when: net.routes != want
+  when: net.corp_dns is not none and net.routes != want
+  block:
+    - name: Tailscale advertises exactly the inventory's routes (drift)
+      ansible.builtin.debug: {msg: "advertising {{ net.routes }}, inventory {{ want }}"}
+      changed_when: true
+      when: ansible_check_mode
+    - name: Tailscale advertises exactly the inventory's routes (tailscale set)
+      ansible.builtin.command:
+        argv: >-
+          {{ ['tailscale', 'set', '--advertise-exit-node', '--advertise-routes=' ~ exit_node.routes | join(',')]
+             if exit_node is not none else
+             ['tailscale', 'set', '--advertise-exit-node=false', '--advertise-routes='] }}
+      when: not ansible_check_mode
 
 - name: Exit node's live IPv6 forwarding and RA acceptance
   ansible.builtin.debug:
@@ -122,8 +142,20 @@
     stdin: "{{ lookup('file', repo_root ~ '/infra/node-configuration/wake_on_lan.py') }}"
   register: net_wol
   check_mode: false
-  changed_when: "'would change' in net_wol.stdout"
+  changed_when: "'would change' in net_wol.stdout and ansible_check_mode"
   failed_when: net_wol.rc != 0 and 'REFUSED' not in (net_wol.stdout ~ net_wol.stderr)
+
+# wake_on_lan.py apply keeps its own safety: it backs up, renders the netplan
+# drop-in twice to validate it, and restores everything if cni0 loses a port,
+# the default route moves, or the NIC doesn't take wol g. Its backup in /run
+# is what `apply.py --wake-on-lan --rollback` undoes until the next reboot.
+- name: Wake-on-LAN (wake_on_lan.py apply)
+  ansible.builtin.command:
+    cmd: python3 - apply
+    stdin: "{{ lookup('file', repo_root ~ '/infra/node-configuration/wake_on_lan.py') }}"
+  register: net_wol_apply
+  when: not ansible_check_mode and 'would change' in net_wol.stdout
+  changed_when: "'armed' in net_wol_apply.stdout"
 
 - name: Record what this role manages
   ansible.builtin.set_fact:

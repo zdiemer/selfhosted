@@ -51,6 +51,13 @@
   changed_when: true
   when: hardening_live.stdout_lines | length > 0
 
+# harden.py's Apport step. Live kernel values are set by the sysctl handler
+# this role notifies; a value still wrong after that is a later sysctl file
+# overriding the policy, which stays a report.
+- name: Apport off (harden.py)
+  ansible.builtin.systemd_service: {name: apport.service, enabled: false, state: stopped}
+  when: hardening_live.stdout_lines | select('match', '^apport ') | list | length > 0
+
 - name: Read the K3s config's mode
   ansible.builtin.stat: {path: /etc/rancher/k3s/config.yaml, get_checksum: false}
   register: hardening_k3s_config

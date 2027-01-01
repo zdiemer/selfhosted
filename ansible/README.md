@@ -35,10 +35,24 @@ log rotation is added with `k3s_config_args.py`, which appends only the missing
 `kubelet-arg` entries and leaves the rest of the file, join token included,
 byte for byte; kubelet reads them at the next k3s restart.
 
-Some tasks still only report: package purges, the boot target, NTP, the IQN,
-live network state, memory-tier labels (`apply.py`) and the running kernel's
-command line. After an apply, `-after.md` should list only those, plus any pending
-change.
+Apply also does what `infra/node-configuration/apply.py` did on the live
+node, so a new node needs nothing else:
+
+- the boot target, NTP, and an IQN where there is none (never a replacement)
+- Apport off
+- `tailscale set --accept-dns=false`, and exactly the inventory's advertised
+  routes (`exit_node`)
+- Wake-on-LAN, through `wake_on_lan.py apply`, which validates, backs up to
+  `/run` and restores itself if cni0 loses a port or the default route moves
+- the power profile's live values and thermald, through `power_profile.py`
+- the memory-tier and CI-runner labels and taint, with `kubectl` where the
+  playbook runs
+
+Some tasks still only report: package purges, swap, the running kernel's
+command line, live IPv6 forwarding, the InternalIP address checks and the node-ip
+pin (`apply.py --node-ip` restarts k3s with a health gate and auto-revert;
+Ansible doesn't). After an apply, `-after.md` should list only those, plus any
+pending change.
 
 Rollout order: workers first, one at a time, then the servers, one at a time.
 
@@ -159,14 +173,45 @@ exec the API server's proxy dropped before it started (a 502), which happens
 under ten parallel streams.
 
 This needs no SSH and no human, the same trust `onnode` already has. It only
-reaches a joined, Ready node. Bootstrapping a new node (#397) needs SSH: the
-owner chose a `tag:ansible` Tailscale identity in #394. Tagged sources can only
-SSH into tagged devices, so that means tagging the nodes, which changes their
-grants, exit-node auto-approval and key expiry. #394 has the details.
+reaches a joined, Ready node. `join.yml` reaches a machine that isn't a Node
+yet with the `tailssh` plugin (`plugins/connection/tailssh.py`): each command
+is `tailscale ssh root@<host> <command>`. The tailnet's SSH rule is in check
+mode, so `join.sh` makes one connection in the foreground first, where the
+owner can approve the browser link; the rest of the join rides that check
+period. A `tag:ansible` identity that needs no approval is #394.
 
 ## Adding a node
 
-Add it to `inventory/hosts.yml` and write `inventory/host_vars/<node>.yml` with
-its `hardware` and `kubelet_args` (the tests fail without them). Then run
-`./check.sh --limit <node>`. Until phase 3 the node still joins through
-`join-cluster.sh`; this shows what that left different from the inventory.
+`join-cluster.sh` asked 17 questions and left its answers nowhere. Now the
+answers are the inventory, and the only part that runs on the machine itself
+is the part nothing else can reach (#397):
+
+1. **On the machine**, as root, after an Ubuntu Server install:
+   `k3s-cluster/bootstrap.sh <node>`. It installs a Broadcom Wi-Fi driver if
+   one is needed, connects Wi-Fi if there is no cable, sets the hostname, and
+   installs the inventory's `tailscale_version` with `tailscale up --ssh
+   --accept-dns=false`.
+2. **In the inventory**: add `<node>` to `inventory/hosts.yml` under `servers`
+   or `agents` *and* under `joining`, and write `inventory/host_vars/<node>.yml`
+   (`hardware`, `kernel_version`, `kubelet_args`, and anything that differs
+   from group_vars: `swap`, `power_profile`, `exit_node`, `ci_runner`). The
+   tests fail without the required keys. `check.sh` skips a `joining` host
+   until it is a Node, so this can merge first.
+3. **From the workspace**: `./join.sh <node>`. It runs `join.yml`, which:
+   - runs the roles that need no Node (base, hardening, storage clients,
+     earlyoom, power, watchdogs, laptop, host files) over tailnet SSH
+   - writes k3s's config before its first start: `config.yaml` (servers add
+     `secrets-encryption: true`), the node-ip pin, the image-GC and Tailscale
+     drop-ins, `/etc/hosts`' `k3s-api` block, and for a server `10-join.yaml`
+     and `40-tls-san.yaml`
+   - installs `k3s_version` with `host_vars` `kubelet_args` as flags, joining
+     `https://k3s-api:6443`. The token is read from a Ready server's
+     `node-token` at that moment (no_log), and is stored nowhere but the new
+     node's k3s env file, which is where the installer keeps it on every node.
+
+   Then `join.sh` cordons the Node, runs `./apply.sh <node>` for the roles that
+   need it (networking, k3s_node, labels), applies `registries.yaml` and the
+   host guard across the fleet (every node's guard lists every InternalIP),
+   reboots it, uncordons it and checks it.
+4. Take `<node>` out of `joining`, so a Node that later goes missing fails the
+   check again.

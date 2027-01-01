@@ -131,14 +131,27 @@
   changed_when: false
 
 - name: Boot headless (multi-user.target)
-  ansible.builtin.debug: {msg: "would set-default multi-user.target"}
-  changed_when: true
   when: "'target=multi-user.target' not in base_units.stdout_lines"
+  block:
+    - name: Boot headless (drift)
+      ansible.builtin.debug: {msg: "would set-default multi-user.target"}
+      changed_when: true
+      when: ansible_check_mode
+    # Only the default for the next boot; a running desktop stays up until then.
+    - name: Boot headless (set-default)
+      ansible.builtin.command: systemctl set-default multi-user.target
+      when: not ansible_check_mode
 
 - name: Time sync on
-  ansible.builtin.debug: {msg: "would timedatectl set-ntp true"}
-  changed_when: true
   when: "'ntp=yes' not in base_units.stdout_lines"
+  block:
+    - name: Time sync on (drift)
+      ansible.builtin.debug: {msg: "would timedatectl set-ntp true"}
+      changed_when: true
+      when: ansible_check_mode
+    - name: Time sync on (set-ntp)
+      ansible.builtin.command: timedatectl set-ntp true
+      when: not ansible_check_mode
 
 - name: Desktop services off (join-cluster.sh Step 10)
   ansible.builtin.systemd_service: {name: "{{ item.split('=')[1] }}", enabled: false, state: stopped}

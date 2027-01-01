@@ -1,5 +1,6 @@
 # Node labels and taints (apply.py's memory tier and CI role). Read from the
-# Node object site.yml fetched; nothing here touches the host.
+# Node object site.yml fetched; nothing here touches the host. Writes go
+# through kubectl where the playbook runs, as apply.py's did.
 
 - name: Work out labels and taints
   ansible.builtin.set_fact:
@@ -9,16 +10,42 @@
       {{ node_object.spec.taints | default([]) | selectattr('key', 'equalto', 'infra.zachd.dev/ci-runner') | list }}
 
 - name: Memory tier label
-  ansible.builtin.debug:
-    msg: "infra.zachd.dev/memory-tier={{ labels_have['infra.zachd.dev/memory-tier'] | default('(unset)') }}, want {{ labels_want_tier }}"
-  changed_when: true
   when: labels_have['infra.zachd.dev/memory-tier'] | default('') != labels_want_tier
+  block:
+    - name: Memory tier label (drift)
+      ansible.builtin.debug:
+        msg: "infra.zachd.dev/memory-tier={{ labels_have['infra.zachd.dev/memory-tier'] | default('(unset)') }}, want {{ labels_want_tier }}"
+      changed_when: true
+      when: ansible_check_mode
+    - name: Memory tier label (kubectl label)
+      ansible.builtin.command:
+        argv: [kubectl, label, node, "{{ inventory_hostname }}", "infra.zachd.dev/memory-tier={{ labels_want_tier }}", --overwrite]
+      delegate_to: localhost
+      become: false
+      when: not ansible_check_mode
 
 - name: CI runner label and PreferNoSchedule taint
   vars:
     has_label: "{{ labels_have['infra.zachd.dev/ci-runner'] | default('') == 'preferred' }}"
     has_taint: "{{ labels_ci_taints | selectattr('effect', 'equalto', 'PreferNoSchedule') | list | length > 0 }}"
-  ansible.builtin.debug:
-    msg: "ci-runner label={{ has_label }} taint={{ has_taint }}, inventory ci_runner={{ ci_runner }}"
-  changed_when: true
   when: (has_label | bool) != ci_runner or (has_taint | bool) != ci_runner
+  block:
+    - name: CI runner label and PreferNoSchedule taint (drift)
+      ansible.builtin.debug:
+        msg: "ci-runner label={{ has_label }} taint={{ has_taint }}, inventory ci_runner={{ ci_runner }}"
+      changed_when: true
+      when: ansible_check_mode
+    # apply.py's apply_ci_role: set both, or clear both. Clearing a missing
+    # label or taint is an error in kubectl, so each removal is guarded.
+    - name: CI runner label and PreferNoSchedule taint (kubectl)
+      ansible.builtin.command: {argv: "{{ item }}"}
+      loop: >-
+        {{ [['kubectl', 'label', 'node', inventory_hostname, 'infra.zachd.dev/ci-runner=preferred', '--overwrite'],
+            ['kubectl', 'taint', 'node', inventory_hostname, 'infra.zachd.dev/ci-runner=preferred:PreferNoSchedule', '--overwrite']]
+           if ci_runner else
+           ([['kubectl', 'label', 'node', inventory_hostname, 'infra.zachd.dev/ci-runner-']] if 'infra.zachd.dev/ci-runner' in labels_have else [])
+           + ([['kubectl', 'taint', 'node', inventory_hostname, 'infra.zachd.dev/ci-runner-']] if labels_ci_taints | length > 0 else []) }}
+      loop_control: {label: "{{ item[1:4] | join(' ') }}"}
+      delegate_to: localhost
+      become: false
+      when: not ansible_check_mode

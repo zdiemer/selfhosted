@@ -111,7 +111,7 @@ node missing either looks healthy until a stateful pod lands on it.
 ./scripts/k3s/iscsi-prereq.sh --apply   # install + configure
 ```
 
-New nodes get this from bootstrap (`~/Code/k3s-cluster`, Step 7). Note that an
+New nodes get this from `ansible/join.sh` (the base and storage_clients roles). Note that an
 earlier revision of `apply-updates.sh` actively *purged* `open-iscsi` on the
 grounds Longhorn wasn't in use — it had already fired on three nodes. That block
 is gone; don't reinstate it.

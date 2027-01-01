@@ -27,13 +27,29 @@
       changed_when: false
       register: k8s_nodes
 
+    # A host in `joining` may not be a Node yet (./join.sh adds it); every
+    # other inventory host must be one.
     - name: Every inventory host is a Node, and every Node is in the inventory
       vars:
         names: "{{ (k8s_nodes.stdout | from_json)['items'] | map(attribute='metadata.name') | list }}"
+        required: "{{ groups['k3s'] | difference(groups['joining'] | default([])) }}"
       ansible.builtin.assert:
-        that: names | sort == groups['k3s'] | sort
-        fail_msg: "Nodes {{ names | difference(groups['k3s']) }} missing from inventory; {{ groups['k3s'] | difference(names) }} not in the cluster"
+        that:
+          - names | difference(groups['k3s']) | length == 0
+          - required | difference(names) | length == 0
+        fail_msg: "Nodes {{ names | difference(groups['k3s']) }} missing from inventory; {{ required | difference(names) }} not in the cluster"
       run_once: true
+
+    - name: A joining host that isn't a Node yet is left to ./join.sh
+      ansible.builtin.meta: end_host
+      when: >-
+        inventory_hostname not in
+        ((k8s_nodes.stdout | from_json)['items'] | map(attribute='metadata.name') | list)
+
+    # meta end_host only ends this play; the next plays run on this group.
+    - name: The hosts that are Nodes
+      ansible.builtin.group_by: {key: is_node}
+      changed_when: false
 
     - name: Start onnode's helper pod (exits after 15 idle minutes)
       ansible.builtin.command: onnode {{ inventory_hostname }} --via pod true
@@ -67,7 +83,7 @@
                         | map('map', attribute='address') | map('reject', 'search', ':') | map('first'))) }}
 
 - name: Host configuration
-  hosts: k3s
+  hosts: is_node
   gather_facts: false
   # Nodes needn't wait for each other task by task (an apply is one node anyway).
   strategy: free
