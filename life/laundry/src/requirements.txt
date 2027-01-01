@@ -6,4 +6,4 @@
 # any charting library — the dashboard's trace is an inline SVG polyline drawn
 # from the JSON, which is a dozen lines and no supply chain.
 fastapi==0.170.9
-uvicorn==0.54.0
+uvicorn==0.58.0
