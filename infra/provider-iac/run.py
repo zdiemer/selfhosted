@@ -63,7 +63,7 @@ def check_plan(plan, stack, adoption=False):
         kind = resource['type']
         allowed = {'digitalocean': {'digitalocean_droplet', 'digitalocean_firewall'},
                    'cloudflare': {'cloudflare_dns_record'}, 'cloudflare-rules': {'cloudflare_ruleset'},
-                   'tailscale': {'tailscale_acl'}}
+                   'tailscale': {'tailscale_acl', 'tailscale_dns_configuration', 'tailscale_tailnet_settings'}}
         if kind not in allowed[stack]:
             raise ValueError('Unexpected resource type: ' + address)
         if action == ['create'] and not (stack == 'digitalocean' and kind == 'digitalocean_firewall'

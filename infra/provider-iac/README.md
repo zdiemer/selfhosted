@@ -9,7 +9,7 @@ weekly to the NAS restic repository.
 |---|---|---|
 | `cloudflare` | `whatnow.gg` A, `www.whatnow.gg` CNAME, `jellyfin`/`minecraft.diemer.codes` A | Tunnel CNAMEs (owned by the tunnel's public hostnames), mail and TXT records stay out |
 | `cloudflare-rules` | whatnow.gg's cache-settings and rate-limit rulesets (`cloudflare-rules/main.tf`) | Each owns its whole phase: change rules here, since a dashboard-only rule in those phases is reverted on apply. Free plan: one rate-limit rule, path-only matching, 10 s windows |
-| `tailscale` | The whole tailnet policy (`tailscale/policy.hujson`) | `src` narrowed to `autogroup:member`; `tag:whatnow` reaches no one; policy tests enforced on save |
+| `tailscale` | The whole tailnet policy (`tailscale/policy.hujson`), the DNS configuration (AdGuard nameservers, Override local DNS, MagicDNS) and the tailnet settings (`tailscale/main.tf`) | `src` narrowed to `autogroup:member`; `tag:whatnow` reaches no one; policy tests enforced on save. AdGuard rollback is `dns_via_adguard = false` and an apply |
 | `digitalocean` | Both droplets, plus `selfhosted-whatnow` and `selfhosted-egress` firewalls | **No public SSH** (operators use the tailnet); whatnow 80/443 from Cloudflare only; egress has no provider backups by decision (state is in its vault recovery document) |
 
 Credentials: `provider-iac-{cloudflare,digitalocean,tailscale}` / `token`,
