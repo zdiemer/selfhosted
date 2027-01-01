@@ -21,7 +21,7 @@ engines:
   mariadb:
     image:
       repository: mariadb
-      tag: "11.4.13"
+      tag: "11.4.14"
     versionTag: "{version}"
     uid: 999
     port: 3306
