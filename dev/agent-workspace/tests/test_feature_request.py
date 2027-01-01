@@ -331,6 +331,43 @@ class FileCommand(unittest.TestCase):
         self.assertEqual([c for c in fake.calls if c[0][:2] != ("issue", "list")], [])
 
 
+class SearchCommand(unittest.TestCase):
+    def search(self, *argv):
+        fake = FakeGh(
+            [
+                issue(1, "friction: grafana api mangles PNG renders", key="k1"),
+                issue(
+                    2,
+                    "tool: ffmpeg",
+                    key="tool:ffmpeg",
+                    state="CLOSED",
+                    reason="COMPLETED",
+                ),
+            ]
+        )
+        out = io.StringIO()
+        with mock.patch.object(fr, "gh", fake), contextlib.redirect_stdout(out):
+            code = fr.main(["search", *argv])
+        return code, out.getvalue()
+
+    def test_bare_words_need_no_quoting(self):
+        code, out = self.search("grafana", "png", "render")
+        self.assertEqual(code, 0)
+        self.assertIn("#1", out)
+        self.assertNotIn("#2", out)
+
+    def test_quoted_phrase_still_works(self):
+        self.assertIn("#1", self.search("grafana png")[1])
+
+    def test_closed_requests_are_found_with_their_reason(self):
+        self.assertIn("closed/completed", self.search("ffmpeg")[1])
+
+    def test_no_words_lists_open_requests(self):
+        _, out = self.search()
+        self.assertIn("#1", out)
+        self.assertNotIn("#2", out)
+
+
 def hook(command=None, response=None, error=None, session="s", event="PostToolUse"):
     payload = {
         "tool_name": "Bash",

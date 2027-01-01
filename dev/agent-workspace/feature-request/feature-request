@@ -4,7 +4,7 @@ change the workspace: a tool baked into the image, access a task needed, a new
 capability, or friction worth removing.
 
     feature-request file --kind KIND --title T --need TEXT [options]
-    feature-request search TEXT      open and closed agent requests that match
+    feature-request search WORDS...  open and closed agent requests that match
     feature-request list             open agent requests
 
 Kinds:
@@ -522,8 +522,9 @@ def comment_on(args, number, ctx, now, url=None):
 
 def cmd_search(args):
     issues = fetch_requests()
-    if args.text:
-        probe = words(args.text)
+    text = " ".join(args.text)
+    if text:
+        probe = words(text)
         scored = [
             (len(probe & words(i["title"] + " " + (i.get("body") or ""))), i)
             for i in issues
@@ -578,7 +579,7 @@ def main(argv=None):
     f.add_argument("--dry-run", action="store_true")
     f.add_argument("--json", action="store_true")
     s = sub.add_parser("search", help="find existing requests")
-    s.add_argument("text", nargs="?", default="")
+    s.add_argument("text", nargs="*", help="words to match; no quoting needed")
     s.add_argument("--json", action="store_true")
     ls = sub.add_parser("list", help="open requests")
     ls.add_argument("--json", action="store_true")
@@ -587,7 +588,7 @@ def main(argv=None):
         if args.cmd == "file":
             return cmd_file(args)
         if args.cmd == "list":
-            args.text = ""
+            args.text = []
         return cmd_search(args)
     except Refused as e:
         print(f"feature-request: {e}", file=sys.stderr)

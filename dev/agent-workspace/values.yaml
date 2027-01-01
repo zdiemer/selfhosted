@@ -236,7 +236,8 @@ image:
   #      when they install something by hand or hit "command not found".
   # v65: the nudge ignores quoted text, heredoc bodies and $variables, which
   #      fired it on grep patterns and scripts ("You installed `something`").
-  tag: "v65"
+  # v66: `feature-request search` takes bare words (was one quoted argument).
+  tag: "v66"
   # Static tag, so always re-pull on pod (re)start to pick up rebuilds.
   pullPolicy: Always
 
