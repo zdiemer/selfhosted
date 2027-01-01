@@ -40,7 +40,7 @@ repos or separate migration targets.
 
 Start acceptance with Romnas and vxp. Inventory other intended repositories
 before expanding runner access. Keep the existing
-[Windows/Linux runner cutover](runner-cutover-vxp-zodemu.md) separate.
+Windows/Linux runners (`dev/win11`, ARC) separate.
 
 ## Hardware shortlist and purchasing
 
