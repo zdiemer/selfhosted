@@ -30,9 +30,14 @@ are only reported as pending, because they need a drained node:
 - `iscsid.conf` (existing sessions keep their settings until a reboot)
 - the GRUB command line (`update-grub` runs, then a reboot is needed)
 
-Some tasks still only report: packages, the boot target, NTP, the IQN, live
-network state, memory-tier labels (`apply.py`) and the running kernel's command
-line. After an apply, `-after.md` should list only those, plus any pending
+Missing packages are installed (apt, never upgraded). Config.yaml's container
+log rotation is added with `k3s_config_args.py`, which appends only the missing
+`kubelet-arg` entries and leaves the rest of the file, join token included,
+byte for byte; kubelet reads them at the next k3s restart.
+
+Some tasks still only report: package purges, the boot target, NTP, the IQN,
+live network state, memory-tier labels (`apply.py`) and the running kernel's
+command line. After an apply, `-after.md` should list only those, plus any pending
 change.
 
 Rollout order: workers first, one at a time, then the servers, one at a time.
