@@ -67,3 +67,12 @@ spec:
 
     migrations:
       {{- toYaml .Values.kubevirt.migrations | nindent 6 }}
+
+    {{- /*
+      PCI passthrough allow-list. Needs the HostDevices feature gate. See
+      values.yaml for which node has the devices bound to vfio-pci.
+    */}}
+    {{- with .Values.kubevirt.permittedHostDevices }}
+    permittedHostDevices:
+      {{- toYaml . | nindent 6 }}
+    {{- end }}

@@ -44,9 +44,32 @@ kubevirt:
   #   * `HotplugVolumes` is Deprecated as of v1.9.0 in favour of
   #     `DeclarativeHotplugVolumes`. Listing it earns a warning and nothing else.
   #
-  # So everything this cluster needs is already on. Add a gate here only for an
-  # Alpha feature you actually want.
-  featureGates: []
+  # So almost everything this cluster needs is already on. The one exception:
+  #
+  #   * `HostDevices` is still ALPHA in v1.10.0, and it gates
+  #     permittedHostDevices below. Without it, a VM that asks for the node5 GPU
+  #     fails admission. Checked against v1.10.0 pkg/virt-config/featuregate/.
+  #
+  # Add a gate here only for an Alpha feature you actually want.
+  featureGates:
+    - HostDevices
+
+  # PCI devices VMs may claim, by vendor:device ID. virt-handler advertises each
+  # one as an extended resource, but only on nodes where that device is bound to
+  # vfio-pci. Today that is node5 only, via
+  # scripts/k3s/node-configs/zachd-ubuntu-5/vfio-pci.conf. Change the IDs in
+  # both places together.
+  #
+  # Harmless with no card fitted: the resource simply never appears.
+  permittedHostDevices:
+    pciHostDevices:
+      # GA107 [GeForce RTX 3050 6GB] (an RTX A400 would be 10DE:25B2)
+      - pciVendorSelector: "10DE:2584"
+        resourceName: nvidia.com/GA107_GEFORCE_RTX_3050_6GB
+      # GA107 HDMI audio, the card's second function. Shares its IOMMU group,
+      # so the VM must take it too.
+      - pciVendorSelector: "10DE:2291"
+        resourceName: nvidia.com/GA107_HDA_AUDIO
 
   # Where the *backend state* of a VM lives — the vTPM contents and, when a VM
   # asks for it, the EFI NVRAM. Windows 11 requires a TPM 2.0, and a vTPM whose
