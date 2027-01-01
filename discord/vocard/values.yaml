@@ -45,7 +45,7 @@ images:
     # natively (2.7.2 needed a startup patch in vocard-deployment.yaml,
     # removed when we pinned the bot to v2.7.3).
     # renovate: datasource=docker depName=ghcr.io/lavalink-devs/lavalink
-    tag: "4.2.2"
+    tag: "4.3.0"
     pullPolicy: IfNotPresent
   mongo:
     repository: mongo
