@@ -66,7 +66,8 @@ The workspace pod is probably down as well.
 ```sh
 systemctl status k3s --no-pager | head -5
 journalctl -u k3s --since -15min --no-pager | grep -i -E 'etcd|quorum|leader' | tail -20
-# etcd's own view. k3s ships no etcdctl, and :2379 speaks only gRPC (plain HTTP
+# etcd's own view (scripts/k3s/etcd-leader.sh status, while a quorum exists).
+# k3s ships no etcdctl, and :2379 speaks only gRPC (plain HTTP
 # gets 415). Use the plain-HTTP health/metrics listener on localhost:2381:
 curl -s http://127.0.0.1:2381/health
 curl -s http://127.0.0.1:2381/metrics | grep -E '^etcd_server_(has|is)_leader|^etcd_network_active_peers'
