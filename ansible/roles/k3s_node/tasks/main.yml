@@ -65,6 +65,49 @@
     - name: k3s-resolv-conf.timer runs
       ansible.builtin.systemd_service: {name: k3s-resolv-conf.timer, enabled: true, state: started}
 
+- name: "/etc/hosts names every server as {{ k3s_api_name }} (#424)"
+  ansible.builtin.blockinfile:
+    path: /etc/hosts
+    marker: "# {mark} selfhosted {{ k3s_api_name }}: ansible/roles/k3s_node (#424)"
+    block: |
+      {% for h in groups['servers'] | sort if h != inventory_hostname %}
+      {{ hostvars[h].node_internal_ip }} {{ k3s_api_name }}
+      {% endfor %}
+
+- name: "Servers join through {{ k3s_api_name }}, and it is in the API certificate (#424)"
+  when: inventory_hostname in groups['servers']
+  block:
+    - name: Join URL and tls-san drop-ins
+      ansible.builtin.copy:
+        dest: "/etc/rancher/k3s/config.yaml.d/{{ item.name }}"
+        content: "{{ item.content }}"
+        mode: '0600'
+      loop:
+        - name: 10-join.yaml
+          content: |
+            # Managed by ansible/roles/k3s_node (#424). With etcd data on disk k3s
+            # ignores this; a wiped server joins whichever other server answers.
+            server: https://{{ k3s_api_name }}:6443
+        - name: 40-tls-san.yaml
+          content: |
+            # Managed by ansible/roles/k3s_node (#424).
+            tls-san:
+              - {{ k3s_api_name }}
+      loop_control: {label: "{{ item.name }}"}
+      notify: k3s restart pending
+
+    - name: No other join URL overrides the drop-in
+      ansible.builtin.debug:
+        msg: >-
+          A join URL outside config.yaml.d/10-join.yaml: unit flags
+          {{ k3s_flags.unit_other_flags | select('match', '--server') | list }},
+          config.yaml keys {{ k3s_flags.config_keys | select('equalto', 'server') | list }}.
+          A unit --server flag overrides the drop-in; remove it (docs/etcd-single-survivor.md).
+      changed_when: true
+      when: >-
+        k3s_flags.unit_other_flags | select('match', '--server') | list | length > 0 or
+        'server' in k3s_flags.config_keys
+
 - name: Record what this role manages
   ansible.builtin.set_fact:
     managed_paths: >-
@@ -72,5 +115,7 @@
         '/etc/systemd/system/' ~ k3s_service ~ '.service.d/tailscale.conf',
         '/var/lib/rancher/k3s/agent/etc/kubelet.conf.d/50-image-gc.conf',
         '/etc/rancher/k3s/config.yaml.d/20-node-ip.yaml'] + ([
+        '/etc/rancher/k3s/config.yaml.d/10-join.yaml',
+        '/etc/rancher/k3s/config.yaml.d/40-tls-san.yaml'] if inventory_hostname in groups['servers'] else []) + ([
         '/etc/systemd/system/' ~ k3s_service ~ '.service.d/30-resolv-conf.conf',
         '/etc/rancher/k3s/config.yaml.d/30-resolv-conf.yaml'] if k3s_resolv_conf else []) }}

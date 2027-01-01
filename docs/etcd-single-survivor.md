@@ -127,32 +127,22 @@ On each returning server, **with k3s stopped and disabled** (step 1):
 mv /var/lib/rancher/k3s/server/db /var/lib/rancher/k3s/server/db.pre-reset-$(date +%F)   # keeps its snapshots
 ```
 
-Then make it join **the survivor**. The join addresses are a chain today, so
-check and edit the one on the node you're rejoining:
+Then let it join **the survivor**. Nothing needs editing. Every server joins
+through `https://k3s-api:6443` (`/etc/rancher/k3s/config.yaml.d/10-join.yaml`,
+#424). On each server, `/etc/hosts` maps `k3s-api` to the *other two* servers'
+reserved LAN IPs (#168), and k3s's Go dialer tries each address until one
+connects. A dead server costs about 2 s on the LAN, a silently dropped address
+up to 15 s. The survivor is always one of them, and a server never tries its
+own half-started listener. With etcd data on disk, k3s ignores the join URL
+and starts its existing member. It doesn't need the URL to answer
+(`pkg/cluster/bootstrap.go`, "this will break cold cluster restart").
 
-- **-3 and -5: the `--server` flag in `/etc/systemd/system/k3s.service`.** -3
-  joins via `https://192.168.4.26:6443` (zachd-ubuntu) and -5 via
-  `https://192.168.4.25:6443` (-3). The CLI flag overrides any `server:` in
-  config.yaml, so edit the unit.
-- **zachd-ubuntu: `server:` in `/etc/rancher/k3s/config.yaml`.** It joins via
-  `https://192.168.4.25:6443` (-3). Its unit has no `--server` flag. Until
-  2027-01-01 it had `cluster-init: true` there instead, which on an empty
-  `db/` initialises a brand-new cluster (#423). No flag at all is just as
-  wrong: k3s then starts a new SQLite datastore. With etcd data on disk, k3s
-  ignores both and uses the data, and it doesn't need the join URL to answer
-  (`pkg/cluster/bootstrap.go`, "this will break cold cluster restart").
-
-Point it at the survivor's LAN IP (the API certificate covers the LAN IPs, not
--3's or -5's tailnet IPs):
+Check that nothing older overrides it before starting:
 
 ```sh
-# -3 / -5
-grep -n -A1 "'--server'" /etc/systemd/system/k3s.service
-sed -i "s#'https://192.168.4.[0-9]*:6443'#'https://<SURVIVOR_IP>:6443'#" /etc/systemd/system/k3s.service
-systemctl daemon-reload
-# zachd-ubuntu
-sed -i 's#^server: https://192.168.4.[0-9]*:6443#server: https://<SURVIVOR_IP>:6443#' /etc/rancher/k3s/config.yaml
-# then, on either
+grep -n "k3s-api" /etc/hosts /etc/rancher/k3s/config.yaml.d/10-join.yaml
+grep -n -- "--server" /etc/systemd/system/k3s.service   # must print nothing
+grep -n "^server:\|cluster-init" /etc/rancher/k3s/config.yaml   # must print nothing
 systemctl enable --now k3s
 journalctl -u k3s -f       # wait for "etcd member added" / node Ready
 ```
@@ -167,20 +157,23 @@ Ready. Then `wake-cluster unhold` both.
 
 ## 5. Agents and the rest
 
-- Agents start against `K3S_URL=https://100.121.136.39:6443`, zachd-ubuntu's
-  **tailnet** address. They also cache all three servers' LAN addresses in
-  `/var/lib/rancher/k3s/agent/etc/k3s-agent-load-balancer.json`, so they find
-  whichever server is up. A **reinstalled** agent only knows `K3S_URL` and
-  cannot join while zachd-ubuntu is down.
-- A server that came back on a **different IP** breaks both the join chain and
-  the agents' cached list. DHCP reservations prevent it; otherwise see
+- Agents cache all three servers' LAN addresses in
+  `/var/lib/rancher/k3s/agent/etc/k3s-agent-load-balancer.json` (checked
+  2027-01-01: every agent lists three), so they find whichever server is up.
+  Their `K3S_URL` is whatever server they first joined through (zachd-ubuntu's
+  tailnet or LAN IP, or -3 for ubuntu-4). It only matters if that cache is
+  lost. A **new** agent joins through a server you pick in `join-cluster.sh`,
+  so any live server works. `/etc/hosts` on agents also carries `k3s-api` (all
+  three servers), should an agent ever need a URL that fails over.
+- A server that came back on a **different IP** breaks etcd, its `node-ip` pin,
+  `k3s-api` and the agents' cached list. The eero reservations (#168) prevent
+  it; otherwise see
   [cold-start.md](cold-start.md) §3.
 - Then continue with [cold-start.md](cold-start.md) from §4 (platform
   singletons, Traefik, CrowdSec).
 
 ## Afterwards
 
-- Restore the original join layout, or record the new one here.
 - Take a fresh `k3s etcd-snapshot save` on every server and run
   `infra/etcd-backup/upgrade.sh`, which copies it off-node and checks the vault keys.
 - Write down what happened and what this runbook got wrong.
