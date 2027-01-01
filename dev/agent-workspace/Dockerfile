@@ -11,9 +11,9 @@
 # stage compiles std-only Rust and pulls nothing from crates.io.
 # The pinned tag is the trust anchor.
 # renovate: datasource=github-releases depName=BrokkAi/muse-acp extractVersion=^v(?<version>.+)$
-ARG MUSE_ACP_VERSION=0.25.0
+ARG MUSE_ACP_VERSION=0.29.0
 # renovate: datasource=docker depName=rust
-ARG RUST_VERSION=1.100.0
+ARG RUST_VERSION=1.101.0
 FROM rust:${RUST_VERSION}-slim-bookworm AS muse-acp-build
 ARG MUSE_ACP_VERSION
 RUN apt-get update \
@@ -27,7 +27,7 @@ RUN apt-get update \
 # uv and ruff, copied as static binaries from Astral's own images. uv stays on
 # the 0.13 line agents already use from ~/.local/bin; 0.14 changes the cache
 # layout, so let Renovate propose that bump on its own.
-FROM ghcr.io/astral-sh/uv:0.13.12 AS uv
+FROM ghcr.io/astral-sh/uv:0.14.0 AS uv
 FROM ghcr.io/astral-sh/ruff:0.17.8 AS ruff
 
 FROM node:24-bookworm-slim
@@ -39,13 +39,13 @@ ARG TTYD_VERSION=1.7.7
 # Cluster tooling, all pinned static binaries:
 # kubectl tracks the cluster minor (v1.35.x) — bump after scripts/k3s/k3s-upgrade.sh.
 # renovate: datasource=github-tags depName=kubernetes/kubernetes
-ARG KUBECTL_VERSION=v1.35.10
+ARG KUBECTL_VERSION=v1.35.12
 # renovate: datasource=github-releases depName=helm/helm
-ARG HELM_VERSION=v3.22.1
+ARG HELM_VERSION=v3.22.2
 # tailscaled runs in-pod with userspace networking (no TUN, no root) so the
 # scripts/k3s maintenance scripts can `tailscale ssh root@<node>`.
 # renovate: datasource=github-releases depName=tailscale/tailscale extractVersion=^v(?<version>.+)$
-ARG TAILSCALE_VERSION=1.104.7
+ARG TAILSCALE_VERSION=1.106.7
 # buildctl client only — builds run on the in-cluster buildkitd from
 # infra/buildkit. MUST stay in lockstep with that chart's image tag.
 # renovate: datasource=github-releases depName=moby/buildkit
@@ -77,9 +77,9 @@ ARG REX_SHA256=5edbd023e837b88cc376b547ac0c8408091930ba61cb941e5b429da1e22a19ac
 # the home PVC under ~/.config/gh (see README "Cluster powers"), same shape as
 # the tailscale/docker/happy logins — no token is baked into the image.
 # renovate: datasource=github-releases depName=cli/cli extractVersion=^v(?<version>.+)$
-ARG GH_VERSION=2.105.0
+ARG GH_VERSION=2.108.0
 # renovate: datasource=npm depName=bun
-ARG BUN_VERSION=1.4.5
+ARG BUN_VERSION=1.5.0
 # 1Password CLI. The pod used to have no path to the vault at all — secrets
 # arrived only in the cluster relay bundle, so an edit made HERE was stranded
 # until the laptop published again. With op present, scripts/op-session.sh signs
@@ -119,7 +119,7 @@ ARG OP_VERSION=2.38.1
 # 0.14.6, and back it up first: k8up snapshots this PVC, but the Signal
 # registration is not re-creatable without a fresh SMS verify.
 # renovate: datasource=github-releases depName=AsamK/signal-cli extractVersion=^v(?<version>.+)$
-ARG SIGNAL_CLI_VERSION=0.14.10
+ARG SIGNAL_CLI_VERSION=0.14.11
 # The other coding agents. Each is a real CLI with its own agent loop and tools,
 # not a model id handed to claude — the messaging gateway drives them over ACP
 # (Agent Client Protocol) and Happy has had `happy codex` / `happy gemini` /
@@ -139,12 +139,12 @@ ARG SIGNAL_CLI_VERSION=0.14.10
 # `codex` has no acp subcommand (it has `app-server`, its own JSON-RPC), and
 # `muse` has `serve`, which is Meta's MSP rather than ACP.
 # renovate: datasource=npm depName=@openai/codex
-ARG CODEX_VERSION=0.171.0
+ARG CODEX_VERSION=0.180.0
 # ACP server for codex, from the agentclientprotocol org (the protocol's own).
 # renovate: datasource=npm depName=@agentclientprotocol/codex-acp
-ARG CODEX_ACP_VERSION=2.8.0
+ARG CODEX_ACP_VERSION=2.18.0
 # renovate: datasource=npm depName=@google/gemini-cli
-ARG GEMINI_CLI_VERSION=0.70.0
+ARG GEMINI_CLI_VERSION=0.74.1
 # Muse Code (Meta). Upstream only documents `curl https://dev.meta.ai/install.sh
 # | bash`, which drops a SELF-UPDATING launcher in ~/.local/bin — useless under a
 # read-only rootfs and unpinnable besides. But the channel endpoint
