@@ -21,7 +21,7 @@ CHECK_NODES="${CHECK_NODES:-100.71.229.116 100.80.231.119}"
 K="kubectl -n ${NAMESPACE}"
 
 # PRECONDITION, not checked here: every node must have Tailscale DNS off
-# (infra/node-configuration/apply.py --apply). Otherwise, once the tailnet
+# (ansible/ networking role; ansible/check.sh reports any node that isn't). Otherwise, once the tailnet
 # points at this resolver, the nodes resolve through it too, and the cluster
 # then depends on its own DNS to pull images and run CoreDNS.
 

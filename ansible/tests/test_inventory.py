@@ -88,8 +88,7 @@ class Inventory(unittest.TestCase):
         spec = importlib.util.spec_from_file_location('apply', REPO / 'infra/node-configuration/apply.py')
         apply = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(apply)
-        self.assertEqual(apply.CI_NODES, {n for n in group('k3s') if host_vars(n)['ci_runner']})
-        self.assertEqual(set(apply.POWER_PROFILES), {n for n in group('k3s') if host_vars(n)['power_profile']})
+        self.assertEqual(apply.NODE_IP_V6, {n: host_vars(n)['node_ip_v6'] for n in group('k3s') if host_vars(n)['node_ip_v6']})
 
 
 try:

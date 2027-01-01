@@ -83,7 +83,7 @@ came in at 17.
 ## Where runners land
 
 Runner pods prefer the two older laptops (`zachd-ubuntu-laptop`,
-`-laptop-2`). `infra/node-configuration` labels them `infra.zachd.dev/ci-runner=preferred`
+`-laptop-2`, host_vars `ci_runner: true`). Ansible's `cluster_labels` role labels them `infra.zachd.dev/ci-runner=preferred`
 and taints them `PreferNoSchedule` with the same key. Runner pods prefer the
 label and tolerate the taint, and long-lived workloads drift off. It keeps CI
 bursts off the memory-tight servers. Both are soft: with the laptops full or
@@ -139,7 +139,7 @@ servers.
   requests is the worst case per repo.
 - **A runner landed on a server while the laptops were idle**: check
   `kubectl get node -l infra.zachd.dev/ci-runner`. An empty result means
-  node-configuration has not been applied there.
+  `ansible/apply.sh <node>` has not run there since `ci_runner` changed.
 
 ## Network boundary
 

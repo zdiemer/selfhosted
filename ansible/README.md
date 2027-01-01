@@ -121,9 +121,9 @@ private key, or a GitHub, 1Password or Tailscale token. `./drift-issue.sh
 | `plugins/callback/drift.py` | Writes `drift-report.md` |
 
 The inventory is the source of truth for per-node values.
-`infra/node-configuration/apply.py` reads `ci_runner`, `power_profile`,
-`exit_node`, `node_ip_v6` and the memory-tier threshold from it, so the two
-can't disagree while `apply.py` still applies them.
+`infra/node-configuration/apply.py`, which keeps only `--node-ip`, `--hardening`
+and `--wake-on-lan` (changes that need a health gate or a rollback), reads
+`node_ip_v6` from it.
 
 ## What it checks
 

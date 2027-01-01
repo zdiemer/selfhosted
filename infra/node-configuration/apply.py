@@ -1,23 +1,33 @@
 #!/usr/bin/env python3
-"""Apply shared node prerequisites using the operator's existing admin identity."""
+"""Host changes that need their own health gate or rollback (#386, #397).
+
+Everything else this script used to apply (sysctls, Tailscale DNS, resolv.conf,
+NetworkManager, the power profile, the k3s drop-in, exit-node routes, earlyoom,
+and the memory-tier and CI-runner labels) is the Ansible inventory's now:
+ansible/apply.sh <node>. What stays here is the three changes that can cut a
+node off and so need more than an apply:
+
+  --node-ip      the K3s node-ip pin (#391). --apply writes it and restarts k3s
+                 under `onnode --unit` with a healthz/readyz gate and
+                 auto-revert; it refuses an etcd member unless every server is
+                 Ready, then waits for InternalIPs to converge and restarts once
+                 more. --restart is that second restart alone.
+  --hardening    harden.py: the security sysctls and Apport, with a /run
+                 snapshot, post-apply verification and auto-restore.
+  --wake-on-lan  wake_on_lan.py: the NetworkManager default and netplan drop-in,
+                 validated, with auto-restore if cni0 or the default route moves.
+
+Each checks by default; --apply changes exactly one --node; --rollback undoes
+the last change from its /run snapshot (so only until that node reboots).
+"""
 import argparse
 import json
 from pathlib import Path
 import shlex
 import subprocess
-import sys
 import time
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[2] / 'scripts/lib'))
-from node_exec import node_session
-
-LABEL = 'infra.zachd.dev/memory-tier'
-
-# Per-node desired state lives in the Ansible inventory (#386, #395):
-# ansible/inventory/group_vars/all.yml for fleet defaults and
-# ansible/inventory/host_vars/<node>.yml for each node, with the reasons and
-# benchmarks beside each value. This script reads it so both tools agree until
-# the Ansible roles take these steps over (#396, #397).
+# Per-node desired state lives in the Ansible inventory (#386).
 INVENTORY = Path(__file__).resolve().parents[2] / 'ansible/inventory'
 
 
@@ -32,27 +42,6 @@ def inventory():
 
 
 DEFAULTS, HOSTS = inventory()
-THRESHOLD = DEFAULTS['memory_tier_threshold_gib'] * 1024**3
-
-# Nodes that host GitHub Actions runner pods (infra/actions-runner), from
-# host_vars `ci_runner`. The label is what runner pods prefer; the
-# PreferNoSchedule taint steers every long-lived workload elsewhere, so CI
-# bursts have room without starving anything. Both are soft.
-CI_KEY = 'infra.zachd.dev/ci-runner'
-CI_NODES = {name for name, v in HOSTS.items() if v.get('ci_runner')}
-
-# Per-node CPU power profiles (host_vars `power_profile`), persisted as a
-# boot-time systemd unit by power_profile.py. A node with none has any
-# installed profile removed. The benchmarks behind each are in its host_vars.
-POWER_PROFILES = {name: v['power_profile'] for name, v in HOSTS.items() if v.get('power_profile')}
-POWER_SOURCE = (Path(__file__).resolve().parent / 'power_profile.py').read_text()
-
-# Tailscale exit nodes (host_vars `exit_node`): a personal VPN home (#378).
-# Each also advertises the home LAN. The tailnet policy auto-approves them
-# (infra/provider-iac/tailscale/policy.hujson autoApprovers). A node with none
-# has any exit-node advertisement and its IPv6-forwarding sysctl removed.
-EXIT_NODES = {name: v['exit_node'] for name, v in HOSTS.items() if v.get('exit_node')}
-EXIT_SOURCE = (Path(__file__).resolve().parent / 'exit_node.py').read_text()
 
 # K3s node-ip pins (#391), written by `--node-ip` to
 # /etc/rancher/k3s/config.yaml.d/20-node-ip.yaml. Every node gets its IPv4
@@ -60,302 +49,6 @@ EXIT_SOURCE = (Path(__file__).resolve().parent / 'exit_node.py').read_text()
 # a rotating SLAAC privacy address.
 NODE_IP_V6 = {name: v['node_ip_v6'] for name, v in HOSTS.items() if v.get('node_ip_v6')}
 NODE_IP_SOURCE = (Path(__file__).resolve().parent / 'node_ip.py').read_text()
-
-
-def memory_bytes(value):
-    for suffix, multiplier in [('Ki', 1024), ('Mi', 1024**2), ('Gi', 1024**3)]:
-        if value.endswith(suffix):
-            return int(value[:-len(suffix)]) * multiplier
-    return int(value)
-
-
-HOST_CODE = '''
-from pathlib import Path
-import subprocess
-current = int(subprocess.check_output(['sysctl', '-n', 'vm.max_map_count']))
-# Never reduce a larger host setting required by another application.
-target = max(262144, current)
-path = Path('/etc/sysctl.d/70-shared-search.conf')
-content = '# Managed by selfhosted/infra/node-configuration\\nvm.max_map_count = %d\\n' % target
-if not path.exists() or path.read_text() != content:
-    path.write_text(content)
-    path.chmod(0o644)
-subprocess.run(['sysctl', '-w', 'vm.max_map_count=%d' % target], check=True, stdout=subprocess.DEVNULL)
-assert int(subprocess.check_output(['sysctl', '-n', 'vm.max_map_count'])) >= 262144
-print('host prerequisites verified')
-'''
-
-# Nodes must never resolve through the tailnet's DNS. A cluster-hosted resolver
-# (infra/adguard) set as Tailscale's global nameserver would otherwise become
-# the nodes' own resolver: containerd can't pull the image that resolver needs,
-# and k3s-resolv-conf.py hands 100.100.100.100 to CoreDNS as a pod upstream. On
-# 2026-11-08 that loop black-holed DNS for the whole tailnet. `tailscale set`
-# persists in tailscaled's state, so a reboot keeps it.
-TAILSCALE_CODE = '''
-import json, shutil, subprocess
-if not shutil.which('tailscale'):
-    print('tailscale dns: not installed')
-    raise SystemExit
-subprocess.run(['tailscale', 'set', '--accept-dns=false'], check=True)
-prefs = json.loads(subprocess.check_output(['tailscale', 'debug', 'prefs']))
-assert prefs.get('CorpDNS') is False, prefs.get('CorpDNS')
-print('tailscale dns: off')
-'''
-
-# Host processes (containerd's image pulls, k3s, apt) must not resolve through
-# a cluster service either. Ubuntu points /etc/resolv.conf at systemd-resolved's
-# stub, 127.0.0.53:53. infra/adguard's LoadBalancer gives every node an svclb
-# pod with hostPort 53, and the CNI portmap rule for that DNATs locally-
-# destined port 53 -- including the stub -- into the pod network. So a node's
-# DNS silently depended on AdGuard, the pod network and the node firewall's
-# peer list; on 2026-12-03 a node whose IP changed lost DNS entirely and could
-# not pull images. Pointing /etc/resolv.conf at resolved's upstream list (the
-# same file k3s-resolv-conf.py already feeds kubelet) sends queries straight to
-# the DHCP-provided servers, which are not local addresses and so are never
-# DNATed. resolved keeps that file current; NetworkManager and netplan leave
-# the symlink alone.
-#
-# Guarded: refuses anything but the stock resolved symlink, proves an upstream
-# answers before switching, proves resolution after, and restores the previous
-# link if that fails.
-RESOLV_CODE = """
-import os, random, socket, struct
-from pathlib import Path
-LINK = Path('/etc/resolv.conf')
-UPSTREAM = '../run/systemd/resolve/resolv.conf'
-KNOWN = {UPSTREAM, '../run/systemd/resolve/stub-resolv.conf',
-         '/run/systemd/resolve/resolv.conf', '/run/systemd/resolve/stub-resolv.conf'}
-
-def nameservers(path):
-    out = []
-    for line in Path(path).read_text().splitlines():
-        f = line.split('#', 1)[0].split()
-        if len(f) == 2 and f[0] == 'nameserver':
-            out.append(f[1])
-    return out
-
-def answers(server, name='ghcr.io'):
-    qid = random.randrange(65536)
-    q = struct.pack('>HHHHHH', qid, 0x0100, 1, 0, 0, 0)
-    q += b''.join(bytes([len(p)]) + p.encode() for p in name.split('.')) + b'\\0' + struct.pack('>HH', 1, 1)
-    fam = socket.AF_INET6 if ':' in server else socket.AF_INET
-    with socket.socket(fam, socket.SOCK_DGRAM) as s:
-        s.settimeout(3)
-        try:
-            s.sendto(q, (server, 53))
-            r = s.recv(4096)
-        except OSError:
-            return False
-    return len(r) >= 12 and struct.unpack('>H', r[:2])[0] == qid and (r[3] & 0x0f) == 0 and struct.unpack('>H', r[6:8])[0] > 0
-
-def point(target):
-    tmp = LINK.with_name('.resolv.conf.selfhosted')
-    if tmp.is_symlink() or tmp.exists():
-        tmp.unlink()
-    tmp.symlink_to(target)
-    os.replace(tmp, LINK)
-
-if not LINK.is_symlink():
-    raise SystemExit('host dns: REFUSED /etc/resolv.conf is not a symlink')
-before = os.readlink(LINK)
-if before not in KNOWN:
-    raise SystemExit('host dns: REFUSED unexpected target ' + before)
-upstreams = [n for n in nameservers('/run/systemd/resolve/resolv.conf')
-             if not n.startswith('127.') and n != '::1']
-live = [n for n in upstreams[:3] if answers(n)]
-if not live:
-    raise SystemExit('host dns: REFUSED no upstream answers ' + ','.join(upstreams))
-if before != UPSTREAM:
-    point(UPSTREAM)
-# Verify exactly what a host resolver now reads: the first three servers.
-active = nameservers(LINK)[:3]
-if not any(answers(n) for n in active) or any(n.startswith('127.') for n in active):
-    point(before)
-    raise SystemExit('host dns: FAILED after switch, restored ' + before)
-print('host dns: upstream ' + ','.join(active) + ('' if before != UPSTREAM else ' (unchanged)'))
-"""
-
-# NetworkManager must never own Kubernetes interfaces. Every node runs netplan's
-# NetworkManager renderer, and NM "assumes" cni0, flannel.1 and each pod's veth
-# as external devices. When NM restarts -- `netplan apply`, a package upgrade --
-# it tears those down: on 2026-12-17 a `netplan apply` on zachd-ubuntu-5
-# detached every pod veth from cni0, and every pod on the node lost networking
-# while the node itself stayed Ready. Marking them unmanaged makes NM leave
-# them alone. `nmcli general reload conf` re-reads the setting without a
-# restart; the step proves NM now reports them unmanaged and that no pod lost
-# its cni0 port, and fails loudly otherwise.
-NM_CODE = """
-import shutil, subprocess
-from pathlib import Path
-if not shutil.which('nmcli') or subprocess.run(['systemctl', 'is-active', '--quiet', 'NetworkManager']).returncode:
-    print('networkmanager: not running')
-    raise SystemExit
-PATH = Path('/etc/NetworkManager/conf.d/90-selfhosted-k8s-unmanaged.conf')
-CONTENT = ('# Managed by selfhosted/infra/node-configuration\\n'
-           '[keyfile]\\n'
-           'unmanaged-devices=interface-name:cni0;interface-name:flannel*;interface-name:veth*\\n')
-
-def k8s(device):
-    return device == 'cni0' or device.startswith(('flannel', 'veth'))
-
-def cni_ports():
-    r = subprocess.run(['ip', '-o', 'link', 'show', 'master', 'cni0'], capture_output=True, text=True)
-    return {l.split(':')[1].strip().split('@')[0] for l in r.stdout.splitlines()}
-
-def exists(link):
-    return subprocess.run(['ip', 'link', 'show', link], capture_output=True).returncode == 0
-
-before = cni_ports()
-changed = not PATH.exists() or PATH.read_text() != CONTENT
-if changed:
-    PATH.write_text(CONTENT)
-    PATH.chmod(0o644)
-    subprocess.run(['nmcli', 'general', 'reload', 'conf'], check=True)
-devices = subprocess.check_output(['nmcli', '-t', '-f', 'DEVICE,STATE', 'device'], text=True)
-managed = [d for d, _, s in (l.rpartition(':') for l in devices.splitlines()) if k8s(d) and s != 'unmanaged']
-# A pod deleted meanwhile takes its veth with it; only a surviving veth that
-# left the bridge means NM touched pod networking.
-lost = sorted(p for p in before - cni_ports() if exists(p))
-if lost:
-    raise SystemExit('networkmanager: FAILED veths detached from cni0: ' + ','.join(lost))
-if managed:
-    raise SystemExit('networkmanager: FAILED still managed: ' + ','.join(managed))
-print('networkmanager: k8s interfaces unmanaged, %d cni0 ports kept%s'
-      % (len(cni_ports()), '' if changed else ' (unchanged)'))
-"""
-
-# k3s waits for tailscaled and never stops retrying. This drop-in was hand-made
-# on every node with StartLimitIntervalSec=0 under [Service], where systemd
-# ignores it ("Unknown key name ... ignoring") and keeps the default 5 starts
-# per 10 s. It belongs in [Unit]. Only `daemon-reload`: never restart k3s here.
-K3S_DROPIN_CODE = """
-import subprocess
-from pathlib import Path
-CONTENT = ('# Managed by selfhosted/infra/node-configuration\\n'
-           '[Unit]\\nAfter=tailscaled.service\\nWants=tailscaled.service\\n'
-           'StartLimitIntervalSec=0\\n\\n'
-           '[Service]\\nRestart=always\\nRestartSec=10\\n')
-def active(unit):
-    return subprocess.run(['systemctl', 'is-active', '--quiet', unit]).returncode == 0
-units = [u for u in ('k3s', 'k3s-agent') if active(u)]
-if len(units) != 1:
-    raise SystemExit('k3s drop-in: FAILED expected one active k3s unit, found %s' % units)
-unit = units[0]
-path = Path('/etc/systemd/system/%s.service.d/tailscale.conf' % unit)
-pid = subprocess.check_output(['systemctl', 'show', unit, '-p', 'MainPID', '--value'], text=True).strip()
-changed = not path.exists() or path.read_text() != CONTENT
-if changed:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.with_suffix('.new').write_text(CONTENT)
-    path.with_suffix('.new').chmod(0o644)
-    path.with_suffix('.new').replace(path)
-    subprocess.run(['systemctl', 'daemon-reload'], check=True)
-show = dict(l.split('=', 1) for l in subprocess.check_output(
-    ['systemctl', 'show', unit, '-p', 'StartLimitIntervalUSec', '-p', 'Restart', '-p', 'MainPID'],
-    text=True).splitlines())
-if show['StartLimitIntervalUSec'] != '0' or show['Restart'] != 'always':
-    raise SystemExit('k3s drop-in: FAILED %s' % show)
-if show['MainPID'] != pid:
-    raise SystemExit('k3s drop-in: FAILED %s restarted (pid %s -> %s)' % (unit, pid, show['MainPID']))
-print('k3s drop-in: %s waits for tailscaled, no start limit%s' % (unit, '' if changed else ' (unchanged)'))
-"""
-
-
-# A node must originate traffic from its Kubernetes InternalIP. Etcd peer
-# certificates and infra/host-containment's allowlists are keyed to that
-# address, so a node that sources from anything else can still dial out on
-# established streams but cannot open new peer connections. zachd-ubuntu-5
-# took a fresh DHCP lease (.29) on its 2026-12-03 reboot with .21 hand-added as
-# a secondary; nothing noticed until 2026-12-16, when zachd-ubuntu-3 fell
-# behind, needed an etcd snapshot from ubuntu-5, and stayed NotReady for 25 h.
-# Read-only: drift is reported, never "fixed" here. Pin the address with a DHCP
-# reservation on the router (or a reviewed static netplan), then re-run.
-# The source check alone is not enough: an `ip route replace ... src` stopgap
-# makes it pass until the next reboot or lease change, so a hand-added
-# secondary InternalIP or any other address on the interface is drift too.
-ADDRESS_CODE = """
-import json, subprocess, sys
-want = sys.argv[1]
-route = subprocess.check_output(['ip', '-4', 'route', 'get', '1.1.1.1'], text=True).split()
-src, dev = route[route.index('src') + 1], route[route.index('dev') + 1]
-info = json.loads(subprocess.check_output(['ip', '-4', '-j', 'addr', 'show', 'dev', dev]))[0]['addr_info']
-held = [a for a in info if a.get('scope') == 'global']
-mine = [a for a in held if a['local'] == want]
-problems = []
-if src != want:
-    problems.append('default source ' + src)
-if not mine:
-    problems.append('InternalIP not on ' + dev)
-elif mine[0].get('secondary'):
-    problems.append('InternalIP is a secondary address')
-others = [a['local'] for a in held if a['local'] != want]
-if others:
-    problems.append(dev + ' also holds ' + ','.join(others))
-if problems:
-    print('node address: DRIFT (InternalIP %s): %s' % (want, '; '.join(problems)))
-else:
-    print('node address: ' + src)
-"""
-
-
-# A userspace OOM killer (#171). With no swap on most nodes, the kernel's own
-# OOM killer fires late: on 2026-09-11 zachd-ubuntu-4 thrashed page cache for
-# 19 minutes at load 189 with no kill, and on 2026-12-24 the kernel's eventual
-# kill took dbus on zachd-ubuntu-3, which stopped NetworkManager and lost the
-# DHCP lease. earlyoom picks by oom_score, which already includes kubelet's
-# per-QoS oom_score_adj (BestEffort first, Guaranteed last, kubelet and k3s
-# -999), so it kills pods in the order kubelet would evict them.
-# Thresholds sit below kubelet's eviction (soft 768Mi, hard 512Mi), so kubelet
-# still gets to evict gracefully first: SIGTERM at the lower of 3% and 384 MiB
-# available, SIGKILL at half that. On a node with swap, earlyoom also waits
-# until free swap is under 10%. --avoid keeps the node itself alive: k3s and
-# containerd, tailscaled, sshd, systemd and dbus/NetworkManager (the 12-24
-# failure). systemd-oomd stays as Ubuntu left it (active on the nodes with swap,
-# where it watches user sessions and swap); it does not act on kubepods.
-EARLYOOM_ARGS = ('-m 3 -M 393216 -r 3600 --avoid '
-                 '^(k3s|k3s-server|k3s-agent|containerd|containerd-shim.*|tailscaled|sshd'
-                 '|systemd.*|dbus-daemon|dbus-broker|NetworkManager|earlyoom)$')
-EARLYOOM_CODE = """
-import os, shutil, subprocess, sys, time
-from pathlib import Path
-args = sys.argv[1]
-conf = Path('/etc/default/earlyoom')
-content = ('# Managed by selfhosted/infra/node-configuration (#171)\\n'
-           'EARLYOOM_ARGS="%s"\\n' % args)
-changed = not conf.exists() or conf.read_text() != content
-if changed:
-    # Before the package, so its first start already uses these thresholds;
-    # --force-confold keeps this file instead of the package default (-m 10).
-    conf.write_text(content)
-    conf.chmod(0o644)
-env = dict(os.environ, DEBIAN_FRONTEND='noninteractive')
-if not shutil.which('earlyoom'):
-    install = ['apt-get', 'install', '-y', '--no-install-recommends', '-o', 'DPkg::Lock::Timeout=300',
-               '-o', 'Dpkg::Options::=--force-confold', 'earlyoom']
-    if subprocess.run(install, env=env, stdout=subprocess.DEVNULL).returncode:
-        subprocess.run(['apt-get', 'update', '-o', 'DPkg::Lock::Timeout=300'], env=env,
-                       stdout=subprocess.DEVNULL, check=True)
-        subprocess.run(install, env=env, stdout=subprocess.DEVNULL, check=True)
-    changed = True
-subprocess.run(['systemctl', 'enable', '--quiet', 'earlyoom'], check=True)
-if changed or subprocess.run(['systemctl', 'is-active', '--quiet', 'earlyoom']).returncode:
-    subprocess.run(['systemctl', 'restart', 'earlyoom'], check=True)
-# Right after a restart (or the package's own first start) MainPID can still
-# be 0 or the outgoing process: give the new one a few seconds to settle.
-want, argv = [a.encode() for a in args.split()], []
-for _ in range(20):
-    pid = subprocess.check_output(['systemctl', 'show', 'earlyoom', '-p', 'MainPID', '--value'], text=True).strip()
-    try:
-        argv = Path('/proc/%s/cmdline' % pid).read_bytes().split(b'\\0') if pid != '0' else []
-    except OSError:
-        argv = []
-    if argv[1:-1] == want:
-        break
-    time.sleep(0.5)
-else:
-    raise SystemExit('earlyoom: FAILED running with %r' % argv)
-print('earlyoom: active, %s' % ' '.join(args.split()[:4]) + ('' if changed else ' (unchanged)'))
-"""
 
 
 def internal_ip(node):
@@ -464,52 +157,30 @@ def node_ip_change(node, action):
         wait_control_plane(name)
 
 
-def apply_ci_role(node):
-    """Label and taint CI_NODES, and clear both from any node no longer in it."""
-    name = node['metadata']['name']
-    has_label = CI_KEY in node['metadata'].get('labels', {})
-    has_taint = any(t['key'] == CI_KEY for t in node['spec'].get('taints') or [])
-    if name in CI_NODES:
-        subprocess.run(['kubectl', 'label', 'node', name, f'{CI_KEY}=preferred', '--overwrite'], check=True)
-        subprocess.run(['kubectl', 'taint', 'node', name, f'{CI_KEY}=preferred:PreferNoSchedule', '--overwrite'],
-                       check=True)
-        print(f'  ci-runner: labelled and tainted {CI_KEY}=preferred:PreferNoSchedule', flush=True)
-        return
-    if has_label:
-        subprocess.run(['kubectl', 'label', 'node', name, f'{CI_KEY}-'], check=True)
-    if has_taint:
-        subprocess.run(['kubectl', 'taint', 'node', name, f'{CI_KEY}-'], check=True)
-
-
 def main():
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--apply', action='store_true', help='write labels and persistent host sysctl')
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    mode = parser.add_mutually_exclusive_group(required=True)
+    mode.add_argument('--hardening', action='store_true', help='the host security baseline (harden.py)')
+    mode.add_argument('--wake-on-lan', action='store_true', help='Wake-on-LAN on the default-route interface')
+    mode.add_argument('--node-ip', action='store_true', help='the K3s node-ip pin (#391); --apply restarts k3s')
+    parser.add_argument('--apply', action='store_true', help='change the one --node')
     parser.add_argument('--node', action='append', help='limit to these nodes (repeatable); default all')
-    parser.add_argument('--hardening', action='store_true', help='only check the host security baseline')
-    parser.add_argument('--wake-on-lan', action='store_true',
-                        help='only check Wake-on-LAN on the default-route interface')
-    parser.add_argument('--node-ip', action='store_true',
-                        help='only check the K3s node-ip pin (#391); --apply restarts k3s on that node')
     parser.add_argument('--restart', action='store_true',
                         help='with --node-ip: one plain k3s restart on a node whose pin is in place')
-    parser.add_argument('--rollback', action='store_true',
-                        help='undo the last --hardening, --wake-on-lan or --node-ip change before reboot')
+    parser.add_argument('--rollback', action='store_true', help='undo the last change on the one --node, before reboot')
     args = parser.parse_args()
-    if sum([args.hardening, args.wake_on_lan, args.node_ip]) > 1:
-        parser.error('--hardening, --wake-on-lan and --node-ip are separate runs')
-    host_mode = args.hardening or args.wake_on_lan or args.node_ip
-    if args.rollback and (not host_mode or args.apply):
-        parser.error('--rollback requires --hardening, --wake-on-lan or --node-ip without --apply')
-    if host_mode and (args.apply or args.rollback) and len(args.node or []) != 1:
+    if args.rollback and args.apply:
+        parser.error('--rollback and --apply are separate runs')
+    if (args.apply or args.rollback or args.restart) and len(args.node or []) != 1:
         parser.error('select exactly one --node for a host change')
+    if args.restart and not args.node_ip or args.restart and (args.apply or args.rollback):
+        parser.error('--restart takes --node-ip and exactly one --node')
     nodes = json.loads(subprocess.check_output(['kubectl', 'get', 'nodes', '-o', 'json']))['items']
     if args.node:
         nodes = [n for n in nodes if n['metadata']['name'] in args.node]
         missing = set(args.node) - {n['metadata']['name'] for n in nodes}
         if missing:
             raise SystemExit('unknown node(s): ' + ', '.join(sorted(missing)))
-    if args.restart and not (args.node_ip and len(args.node or []) == 1 and not (args.apply or args.rollback)):
-        parser.error('--restart takes --node-ip and exactly one --node')
     if args.node_ip:
         action = ('restart' if args.restart else 'rollback' if args.rollback
                   else 'apply' if args.apply else 'check')
@@ -517,72 +188,15 @@ def main():
             print(node['metadata']['name'], 'node-ip', action, flush=True)
             node_ip_change(node, action)
         return
-    if host_mode:
-        here = Path(__file__).resolve().parent
-        policy = (here / '99-z-k3s-security.conf').read_text() if args.hardening else ''
-        source = (here / ('harden.py' if args.hardening else 'wake_on_lan.py')).read_text()
-        action = 'rollback' if args.rollback else 'apply' if args.apply else 'check'
-        for node in nodes:
-            name = node['metadata']['name']
-            print(name, action, flush=True)
-            subprocess.run(['onnode', name, '--via', 'pod', '-f', '-', '--',
-                            'python3', '-c', source, action], input=policy, text=True, check=True)
-        return
-    drift = []
+    here = Path(__file__).resolve().parent
+    policy = (here / '99-z-k3s-security.conf').read_text() if args.hardening else ''
+    source = (here / ('harden.py' if args.hardening else 'wake_on_lan.py')).read_text()
+    action = 'rollback' if args.rollback else 'apply' if args.apply else 'check'
     for node in nodes:
         name = node['metadata']['name']
-        tier = 'low' if memory_bytes(node['status']['capacity']['memory']) < THRESHOLD else 'standard'
-        print(f'{name}: {LABEL}={tier}; vm.max_map_count >= 262144; tailscale accept-dns=false; '
-              'host resolv.conf -> resolved upstreams; NetworkManager leaves k8s interfaces; '
-              'earlyoom; source address == InternalIP' + ('; ci-runner node' if name in CI_NODES else '')
-              + ('; power profile %s' % POWER_PROFILES[name] if name in POWER_PROFILES else '')
-              + ('; tailscale exit node + %s' % ','.join(EXIT_NODES[name]['routes']) if name in EXIT_NODES else ''),
-              flush=True)
-        if args.apply:
-            with node_session(name) as execute:
-                result = execute(['python3', '-c', HOST_CODE]).decode().strip()
-                if result != 'host prerequisites verified':
-                    raise RuntimeError(f'{name}: host verification failed')
-                result = execute(['python3', '-c', TAILSCALE_CODE]).decode().strip()
-                if not result.startswith('tailscale dns: '):
-                    raise RuntimeError(f'{name}: tailscale DNS verification failed')
-                print(f'  {result}', flush=True)
-                result = execute(['python3', '-c', RESOLV_CODE]).decode().strip()
-                if not result.startswith('host dns: upstream'):
-                    raise RuntimeError(f'{name}: host DNS switch failed: {result}')
-                print(f'  {result}', flush=True)
-                result = execute(['python3', '-c', NM_CODE]).decode().strip()
-                if not result.startswith('networkmanager: ') or 'FAILED' in result:
-                    raise RuntimeError(f'{name}: NetworkManager step failed: {result}')
-                print(f'  {result}', flush=True)
-                profile = json.dumps(POWER_PROFILES.get(name))
-                result = execute(['python3', '-c', POWER_SOURCE, profile]).decode().strip()
-                if not result.startswith('power profile: ') or 'FAILED' in result:
-                    raise RuntimeError(f'{name}: power profile step failed: {result}')
-                print(f'  {result}', flush=True)
-                result = execute(['python3', '-c', K3S_DROPIN_CODE]).decode().strip()
-                if not result.startswith('k3s drop-in: ') or 'FAILED' in result:
-                    raise RuntimeError(f'{name}: k3s drop-in step failed: {result}')
-                print(f'  {result}', flush=True)
-                result = execute(['python3', '-c', EXIT_SOURCE, json.dumps(EXIT_NODES.get(name))]).decode().strip()
-                if not result.startswith('exit node: ') or 'FAILED' in result:
-                    raise RuntimeError(f'{name}: exit node step failed: {result}')
-                print(f'  {result}', flush=True)
-                # Through onnode's helper pod, not this Job: the Job's 128Mi limit
-                # SIGKILLs `apt-get update` (zachd-ubuntu-1, 2026-12-31).
-                result = subprocess.run(['onnode', name, '--via', 'pod', '--', 'python3', '-c', EARLYOOM_CODE,
-                                         EARLYOOM_ARGS], capture_output=True, text=True).stdout.strip()
-                if not result.startswith('earlyoom: active'):
-                    raise RuntimeError(f'{name}: earlyoom step failed: {result}')
-                print(f'  {result}', flush=True)
-                result = execute(['python3', '-c', ADDRESS_CODE, internal_ip(node)]).decode().strip()
-                print(f'  {result}', flush=True)
-                if 'DRIFT' in result:
-                    drift.append(name)
-            subprocess.run(['kubectl', 'label', 'node', name, f'{LABEL}={tier}', '--overwrite'], check=True)
-            apply_ci_role(node)
-    if drift:
-        raise SystemExit('address drift on: ' + ', '.join(drift) + ' -- pin with a DHCP reservation, see README')
+        print(name, action, flush=True)
+        subprocess.run(['onnode', name, '--via', 'pod', '-f', '-', '--',
+                        'python3', '-c', source, action], input=policy, text=True, check=True)
 
 
 if __name__ == '__main__':

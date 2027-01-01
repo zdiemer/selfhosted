@@ -16,7 +16,7 @@ WINDOWS = [(7 * 86400, '7d'), (3 * 86400, '3d'), (2 * 86400, '2d'),
 
 
 # Health warnings that say nothing about whether the peer inventory is fresh.
-# Exit nodes (infra/node-configuration EXIT_NODES) advertise routes, and the
+# Exit nodes (host_vars `exit_node` in ansible/inventory) advertise routes, and the
 # cluster nodes deliberately run without --accept-routes, so every one of them
 # carries this warning permanently (2026-12-31, #378).
 EXPECTED_HEALTH = {'Some peers are advertising routes but --accept-routes is false'}
