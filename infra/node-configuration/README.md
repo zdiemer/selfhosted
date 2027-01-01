@@ -1,24 +1,31 @@
 # Shared node prerequisites
 
-Per-node desired state (CI runners, power profiles, exit nodes, node-ip IPv6
-pins, the memory-tier threshold) is read from the Ansible inventory,
-[`ansible/inventory`](../../ansible/inventory/), not from constants here.
-`ansible/check.sh` reports every node's drift from that inventory across
-everything this script and `k3s-cluster/join-cluster.sh` set. The Ansible
-roles take these steps over in #396 and #397.
+The Ansible inventory ([`ansible/`](../../ansible/)) applies everything below:
+`ansible/apply.sh <node>` for one node, `ansible/check.sh` for drift, and
+`ansible/join.sh` for a new one (#396, #397). This file keeps the reasons. The
+roles point back here, and a few files they install still carry the
+`Managed by selfhosted/infra/node-configuration` header, byte for byte.
 
-Run `python3 infra/node-configuration/apply.py` to review the inventory, then
-add `--apply` when enrolling a node or changing its memory. The operator needs
-cluster administrator access. No application holds node-write credentials and
-no permanent privileged agent is deployed.
+`apply.py` keeps only the three host changes that can cut a node off, and so need
+a health gate or a rollback rather than an apply:
 
-The script labels nodes below 6 GiB `infra.zachd.dev/memory-tier=low`, and others
+```sh
+python3 apply.py --node-ip [--apply|--rollback|--restart] --node NODE    # K3s node-ip pin
+python3 apply.py --hardening [--apply|--rollback] --node NODE            # harden.py
+python3 apply.py --wake-on-lan [--apply|--rollback] --node NODE          # wake_on_lan.py
+```
+
+Each checks by default, changes exactly one `--node` with `--apply`, and undoes
+the last change from its `/run` snapshot with `--rollback` (until that node
+reboots). The same helpers serve Ansible: `networking` runs `wake_on_lan.py`,
+`k3s_node` checks with `node_ip.py`, `power` applies with `power_profile.py`.
+
+The `cluster_labels` role labels nodes below 6 GiB `infra.zachd.dev/memory-tier=low`, and others
 `standard`, for soft scheduling preferences. It persists Elasticsearch's
 `vm.max_map_count >= 262144` requirement on every eligible node without reducing
-an existing larger value. Host changes use short-lived, token-free maintenance
-Jobs, removed after verification. No reboot is required.
+an existing larger value (host_vars `vm_max_map_count`). No reboot is required.
 
-It also sets `tailscale set --accept-dns=false` on every node and verifies
+The `networking` role sets `tailscale set --accept-dns=false` on every node and verifies
 `CorpDNS` is off. Nodes keep their DHCP/ISP resolvers and never resolve through
 the tailnet's DNS. If the tailnet's global nameserver is a resolver running in
 this cluster (infra/adguard), the nodes would otherwise depend on it to pull its
@@ -26,29 +33,26 @@ own image. The setting persists in tailscaled's state across reboots. The cost:
 nodes can't resolve `*.ts.net` names (tailnet IPs and `tailscale ssh` still
 work).
 
-It also points `/etc/resolv.conf` at systemd-resolved's upstream list
+It points `/etc/resolv.conf` at systemd-resolved's upstream list
 (`/run/systemd/resolve/resolv.conf`) instead of its `127.0.0.53` stub. Every node
 runs an svclb pod for infra/adguard with `hostPort: 53`, and the CNI portmap
 rule behind it DNATs *any* local destination on port 53, so stub queries from
 the host (containerd's image pulls included) were silently answered by AdGuard
 through the pod network. When that path broke on 2026-12-03, the node could not
 resolve anything. Upstream servers are not local addresses, so they are never
-redirected. The switch refuses anything but the stock resolved symlink, checks
-an upstream answers first, checks again after, and restores the previous link
-on failure. Canary one node first: `apply.py --apply --node <name>`.
+redirected.
 
 It writes `/etc/NetworkManager/conf.d/90-selfhosted-k8s-unmanaged.conf` so
 NetworkManager never manages `cni0`, `flannel*` or pod `veth*` interfaces, and
 applies it with `nmcli general reload conf` (no NetworkManager restart). Without
 it, anything that restarts NetworkManager (`netplan apply`, a package upgrade)
 detaches every pod's veth from `cni0`: the node stays Ready while every pod on
-it loses networking (zachd-ubuntu-5, 2026-12-17). The step fails if a surviving
-veth leaves the bridge or NetworkManager still reports a Kubernetes interface
-as managed. Until it has run on a node, do not `netplan apply` or restart
-NetworkManager there.
+it loses networking (zachd-ubuntu-5, 2026-12-17). The check reports any
+Kubernetes interface NetworkManager still manages. Until the file is on a node,
+do not `netplan apply` or restart NetworkManager there.
 
-Last, it checks read-only that each node's default-route source address is its
-Kubernetes InternalIP, and exits non-zero naming any node that drifted. Etcd
+It checks read-only that each node's default-route source address is its
+Kubernetes InternalIP, and reports any node that drifted. Etcd
 peer certificates and `infra/host-containment` allowlists are keyed to that
 address. A control-plane node sourcing from another address keeps its
 established etcd streams but cannot open new ones, so a lagging peer never
@@ -62,25 +66,19 @@ way, never with a hand-added secondary address, which a reboot or
 check also flags an InternalIP held only as a secondary, or any other IPv4 on
 the interface, so a live `ip route replace ... src` stopgap does not hide drift.
 
-It also owns the k3s unit's `tailscale.conf` drop-in
+The `k3s_node` role owns the k3s unit's `tailscale.conf` drop-in
 (`/etc/systemd/system/k3s{,-agent}.service.d/`): k3s starts after `tailscaled`
 and restarts every 10 s with no start limit. The hand-made copy had
 `StartLimitIntervalSec=0` under `[Service]`, where systemd ignores it, so the
-default 5-starts-per-10-s limit applied. The step writes it under `[Unit]` and
-runs only `systemctl daemon-reload`, then checks k3s's main PID did not change.
+default 5-starts-per-10-s limit applied. It is under `[Unit]` now, and a
+change runs only `systemctl daemon-reload`.
 
 Nodes with `ci_runner: true` in host_vars (`zachd-ubuntu-laptop`, `-laptop-2`) are labelled
 `infra.zachd.dev/ci-runner=preferred` and tainted with the same key as
 `PreferNoSchedule`. The label is what `infra/actions-runner` runner pods prefer.
 The taint steers other new pods elsewhere without evicting anything, so the
 laptops keep room for CI bursts. Setting it back to false clears both on
-the next `--apply`.
-
-The maintenance Job pins `nodeName`, bypassing the scheduler, so on a node whose
-CPU requests are fully allocated the kubelet rejects it with `OutOfcpu` and the
-run stops at that node. Free capacity there, or run the step's embedded code
-with `onnode <node> -f step.py -- python3 -` (zachd-ubuntu-1, 2026-12-17). The
-`onnode` helper pod requests no CPU, so `OutOfcpu` does not stop it.
+the next `ansible/apply.sh`.
 
 This replaces Talaria's node-labeler CronJob and privileged Elasticsearch init
 container. Provision these prerequisites before deploying Talaria on new nodes.
@@ -91,7 +89,7 @@ belongs to `infra/cluster-status`.
 ## CPU power profiles
 
 A node's `power_profile` in host_vars gives it RAPL package limits (`pl1_w`,
-`pl2_w`), a cpufreq governor and an EPP hint. `--apply` installs them as a
+`pl2_w`), a cpufreq governor and an EPP hint. The `power` role installs them as a
 oneshot unit, `selfhosted-power-profile.service`, which runs
 `/usr/local/sbin/selfhosted-power-profile`. The unit applies them immediately
 and again at every boot. It is ordered after `cpufrequtils` (whose
@@ -105,7 +103,7 @@ it back on. ubuntu-2's 45 W cap crept to 100 W, and after a thermald restart to
 61-65 W, within half an hour. Profiles that only change the governor restart a
 running thermald instead. `boost: False` disables turbo/boost
 (`cpufreq/boost`, or `intel_pstate/no_turbo` on Intel). If a
-node's profile is set to null, the next `--apply` removes its unit, and firmware
+node's profile is set to null, the next `ansible/apply.sh` removes its unit, and firmware
 defaults come back at the following boot. Check a node with
 `systemctl status selfhosted-power-profile` and
 `cat /sys/class/powercap/intel-rapl:0/constraint_*_power_limit_uw`.
@@ -116,7 +114,7 @@ comment above its `power_profile` and in #381. Measure before you add a profile.
 On ubuntu-2 the cooler was the limit at 52 W, far below the 100 W PL1, so the
 65 W cap the issue first suggested would never have engaged.
 
-## Kubelet reservations (not managed by apply.py)
+## Kubelet reservations (host_vars `kubelet_args`)
 
 The kubelet's reservations are `--kubelet-arg` flags in each host's
 `/etc/systemd/system/k3s.service` (servers) or `k3s-agent.service` (agents),
@@ -190,9 +188,8 @@ Reapply after a node's IPv4 changes (a new DHCP reservation, #168).
 
 ## earlyoom
 
-`--apply` installs earlyoom on every node, configured in `/etc/default/earlyoom`
-(written before the package, which is installed with `--force-confold`, so it
-never starts on the package default of `-m 10`). It sends SIGTERM at the lower
+The `earlyoom` role installs earlyoom on every node, configured in
+`/etc/default/earlyoom`. It sends SIGTERM at the lower
 of 3% and 384 MiB available, SIGKILL at half that, and on a node with swap only
 once free swap is also under 10%. That sits below kubelet's eviction thresholds
 (soft 768Mi, hard 512Mi, see below), so kubelet still evicts first. earlyoom is
@@ -215,7 +212,7 @@ workers, so neither ubuntu-2 (lockups), laptop-6 (Wi-Fi, bad RAM) nor a
 control-plane node carries tailnet clients' traffic. Two exit nodes mean the
 subnet route fails over by itself, and a client can pick the other exit.
 
-`exit_node.py` turns on IPv6 forwarding (IPv4 forwarding is already on for
+The `networking` role turns on IPv6 forwarding (IPv4 forwarding is already on for
 k3s) and runs `tailscale set --advertise-exit-node --advertise-routes=...`.
 Turning on IPv6 forwarding makes the kernel ignore Router Advertisements
 unless the interface's `accept_ra` is 2. These nodes take their IPv6 address and
@@ -223,10 +220,10 @@ default route from RAs the kernel handles (NetworkManager's `ipv6.method` is
 `ignore`). Without that setting the route would expire about 30 minutes later
 and take the node's IPv6 with it. So `/etc/sysctl.d/80-selfhosted-exit-node.conf`
 sets `accept_ra = 2` on the default-route interface first, then
-`net.ipv6.conf.all.forwarding = 1`. The step refuses if a sysctl file read later
-would undo either key at boot. The advertisement persists in tailscaled's state.
-A node whose `exit_node` is null has both withdrawn on the next `--apply`. On every
-other node the step is a no-op.
+`net.ipv6.conf.all.forwarding = 1`, and the check reports either live value
+being wrong (a sysctl file read later would undo it at boot). The advertisement
+persists in tailscaled's state. A node whose `exit_node` is null has the
+advertisement withdrawn and the file removed on the next `ansible/apply.sh`.
 
 The tailnet policy (`infra/provider-iac/tailscale/policy.hujson`)
 auto-approves the exit and the LAN route for members' own devices, so a reinstalled

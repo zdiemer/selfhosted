@@ -12,8 +12,7 @@ ci_runner: false
 # 99-k3s-node.conf (join-cluster.sh Step 6). 0 with no swap, 180 with zram;
 # nodes with a disk swapfile set 10 in host_vars.
 vm_swappiness: 0
-# Elasticsearch's floor. A node that needs more sets it in host_vars;
-# 70-shared-search.conf never lowers a larger value (apply.py).
+# Elasticsearch's floor. A node that needs more sets it in host_vars.
 vm_max_map_count: 262144
 # Swap: none, file (a disk swapfile) or zram. join-cluster.sh disables disk
 # swap; the nodes that kept or added one say so in host_vars.
@@ -49,7 +48,7 @@ power_profile: null
 cpufrequtils_governor: null
 
 # --- Network ---------------------------------------------------------------
-# Tailscale exit node + subnet routes (exit_node.py). null = none.
+# Tailscale exit node + subnet routes (the networking role). null = none.
 exit_node: null
 # Stable IPv6 addresses pinned as K3s node-ip besides the IPv4 InternalIP
 # (node_ip.py, #391). Most nodes have only rotating SLAAC addresses.

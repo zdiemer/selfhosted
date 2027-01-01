@@ -54,8 +54,9 @@ Linux.
 - **A site blocks you or loops on captchas.** It dislikes the home IP or a
   VPN in general. Switch the exit node off for that site.
 - **The exit node isn't in the list.** It stopped advertising. Run
-  `python3 infra/node-configuration/apply.py --apply --node zachd-ubuntu-4` and
-  look at the `exit node:` line. In the admin console, the node's **Edit
+  `ansible/check.sh --limit zachd-ubuntu-4` and look for `Tailscale advertises
+  exactly the inventory's routes`; `ansible/apply.sh zachd-ubuntu-4` puts the
+  advertisement back. In the admin console, the node's **Edit
   route settings** should show *Exit node* and `192.168.4.0/22` approved. The
   policy's `autoApprovers` approves them, so a manual approval there means
   the policy changed.
@@ -67,6 +68,6 @@ Linux.
   Linux, so that machine would send its own LAN traffic in a loop through the
   tailnet.
 - To move the exit elsewhere, move `exit_node` between the two nodes' host_vars
-  files and run `apply.py --apply` on
+  files and run `ansible/apply.sh` on
   both the old and the new node. The old one is withdrawn, and the new one is
   approved by policy. Prefer a wired, always-on node outside the control plane.

@@ -58,7 +58,7 @@ runners:
   dind: false
   # Placement. Runner pods prefer nodes labelled infra.zachd.dev/ci-runner and
   # tolerate that key's PreferNoSchedule taint, both set by
-  # infra/node-configuration (CI_NODES: the two older laptops). Runners suit
+  # ansible's cluster_labels role (host_vars ci_runner: the two older laptops). Runners suit
   # them: ephemeral, idle at zero, and image builds already run on buildkitd, so
   # a pod mostly checks out, installs and tests. Losing a laptop mid-job costs a
   # re-run. Preferred, not required: when the laptops are full or down, jobs

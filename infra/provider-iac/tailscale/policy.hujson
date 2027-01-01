@@ -13,8 +13,8 @@
 		"tag:whatnow": ["autogroup:admin"],
 	},
 
-	// The home exit nodes and their LAN route (infra/node-configuration
-	// EXIT_NODES) are approved without a click in the admin console, so a
+	// The home exit nodes and their LAN route (host_vars `exit_node` in
+	// ansible/inventory) are approved without a click in the admin console, so a
 	// re-advertise after a reinstall or a new exit node comes up on its own.
 	// Only a member's own (untagged) device qualifies: a tagged host such as
 	// the Whatnow droplet cannot make itself an exit node or a LAN router.

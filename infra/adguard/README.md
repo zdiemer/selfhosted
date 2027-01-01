@@ -12,7 +12,7 @@ Cloudflare). It needs nothing on the eero and nothing per device.
 
 **In this order. The order matters.**
 
-0. **Nodes off Tailscale DNS first:** `python3 infra/node-configuration/apply.py --apply`.
+0. **Nodes off Tailscale DNS first:** `ansible/check.sh` reports `Tailscale DNS is off` for any node that isn't; `ansible/apply.sh <node>` turns it off.
    Every node is itself a tailnet client. With "Override local DNS" on and the
    nodes still accepting Tailscale DNS, the nodes resolve through AdGuard too.
    containerd then can't pull AdGuard's image, and `k3s-resolv-conf.py` hands
