@@ -28,7 +28,7 @@ CHART="${CHART:-grafana/alloy}"
 # Pin the chart — a surprise bump to the cluster-wide log shipper is an outage,
 # not an upgrade. Bump deliberately, reading the chart changelog.
 # renovate: datasource=helm depName=alloy registryUrl=https://grafana.github.io/helm-charts
-CHART_VERSION="${CHART_VERSION:-1.16.0}"
+CHART_VERSION="${CHART_VERSION:-1.17.0}"
 SECRET="alloy-grafana-cloud"
 HERE="$(cd "$(dirname "$0")" && pwd)"
 VALUES="${HERE}/values.yaml"
