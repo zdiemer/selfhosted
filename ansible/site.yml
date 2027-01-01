@@ -64,6 +64,7 @@
     - networking
     - power
     - k3s_node
+    - versions
     - watchdogs
     - role: laptop
       when: inventory_hostname in groups['laptops']

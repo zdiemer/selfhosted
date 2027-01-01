@@ -73,6 +73,16 @@ class Inventory(unittest.TestCase):
                 if v['swap']['kind'] == 'file':
                     self.assertIn('path', v['swap'])
 
+    def test_versions_are_well_formed(self):
+        import re
+        k3s_upgrade = (REPO / 'scripts/k3s/k3s_upgrade.py').read_text()
+        k3s_re = re.search(r'VERSION = re.compile\(r"(.+?)"\)', k3s_upgrade).group(1)
+        self.assertRegex(DEFAULTS['k3s_version'], k3s_re)
+        self.assertRegex(DEFAULTS['tailscale_version'], r'^\d+\.\d+\.\d+$')
+        for name in group('k3s'):
+            with self.subTest(name):
+                self.assertRegex(host_vars(name).get('kernel_version', ''), r'^\d+\.\d+\.\d+-\d+-[a-z]+$')
+
     def test_apply_py_reads_the_same_inventory(self):
         import importlib.util
         spec = importlib.util.spec_from_file_location('apply', REPO / 'infra/node-configuration/apply.py')

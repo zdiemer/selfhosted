@@ -67,12 +67,18 @@ ENTER = ('touch /tmp/last 2>/dev/null; '
          'LANG=C.UTF-8 PATH=' + HOST_PATH + ' "$@"')
 
 
-# kubectl's own errors when the exec stream never opened: the API server's
-# proxy to the kubelet dropped (502), or the upgrade was refused. Nothing ran
-# on the host, so trying again is safe. An error after output started is not
-# retried.
+# kubectl's own errors when the exec stream broke before any output came back:
+# the API server's proxy to the kubelet dropped (502), the upgrade was refused,
+# or the websocket closed. Usually nothing ran, but a stream can also break
+# after the command started and before it printed, so a retry must be safe to
+# run twice. Modules are idempotent. The one command that isn't is Ansible's
+# `mkdir <tmp>/ansible-tmp-<unique>`, which fails if the first attempt already
+# made it (zachd-ubuntu-6, 2027-01-01), so a retry makes that mkdir -p. An
+# error after output started is never retried.
 SETUP_ERRORS = (b'error sending request', b'proxy error', b'unable to upgrade connection',
-                b'502 Bad Gateway', b'connection reset by peer', b'broken pipe')
+                b'502 Bad Gateway', b'connection reset by peer', b'broken pipe',
+                b'websocket: close 1006', b'unexpected EOF')
+TMPDIR_MKDIR = '&& mkdir "` echo '
 RETRIES = 3
 
 
@@ -94,3 +100,5 @@ class Connection(Kubectl):
                         % (err.strip().splitlines()[-1][:120].decode(errors='replace'), attempt),
                         host=self._play_context.remote_addr)
             time.sleep(2 * attempt)
+            if isinstance(cmd, str) and 'ansible-tmp-' in cmd:
+                cmd = cmd.replace(TMPDIR_MKDIR, '&& mkdir -p "` echo ')
