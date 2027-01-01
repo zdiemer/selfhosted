@@ -6,6 +6,8 @@ Phase 4 (#398) posts this file to an issue.
 import datetime
 import os
 
+from ansible import context
+from ansible.playbook.handler import Handler
 from ansible.plugins.callback import CallbackBase
 
 DOCUMENTATION = r"""
@@ -71,6 +73,9 @@ class CallbackModule(CallbackBase):
 
     def _record(self, result, bucket, text):
         task = result._task
+        # In --check, a notified handler only echoes the task that drifted.
+        if bucket is self.drift and isinstance(task, Handler) and context.CLIARGS.get('check'):
+            return
         role = task._role.get_name() if task._role else 'site'
         item = result._result.get('_ansible_item_label') or result._result.get('item')
         name = task.get_name().split(' : ', 1)[-1]
@@ -96,11 +101,16 @@ class CallbackModule(CallbackBase):
     def v2_playbook_on_stats(self, stats):
         hosts = sorted(set(stats.processed) - {'localhost'})
         clean = [h for h in hosts if h not in self.drift and h not in self.failed]
-        out = ['# Node drift report', '',
-               'From `ansible-playbook site.yml --check --diff`, %s.'
-               % datetime.datetime.now(datetime.timezone.utc).strftime('%Y-%m-%d %H:%M UTC'),
-               'Each line is a setting where the host differs from the inventory (`ansible/`).', '',
-               '| Node | Drifted | Failed |', '|---|---|---|']
+        when = datetime.datetime.now(datetime.timezone.utc).strftime('%Y-%m-%d %H:%M UTC')
+        if context.CLIARGS.get('check'):
+            head = ['# Node drift report', '',
+                    'From `ansible-playbook site.yml --check --diff`, %s.' % when,
+                    'Each line is a setting where the host differs from the inventory (`ansible/`).']
+        else:
+            head = ['# Node apply report', '',
+                    'From `./apply.sh` (`site.yml -e apply=true`), %s.' % when,
+                    'Each line is a change made, or a report-only task that still differs.']
+        out = head + ['', '| Node | Changed | Failed |', '|---|---|---|']
         for h in hosts:
             out.append('| %s | %d | %d |' % (h, len(self.drift.get(h, [])), len(self.failed.get(h, []))))
         out.append('')

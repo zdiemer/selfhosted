@@ -6,6 +6,7 @@
     src: "{{ repo_root }}/infra/node-configuration/99-z-k3s-security.conf"
     dest: /etc/sysctl.d/99-z-k3s-security.conf
     mode: '0644'
+  notify: reload sysctl
 
 - name: No host core dumps (they can hold credentials)
   ansible.builtin.copy:
@@ -15,6 +16,7 @@
 
 - name: The July 2026 buildkit userns workaround is gone (harden.py SUPERSEDED)
   ansible.builtin.file: {path: /etc/sysctl.d/60-buildkit-userns.conf, state: absent}
+  notify: reload sysctl
 
 - name: Read live kernel values and Apport
   ansible.builtin.shell: |

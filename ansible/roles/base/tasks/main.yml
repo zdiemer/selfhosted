@@ -33,6 +33,7 @@
     src: 99-k3s-node.conf.j2
     dest: /etc/sysctl.d/99-k3s-node.conf
     mode: '0644'
+  notify: reload sysctl
 
 - name: Elasticsearch's vm.max_map_count floor (apply.py)
   ansible.builtin.copy:
@@ -41,12 +42,14 @@
       # Managed by selfhosted/infra/node-configuration
       vm.max_map_count = {{ vm_max_map_count }}
     mode: '0644'
+  notify: reload sysctl
 
 - name: File descriptor and process limits
   ansible.builtin.copy: {src: limits-99-k3s.conf, dest: /etc/security/limits.d/99-k3s.conf, mode: '0644'}
 
 - name: Cap journald storage
   ansible.builtin.copy: {src: journald-size-limit.conf, dest: /etc/systemd/journald.conf.d/size-limit.conf, mode: '0644'}
+  notify: restart journald
 
 - name: Kernels never upgrade unattended (scripts/k3s/README.md)
   ansible.builtin.copy: {src: 50unattended-upgrades-local, dest: /etc/apt/apt.conf.d/50unattended-upgrades-local, mode: '0644'}
@@ -58,6 +61,7 @@
     - {src: apt-daily-cluster-reliability.conf, dest: /etc/systemd/system/apt-daily.service.d/cluster-reliability.conf}
     - {src: apt-daily-upgrade-cluster-reliability.conf, dest: /etc/systemd/system/apt-daily-upgrade.service.d/cluster-reliability.conf}
   loop_control: {label: "{{ item.dest }}"}
+  notify: daemon-reload
 
 - name: APT timers run
   ansible.builtin.systemd_service: {name: "{{ item }}", enabled: true, state: started}
@@ -73,6 +77,7 @@
     - {src: uphold-networkmanager.conf, dest: /etc/systemd/system/multi-user.target.d/uphold-networkmanager.conf}
     - {src: tailscaled-restart.conf, dest: /etc/systemd/system/tailscaled.service.d/restart.conf}
   loop_control: {label: "{{ item.dest }}"}
+  notify: daemon-reload
 
 - name: Never sleep
   ansible.builtin.systemd_service: {name: "{{ item }}", masked: true}
@@ -84,6 +89,7 @@
     regexp: '^#?{{ item }}='
     line: '{{ item }}=ignore'
   loop: [HandleLidSwitch, HandleLidSwitchDocked, HandleLidSwitchExternalPower, HandlePowerKey]
+  notify: reload logind
 
 - name: Read boot target, NTP and desktop services
   ansible.builtin.shell: |

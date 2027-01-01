@@ -11,6 +11,7 @@
 - name: Watchdog units
   ansible.builtin.copy: {src: "{{ item }}", dest: "/etc/systemd/system/{{ item }}", mode: '0644'}
   loop: [tailscale-watchdog.service, tailscale-watchdog.timer, wifi-watchdog.service, wifi-watchdog.timer]
+  notify: daemon-reload
 
 - name: Watchdog timers run
   ansible.builtin.systemd_service: {name: "{{ item }}", enabled: true, state: started}

@@ -22,12 +22,14 @@
     - {key: node.startup, value: automatic}
     - {key: node.session.timeo.replacement_timeout, value: '300'}
   loop_control: {label: "{{ item.key }}"}
+  notify: iscsid restart pending
 
 - name: iscsid is never OOM-killed (2026-08-06)
   ansible.builtin.copy:
     dest: /etc/systemd/system/iscsid.service.d/oom.conf
     content: "[Service]\nOOMScoreAdjust=-1000\n"
     mode: '0644'
+  notify: daemon-reload
 
 - name: iSCSI services on
   ansible.builtin.systemd_service: {name: "{{ item }}", enabled: true}

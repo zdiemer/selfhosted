@@ -11,6 +11,7 @@
       ansible.builtin.copy: {src: selfhosted-power-profile.service, dest: /etc/systemd/system/selfhosted-power-profile.service, mode: '0644'}
     - name: Profile applies at boot
       ansible.builtin.systemd_service: {name: selfhosted-power-profile.service, enabled: true}
+  notify: daemon-reload
 
 - name: No profile, so no profile files
   ansible.builtin.file: {path: "{{ item }}", state: absent}

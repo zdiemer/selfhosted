@@ -1,2 +1,34 @@
+# Handlers are play-wide, so every role notifies these by name. They only make
+# a changed file take effect on the running node. Anything that would restart
+# k3s or drop iSCSI sessions is reported instead: that needs a drain, and
+# apply.sh never does it for you.
 - name: update-grub
   ansible.builtin.command: update-grub
+
+- name: reload sysctl
+  ansible.builtin.command: sysctl --system
+
+- name: daemon-reload
+  ansible.builtin.systemd_service: {daemon_reload: true}
+
+- name: restart journald
+  ansible.builtin.systemd_service: {name: systemd-journald, state: restarted}
+
+- name: reload logind
+  ansible.builtin.systemd_service: {name: systemd-logind, state: reloaded}
+
+- name: reload NetworkManager
+  ansible.builtin.command: nmcli general reload conf
+
+- name: restart earlyoom
+  ansible.builtin.systemd_service: {name: earlyoom, state: restarted}
+
+- name: k3s restart pending
+  ansible.builtin.debug:
+    msg: "k3s config changed; it takes effect at the next {{ k3s_service }} restart. Drain first (scripts/k3s/k3s_upgrade.py or kubectl drain)."
+  changed_when: true
+
+- name: iscsid restart pending
+  ansible.builtin.debug:
+    msg: iscsid.conf changed; new sessions use it now, existing ones at the next reboot. Never restart iscsid under live volumes.
+  changed_when: true

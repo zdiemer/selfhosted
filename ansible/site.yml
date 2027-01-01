@@ -1,14 +1,19 @@
-# Node host configuration (#386). Phase 1 (#395): check-only. Run ./check.sh,
-# which is `ansible-playbook site.yml --check --diff` plus the drift report.
+# Node host configuration (#386). ./check.sh is `site.yml --check --diff` across
+# any set of nodes, changing nothing. ./apply.sh <node> applies it to exactly
+# one node (#396), between a check before and a check after.
 
 - name: Cluster view and helper pods
   hosts: k3s
   gather_facts: false
   tasks:
-    - name: Phase 1 only checks (#395); applying roles is phase 2 (#396)
+    - name: Check mode, or an apply of exactly one node (./apply.sh)
       ansible.builtin.assert:
-        that: ansible_check_mode
-        fail_msg: Run with --check (./check.sh). Nothing here applies changes yet; see #396.
+        that: >-
+          ansible_check_mode or
+          ((apply | default(false) | bool) and ansible_play_hosts_all | length == 1)
+        fail_msg: >-
+          Run ./check.sh (any nodes, changes nothing) or ./apply.sh <node> (one node).
+          This run had {{ ansible_play_hosts_all | length }} hosts and no -e apply=true.
       run_once: true
 
     - name: Read the Node objects
@@ -47,7 +52,7 @@
 - name: Host configuration
   hosts: k3s
   gather_facts: false
-  # Read-only, so nodes needn't wait for each other task by task.
+  # Nodes needn't wait for each other task by task (an apply is one node anyway).
   strategy: free
   vars:
     repo_root: "{{ playbook_dir }}/.."

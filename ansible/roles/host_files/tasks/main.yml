@@ -7,10 +7,12 @@
     mode: "{{ item.mode | default('0644') }}"
   loop: "{{ host_files }}"
   loop_control: {label: "{{ item.path }}"}
+  notify: [daemon-reload, reload sysctl]
 
 - name: "Files the inventory now covers another way (deleted in #396)"
   ansible.builtin.file: {path: "{{ item }}", state: absent}
   loop: "{{ retire_files }}"
+  notify: [daemon-reload, reload sysctl]
 
 - name: Record what this role manages
   ansible.builtin.set_fact:
