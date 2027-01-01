@@ -1,0 +1,60 @@
+# Daily node drift check (#398): `ansible/check.sh` across the fleet, then the
+# report becomes the one open `node-drift` GitHub issue. The issue body is
+# rewritten every run, a comment is added only when the drift changes, and it
+# closes itself when every node is clean. Changes nothing on any node.
+#
+# Runs from its own clone, reset to origin/main each time, so the inventory it
+# compares against is what is merged, not the state of ~/Code/selfhosted.
+#
+# Install (see also scripts/systemd/README.md). The clone's directory must exist
+# before the unit starts: ReadWritePaths= is set up before ExecStartPre= runs.
+#     mkdir -p ~/.cache/selfhosted-drift ~/.cache/uv
+#     ln -sf ~/Code/selfhosted/scripts/systemd/selfhosted-node-drift.{service,timer} ~/.config/systemd/user/
+#     systemctl --user daemon-reload
+#     systemctl --user enable --now selfhosted-node-drift.timer
+# Dry run (checks the fleet, prints what it would do on GitHub, posts nothing):
+#     systemctl --user set-environment DRIFT_ARGS=--dry-run
+#     systemctl --user start selfhosted-node-drift.service; journalctl --user -u selfhosted-node-drift -n 30
+#     systemctl --user unset-environment DRIFT_ARGS
+
+[Unit]
+Description=Node drift check against the Ansible inventory
+Documentation=file:%h/Code/selfhosted/ansible/README.md
+After=network-online.target
+Wants=network-online.target
+OnFailure=selfhosted-alert@%n.service
+
+[Service]
+Type=oneshot
+Environment=DRIFT_CLONE=%h/.cache/selfhosted-drift
+Environment=DRIFT_BRANCH=main
+# k3s's bundled kubectl ignores ~/.kube/config unless KUBECONFIG says so, and
+# units never read ~/.bashrc.
+Environment=KUBECONFIG=%h/.kube/config
+# kubectl's discovery cache would go to the read-only ~/.kube/cache.
+Environment=KUBECACHEDIR=/tmp/kube-cache
+# onnode comes from the clone (site.yml starts each node's helper pod with it);
+# uv and gh live in ~/.local/bin, which the user manager's PATH lacks.
+Environment=PATH=%h/.cache/selfhosted-drift/dev/onnode:%h/.local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+Environment=GH_NO_UPDATE_NOTIFIER=1
+Environment=ANSIBLE_HOME=/tmp/ansible-home
+Environment=ANSIBLE_LOCAL_TEMP=/tmp/ansible-local
+ExecStartPre=/bin/sh -ec '[ -d "$DRIFT_CLONE/.git" ] || git clone --quiet --filter=blob:none https://github.com/zdiemer/selfhosted.git "$DRIFT_CLONE"'
+ExecStartPre=/bin/sh -ec 'git -C "$DRIFT_CLONE" fetch --quiet origin "$DRIFT_BRANCH" && git -C "$DRIFT_CLONE" reset --quiet --hard FETCH_HEAD && git -C "$DRIFT_CLONE" log --oneline -1'
+ExecStart=/bin/sh -ec 'exec "$DRIFT_CLONE/ansible/drift-issue.sh" ${DRIFT_ARGS:-}'
+
+Nice=10
+IOSchedulingClass=idle
+# A full fleet check takes ~8 min (10 nodes, strategy: free).
+TimeoutStartSec=45min
+
+# Needs: kubectl (~/.kube), gh (~/.config/gh), network. Writes only its clone,
+# uv's cache and /tmp.
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=read-only
+ReadWritePaths=%h/.cache/selfhosted-drift -%h/.cache/uv -%h/.local/share/uv
+NoNewPrivileges=true
+
+[Install]
+WantedBy=default.target

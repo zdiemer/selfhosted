@@ -9,6 +9,7 @@ driving it:
 | `selfhosted-secrets-backup` | Sun 03:00 | age-encrypted archive + vault dump to `//192.168.4.36/backups/selfhosted-secrets` |
 | `selfhosted-submodules-sync` | daily 04:30 | move submodule pins to the commits the cluster is actually running |
 | `selfhosted-versions-report` | Sat 07:00 | node-lane staleness report (apt/kernel/k3s/tailscale) → versions-report ConfigMap (status.diemer.codes panel) + pinned GitHub issue |
+| `selfhosted-node-drift` | daily 06:00 | `ansible/drift-issue.sh` from its own clone of main: fleet `--check --diff`, then the one open `node-drift` GitHub issue (body rewritten daily, a comment only when the drift changes, closed when every node is clean). `mkdir -p ~/.cache/selfhosted-drift` before enabling |
 
 All run `OnFailure=selfhosted-alert@%n.service`, but only the secrets backup
 pages (ntfy `alerts` first, SMS fallback on publish

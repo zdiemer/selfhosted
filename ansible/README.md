@@ -77,6 +77,23 @@ Order: for a k3s bump, the servers go first, one at a time, then the workers.
 For everything else, the workers go first and the servers last.
 `scripts/k3s/versions-report.sh` still reports what is *available*.
 
+### Scheduled drift issue
+
+`scripts/systemd/selfhosted-node-drift.timer` runs `drift-issue.sh` daily at
+06:00 on zachd-ubuntu, from its own clone of main (`~/.cache/selfhosted-drift`).
+It runs `check.sh` on every node, then `drift_issue.py` keeps one open GitHub
+issue labelled `node-drift`:
+
+- drift or a failed node, and no open issue: it opens one
+- the issue is open: it rewrites the body every run, and comments (new and
+  resolved lines) only when the drift changed, so a steady state is silent
+- every node clean: it comments and closes the issue
+
+The repo is public. Lines are redacted (`password`, `secret`, `token`, `key` …
+assignments), and it refuses to post anything shaped like a k3s join token, a
+private key, or a GitHub, 1Password or Tailscale token. `./drift-issue.sh
+--dry-run` checks the fleet and prints what it would do on GitHub.
+
 ## Layout
 
 | Path | What |
