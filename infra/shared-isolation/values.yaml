@@ -199,11 +199,13 @@ controlPlaneSources:
 - 10.42.11.0/32
 - 10.42.4.0/32
 - 10.42.0.0/32
-# LAN hosts cluster-status probes directly (infra.yaml). Nothing else on the
-# LAN is reachable from infra.
+# LAN hosts cluster-status probes directly (infra.yaml). Apart from these and
+# health-exporter's TrueNAS API access (storageControllerNAS), nothing else on
+# the LAN is reachable from infra.
 statusLanTargets:
 # The Pi wake relay's /healthz (infra/wake-relay).
 - cidr: 192.168.4.20/32
   ports: [8091]
 # Controller API only; node-side NFS/iSCSI traffic does not traverse these pods.
+# health-exporter reads the same API with the read-only key (#479).
 storageControllerNAS: 192.168.4.36/32

@@ -315,15 +315,275 @@
     },
     {
       "type": "row",
+      "title": "NAS (TrueNAS, via health-exporter)",
+      "gridPos": {
+        "h": 1,
+        "w": 24,
+        "x": 0,
+        "y": 39
+      },
+      "collapsed": false
+    },
+    {
+      "type": "stat",
+      "title": "NAS pool",
+      "description": "ONLINE, or the pool lost redundancy (sh-nas-pool-degraded pages). vault is one 8-disk RAIDZ2.",
+      "gridPos": {
+        "h": 7,
+        "w": 4,
+        "x": 0,
+        "y": 40
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "__PROM_UID__"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "__PROM_UID__"
+          },
+          "expr": "min(home_nas_pool_online{cluster=\"$cluster\"})"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "mappings": [
+            {
+              "type": "value",
+              "options": {
+                "1": {
+                  "text": "ONLINE",
+                  "color": "green"
+                },
+                "0": {
+                  "text": "DEGRADED",
+                  "color": "red"
+                }
+              }
+            }
+          ],
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "red",
+                "value": null
+              },
+              {
+                "color": "green",
+                "value": 1
+              }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ]
+        },
+        "colorMode": "background",
+        "graphMode": "none"
+      }
+    },
+    {
+      "type": "stat",
+      "title": "NAS disks not online",
+      "description": "Member disks faulted, removed or offline, across data vdevs. RAIDZ2: two is the last safe number.",
+      "gridPos": {
+        "h": 7,
+        "w": 4,
+        "x": 4,
+        "y": 40
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "__PROM_UID__"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "__PROM_UID__"
+          },
+          "expr": "sum(home_nas_vdev_disks{cluster=\"$cluster\",kind!=\"cache\"} - home_nas_vdev_disks_online{cluster=\"$cluster\",kind!=\"cache\"})"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "decimals": 0,
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "orange",
+                "value": 1
+              },
+              {
+                "color": "red",
+                "value": 2
+              }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ]
+        },
+        "colorMode": "background",
+        "graphMode": "none"
+      }
+    },
+    {
+      "type": "timeseries",
+      "title": "NAS pool allocated",
+      "description": "ZFS allocation over pool size. Plan the expansion at 75% (sh-nas-pool-filling), finish before 80%: plans/node-hardware-upgrades.md, storage upgrade 4. The slope here is the growth rate.",
+      "gridPos": {
+        "h": 7,
+        "w": 10,
+        "x": 8,
+        "y": 40
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "__PROM_UID__"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "__PROM_UID__"
+          },
+          "expr": "100 * home_nas_pool_allocated_bytes{cluster=\"$cluster\"} / home_nas_pool_size_bytes{cluster=\"$cluster\"}",
+          "legendFormat": "{{pool}}"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percent",
+          "decimals": 1,
+          "min": 0,
+          "max": 100,
+          "custom": {
+            "fillOpacity": 8,
+            "lineWidth": 1,
+            "thresholdsStyle": {
+              "mode": "dashed"
+            }
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "yellow",
+                "value": 75
+              },
+              {
+                "color": "red",
+                "value": 80
+              }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom"
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      }
+    },
+    {
+      "type": "stat",
+      "title": "NAS usable space",
+      "description": "The pool's root dataset: used and available after parity, as `nas datasets` shows them.",
+      "gridPos": {
+        "h": 7,
+        "w": 6,
+        "x": 18,
+        "y": 40
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "__PROM_UID__"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "__PROM_UID__"
+          },
+          "expr": "sum(home_nas_dataset_used_bytes{cluster=\"$cluster\"})",
+          "legendFormat": "used"
+        },
+        {
+          "refId": "B",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "__PROM_UID__"
+          },
+          "expr": "sum(home_nas_dataset_available_bytes{cluster=\"$cluster\"})",
+          "legendFormat": "available"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "bytes",
+          "decimals": 1,
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "blue"
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ]
+        },
+        "colorMode": "value",
+        "graphMode": "none",
+        "textMode": "value_and_name"
+      }
+    },
+    {
+      "type": "row",
       "title": "Scheduled work — CronJobs and backups",
-      "gridPos": { "h": 1, "w": 24, "x": 0, "y": 39 },
+      "gridPos": { "h": 1, "w": 24, "x": 0, "y": 47 },
       "collapsed": false
     },
     {
       "type": "table",
       "title": "Hours since last successful run",
       "description": "The highest-value panel here. Covers renovate, duckdns, money's SimpleFIN sync, the smitele-bot collectors and every k8up backup Schedule — none of which had any monitoring at all before. A CronJob that quietly stopped working shows up here and nowhere else.",
-      "gridPos": { "h": 11, "w": 14, "x": 0, "y": 40 },
+      "gridPos": { "h": 11, "w": 14, "x": 0, "y": 48 },
       "datasource": { "type": "prometheus", "uid": "__PROM_UID__" },
       "targets": [
         {
@@ -356,7 +616,7 @@
       "type": "timeseries",
       "title": "Failed jobs",
       "description": "[may-be-empty] A run that happened and failed — different from \"no recent success\", which a suspended CronJob also produces.",
-      "gridPos": { "h": 5, "w": 10, "x": 14, "y": 40 },
+      "gridPos": { "h": 5, "w": 10, "x": 14, "y": 48 },
       "datasource": { "type": "prometheus", "uid": "__PROM_UID__" },
       "targets": [
         {
@@ -373,7 +633,7 @@
       "type": "timeseries",
       "title": "k8up backup activity",
       "description": "[may-be-empty] Backups run one namespace per night; a flat line during the day is expected.",
-      "gridPos": { "h": 6, "w": 10, "x": 14, "y": 45 },
+      "gridPos": { "h": 6, "w": 10, "x": 14, "y": 53 },
       "datasource": { "type": "prometheus", "uid": "__PROM_UID__" },
       "targets": [
         {
@@ -389,14 +649,14 @@
     {
       "type": "row",
       "title": "DNS",
-      "gridPos": { "h": 1, "w": 24, "x": 0, "y": 51 },
+      "gridPos": { "h": 1, "w": 24, "x": 0, "y": 59 },
       "collapsed": false
     },
     {
       "type": "timeseries",
       "title": "CoreDNS queries by response code",
       "description": "SERVFAIL is the one to watch. DNS is the failure that breaks everything at once and gets diagnosed last.",
-      "gridPos": { "h": 7, "w": 12, "x": 0, "y": 52 },
+      "gridPos": { "h": 7, "w": 12, "x": 0, "y": 60 },
       "datasource": { "type": "prometheus", "uid": "__PROM_UID__" },
       "targets": [
         {
@@ -412,7 +672,7 @@
     {
       "type": "timeseries",
       "title": "CoreDNS cache hit ratio",
-      "gridPos": { "h": 7, "w": 12, "x": 12, "y": 52 },
+      "gridPos": { "h": 7, "w": 12, "x": 12, "y": 60 },
       "datasource": { "type": "prometheus", "uid": "__PROM_UID__" },
       "targets": [
         {
@@ -428,14 +688,14 @@
     {
       "type": "row",
       "title": "Telemetry pipeline — and the free-tier budget",
-      "gridPos": { "h": 1, "w": 24, "x": 0, "y": 59 },
+      "gridPos": { "h": 1, "w": 24, "x": 0, "y": 67 },
       "collapsed": false
     },
     {
       "type": "stat",
       "title": "Active series",
       "description": "The constraint the entire observability design bends around. The free tier caps this at 10k, and every keep-list in infra/alloy, infra/node-exporter and infra/kube-state-metrics exists to stay under it.",
-      "gridPos": { "h": 5, "w": 6, "x": 0, "y": 60 },
+      "gridPos": { "h": 5, "w": 6, "x": 0, "y": 68 },
       "datasource": { "type": "prometheus", "uid": "__USAGE_UID__" },
       "targets": [
         {
@@ -457,7 +717,7 @@
       "type": "timeseries",
       "title": "Log delivery to Grafana Cloud",
       "description": "A bad token does NOT stop Alloy — it starts cleanly, tails happily and fails every push. A flat line here is the only symptom. Summed across the DaemonSet: individual pods legitimately sit at zero, because each ships only what is scheduled on its own node.",
-      "gridPos": { "h": 5, "w": 10, "x": 6, "y": 60 },
+      "gridPos": { "h": 5, "w": 10, "x": 6, "y": 68 },
       "datasource": { "type": "prometheus", "uid": "__PROM_UID__" },
       "targets": [
         {
@@ -474,7 +734,7 @@
       "type": "timeseries",
       "title": "Metric samples rejected",
       "description": "[may-be-empty] Non-zero means remote_write is refusing samples — usually a series-limit breach or duplicate timestamps from a bad relabel rule. Should be flat zero.",
-      "gridPos": { "h": 5, "w": 8, "x": 16, "y": 60 },
+      "gridPos": { "h": 5, "w": 8, "x": 16, "y": 68 },
       "datasource": { "type": "prometheus", "uid": "__PROM_UID__" },
       "targets": [
         {

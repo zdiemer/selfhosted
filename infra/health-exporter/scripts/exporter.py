@@ -3,9 +3,16 @@ import datetime
 import json
 import os
 import ssl
+import sys
 import time
 import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import nas_collector  # noqa: E402
+
+# Off unless the chart passes the read-only key (infra/health-exporter/upgrade.sh).
+NAS = nas_collector.Collector() if os.environ.get('NAS_API_KEY') else None
 
 SA = '/var/run/secrets/kubernetes.io/serviceaccount'
 
@@ -63,6 +70,8 @@ def collect():
     except Exception:
         ok = False
     lines.append(f'home_ntfy_healthy {int(ok)}')
+    if NAS:
+        lines += NAS.metrics()
     return '\n'.join(lines) + '\n'
 
 class Handler(BaseHTTPRequestHandler):
@@ -77,4 +86,6 @@ class Handler(BaseHTTPRequestHandler):
     def log_message(self, *args): pass
 
 if __name__ == '__main__':
+    if NAS:
+        NAS.start()
     ThreadingHTTPServer(('0.0.0.0', 9105), Handler).serve_forever()

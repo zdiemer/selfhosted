@@ -28,3 +28,11 @@ credentialExpiries:
     # One-year custom-scoped token, created 2026-12-28. API > Tokens.
     expires: "2027-12-28T21:40:00Z"
 image: python:3.15-alpine
+# TrueNAS pool, disk and alert metrics (#479): home_nas_*. The read-only key
+# comes from 1Password through values.local.tpl.yaml, so deploy with
+# ./upgrade.sh. Each poll is one login, and TrueNAS rate-limits logins, so keep
+# the interval in minutes.
+nas:
+  enabled: true
+  host: 192.168.4.36
+  intervalSeconds: 300

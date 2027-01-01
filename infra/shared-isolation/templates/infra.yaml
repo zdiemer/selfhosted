@@ -234,6 +234,11 @@ spec:
   egress:
     {{- include "shared-isolation.api" . }}
     {{- include "shared-isolation.ntfy" . }}
+    # The TrueNAS API, read-only key: pool, disk and alert metrics (#479).
+    - to:
+        - ipBlock: {cidr: {{ .Values.storageControllerNAS | quote }}}
+      ports:
+        - {port: 443, protocol: TCP}
 ---
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy

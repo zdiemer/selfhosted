@@ -1,0 +1,3 @@
+nas:
+  username: "{{ op://homelab/truenas-api-readonly/username }}"
+  apiKey: "{{ op://homelab/truenas-api-readonly/credential }}"

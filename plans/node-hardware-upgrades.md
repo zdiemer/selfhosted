@@ -163,8 +163,13 @@ periodic snapshot tasks. ZFS reports 94.0 TiB used and 50.7 TiB available, so
 share's dataset. Drive ages are still unrecorded: 25.10 dropped the SMART API.
 
 At 94 TiB used, the pool reaches 75% at about 108.5 TiB (14.5 TiB from now) and
-80% at about 116 TiB (22 TiB from now). No growth rate is recorded. Read one
-from TrueNAS's pool usage history before setting a date.
+80% at about 116 TiB (22 TiB from now). No growth rate is recorded yet, and
+TrueNAS has no history to read one from: its reporting graphs cover CPU, disks
+and ARC but not pool usage, and there are no periodic snapshots. Since
+2027-01-01 health-exporter records pool allocation every five minutes (#479),
+on the "NAS pool allocated" panel in Cluster Health. Read the rate off that
+after a few weeks, then set the date. `sh-nas-pool-filling` fires at 75%
+without paging. Losing a disk pages (`sh-nas-pool-degraded`).
 
 ### Upgrades, in order
 
@@ -281,7 +286,7 @@ Do RAM and disk for a node in **one visit**: one drain, one power-off.
 
 ## Open questions for the owner
 
-- NAS drive ages and growth rate. These decide when the 75% trigger arrives.
+- NAS drive ages. The growth rate is being recorded since 2027-01-01 (#479).
 - Whether new drives may feed the distributed storage pilot (upgrade 3 above).
 - Pi DAS (storage upgrade 5): two drives or three, refurbished or new, and
   the DAS model.

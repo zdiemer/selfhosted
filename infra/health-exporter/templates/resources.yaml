@@ -32,6 +32,27 @@ metadata:
 data:
   exporter.py: |
 {{ .Files.Get "scripts/exporter.py" | indent 4 }}
+  nas_collector.py: |
+{{ .Files.Get "scripts/nas_collector.py" | indent 4 }}
+  # infra/truenas/nas and the NAS's API certificate, through chart symlinks, so
+  # the exporter and the `nas` CLI share one client and one pinned API version.
+  nas.py: |
+{{ .Files.Get "scripts/nas.py" | indent 4 }}
+  truenas-api.crt: |
+{{ .Files.Get "trust/truenas-api.crt" | indent 4 }}
+{{- if .Values.nas.enabled }}
+---
+# The nas-readonly key (TrueNAS role READONLY_ADMIN), resolved from 1Password by
+# upgrade.sh. The NAS refuses any write made with it.
+apiVersion: v1
+kind: Secret
+metadata:
+  name: health-exporter-nas
+type: Opaque
+stringData:
+  username: {{ required "nas.username: run ./upgrade.sh, which resolves it from 1Password" .Values.nas.username | quote }}
+  apiKey: {{ required "nas.apiKey: run ./upgrade.sh, which resolves it from 1Password" .Values.nas.apiKey | quote }}
+{{- end }}
 ---
 apiVersion: apps/v1
 kind: Deployment
@@ -46,7 +67,10 @@ spec:
       labels: {app: health-exporter}
       annotations:
         monitoring.zachd/health-port: '9105'
-        checksum/code: {{ .Files.Get "scripts/exporter.py" | sha256sum }}
+        checksum/code: {{ print (.Files.Get "scripts/exporter.py") (.Files.Get "scripts/nas_collector.py") (.Files.Get "scripts/nas.py") (.Files.Get "trust/truenas-api.crt") | sha256sum }}
+        {{- if .Values.nas.enabled }}
+        checksum/nas-key: {{ print .Values.nas.username .Values.nas.apiKey | sha256sum }}
+        {{- end }}
     spec:
       serviceAccountName: health-exporter
       securityContext:
@@ -62,6 +86,15 @@ spec:
               value: {{ .Values.backupNamespaces | toJson | quote }}
             - name: CREDENTIAL_EXPIRIES
               value: {{ .Values.credentialExpiries | toJson | quote }}
+            {{- if .Values.nas.enabled }}
+            - {name: NAS_HOST, value: {{ .Values.nas.host | quote }}}
+            - {name: NAS_INTERVAL, value: {{ .Values.nas.intervalSeconds | quote }}}
+            - {name: NAS_CA, value: /app/truenas-api.crt}
+            - name: NAS_USERNAME
+              valueFrom: {secretKeyRef: {name: health-exporter-nas, key: username}}
+            - name: NAS_API_KEY
+              valueFrom: {secretKeyRef: {name: health-exporter-nas, key: apiKey}}
+            {{- end }}
           ports: [{name: metrics, containerPort: 9105}]
           resources:
             requests: {cpu: 5m, memory: 24Mi}

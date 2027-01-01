@@ -44,6 +44,9 @@ TEMPLATE_SKIP=(
   infra/democratic-csi
   infra/duckdns
   infra/egress-proxy
+  # nas.username and nas.apiKey are `required` (op://homelab/truenas-api-readonly);
+  # infra/health-exporter/tests renders it with placeholders instead.
+  infra/health-exporter
   infra/k8up
   infra/renovate
   # registry.auth.password is `required` (op://homelab/infra-registry).

@@ -1,0 +1,10 @@
+# Shape only. ./upgrade.sh resolves values.local.tpl.yaml from 1Password into
+# memory; there is no values.local.yaml on disk.
+#
+#   nas: the nas-readonly API key (TrueNAS role READONLY_ADMIN), the same item
+#   the `nas` CLI uses: op://homelab/truenas-api-readonly. Rotate it on the NAS
+#   (Credentials > Users > API Keys), update that one item, and re-run
+#   ./upgrade.sh here; the `nas` CLI picks it up on its next cache miss.
+nas:
+  username: nas-readonly
+  apiKey: "1-0000000000000000000000000000000000000000000000000000000000000000"
