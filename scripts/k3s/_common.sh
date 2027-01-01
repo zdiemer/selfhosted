@@ -11,7 +11,10 @@ SSH_CMD="tailscale ssh"
 # from the claude-workspace pod (its user `node` exists nowhere) — the chart
 # sets SSH_USER=root there. Sudo commands always go root@ regardless.
 SSH_USER="${SSH_USER:-$(id -un)}"
-DRAIN_OPTS="--ignore-daemonsets --delete-emptydir-data --timeout=300s"
+# The pod selector leaves onnode's helper (kube-system/onnode-<node>) alone. It
+# has no controller, so kubectl drain refuses the whole node while one exists,
+# and it is often what is about to reboot the node. A reboot ends it anyway.
+DRAIN_OPTS="--ignore-daemonsets --delete-emptydir-data --timeout=300s --pod-selector=app.kubernetes.io/name!=onnode"
 NODE_READY_TIMEOUT=300
 
 declare -a NODE_NAMES=()
