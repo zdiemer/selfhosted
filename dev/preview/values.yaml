@@ -54,7 +54,7 @@ quota:
 janitor:
   schedule: "*/15 * * * *"
   # renovate: datasource=docker depName=alpine/kubectl
-  image: alpine/kubectl:1.36.2
+  image: alpine/kubectl:1.38.0
 
 # For upgrade.sh's self-test: a public image that serves a page as non-root.
 selftest:
