@@ -19,6 +19,7 @@ PAGE = {
     'sh-node-nvme-temperature',    # hardware overheating
     'sh-cert-expiring',            # TLS deadline
     'sh-credential-expiring',      # provider API token deadline
+    'sh-nas-pool-degraded',        # NAS disk lost: one more from no redundancy
 }
 # Confirmed ntfy outage goes by email, since ntfy cannot carry it.
 EMAIL = 'sh-ntfy-unreachable'

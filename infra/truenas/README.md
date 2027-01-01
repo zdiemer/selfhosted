@@ -106,6 +106,15 @@ because every truenas-iscsi and truenas-nfs volume operation would fail.
 - **No SMART data.** 25.10 removed the SMART API (`smart.test.*`), so drive
   ages aren't readable here. `nas disks` shows temperatures.
 
+## Used by health-exporter
+
+`infra/health-exporter` imports this file as `nas.py` (a chart symlink) and
+polls the NAS every five minutes with the same nas-readonly key, resolved from
+the same 1Password item, for the pool, disk and alert metrics behind
+`sh-nas-pool-degraded` (#479). Keep `WebSocket`, `Client`, `find_ca`, `HOST`
+and `API_VERSION` importable; its tests check for them. Rotating the read-only
+key means re-running `infra/health-exporter/upgrade.sh` as well.
+
 ## Rotating or revoking a key
 
 **Rotate:**

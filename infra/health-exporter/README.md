@@ -1,7 +1,8 @@
 # Health alert coverage
 
-`helm upgrade --install health-exporter infra/health-exporter -n infra --wait`
-deploys a read-only exporter with permission to list K8up Schedules and Backups.
+`./upgrade.sh` deploys a read-only exporter with permission to list K8up
+Schedules and Backups. It resolves the NAS collector's read-only key from
+1Password (`values.local.tpl.yaml`), so a bare `helm upgrade` refuses to render.
 It checks ntfy availability and exports each expected namespace's age since its
 last successful full backup. Failed runs do not reset that age. Expected
 namespaces are explicit so deletion of a schedule cannot silently remove its
@@ -11,6 +12,19 @@ This checks successful backup completion, not restore integrity or NAS replicati
 
 Alloy scrapes annotated dedicated port 9105 endpoints once per minute:
 
+- This exporter, NAS part (#479): every five minutes, on its own thread, it
+  logs in to TrueNAS with the nas-readonly key and exports `home_nas_*`: pool
+  ONLINE and healthy, pool size and allocation, usable used and available,
+  member disks and online disks per vdev, each disk's read/write/checksum
+  errors, and counts of TrueNAS's active alerts by level. A failed poll keeps
+  the last values and sets `home_nas_collection_success 0`;
+  `home_nas_last_success_timestamp_seconds` is what the stale rule reads. The
+  client is `infra/truenas/nas` itself (`scripts/nas.py` and
+  `trust/truenas-api.crt` are symlinks), so an edit to the CLI changes the
+  exporter too: `tests/test_nas.py` loads it as a module. Disks are counted
+  per vdev rather than alerted per disk, because a pulled disk loses its device
+  name in the topology. Egress to the NAS API is allowed in
+  `infra/shared-isolation` (`infra-health-exporter-egress`).
 - This exporter: ntfy health, backup age and collector success, and the expiry
   date of each credential in `credentialExpiries` (values, not secrets: the
   providers will not report these tokens' expiry to the token itself). An

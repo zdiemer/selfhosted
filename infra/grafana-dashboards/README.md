@@ -217,6 +217,28 @@ checks with:
 PROMTOOL=/path/to/promtool python3 infra/grafana-dashboards/tests/test_arr_health_alert.py
 ```
 
+### NAS pool and disks (#479)
+
+health-exporter reads TrueNAS every five minutes (`home_nas_*`). `vault` is one
+8-disk RAIDZ2: two failed disks leave no redundancy, and a third loses the pool.
+
+| Rule | Fires when | Routing |
+|---|---|---|
+| `sh-nas-pool-degraded` | a data-vdev member is not ONLINE, or the pool is not ONLINE, for 5 min | pages |
+| `sh-nas-pool-filling` | allocation over 75% for an hour | dashboard |
+| `sh-nas-disk-errors` | a disk has read, write or checksum errors in `zpool status` | dashboard |
+| `sh-nas-truenas-alert` | TrueNAS has an active ERROR-or-worse alert for 30 min | dashboard |
+| `sh-nas-metrics-stale` | no successful poll in 30 min, or no data at all | dashboard |
+
+A lost disk is counted from per-vdev totals (`home_nas_vdev_disks` minus
+`home_nas_vdev_disks_online`), not per-disk series, because a pulled disk drops
+its device name. Cache devices are excluded. A stale collector cannot page, which
+is the one gap: the stale rule is on the dashboard, not the page list. Check with:
+
+```sh
+PROMTOOL=/path/to/promtool python3 infra/grafana-dashboards/tests/test_nas_alert.py
+```
+
 ### SMS gateway monitoring
 
 `sh-sms-gateway-down` evaluates the authenticated phone connectivity probe in
