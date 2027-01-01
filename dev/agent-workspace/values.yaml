@@ -1034,6 +1034,12 @@ tokenExpiry:
 # ever candidates, and only after nothing inside them changed for idleHours.
 # Above highWaterPercent the wait drops to pressure.idleHours, oldest first,
 # until usage is under lowWaterPercent.
+# Daily provider IaC drift check (infra/provider-iac/README.md, "Drift check").
+providerDrift:
+  enabled: true
+  # 06:00 Pacific.
+  atUTC: "14:00"
+
 janitor:
   enabled: true
   # Log what would be removed without removing anything.
@@ -1083,6 +1089,13 @@ resources:
       memory: 32Mi
     limits:
       memory: 256Mi
+  # Idle all day; one tofu + provider plugin at a time, once a day (163 MiB peak measured).
+  providerDrift:
+    requests:
+      cpu: 10m
+      memory: 32Mi
+    limits:
+      memory: 512Mi
   happyDaemon:
     requests:
       # ~0.93 cores averaged over 34h (2026-12-27), against 50m, on

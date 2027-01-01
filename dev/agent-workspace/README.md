@@ -1487,6 +1487,19 @@ potentially stale mutable tag.
 
 Validation: `python3 -m unittest discover -s dev/agent-workspace/tests -v`.
 
+### Provider IaC drift check
+
+The `provider-drift` sidecar (`providerDrift` in values, script in
+`provider-drift/provider-drift.sh`) runs `infra/provider-iac/drift.py --report` once a
+day at `providerDrift.atUTC`. It lives in this pod because the encrypted OpenTofu
+state, the pinned `tofu`, the 1Password credentials and `gh`'s login are all on the
+home PVC. A CronJob elsewhere would need its own state copy, which the local
+backend forbids. It plans from a `git archive` of `origin/main` in scratch, never
+from the shared checkout, and never applies. To run it now:
+`kubectl -n claude exec deploy/claude-workspace -c provider-drift -- bash
+/etc/claude-workspace-provider-drift/provider-drift.sh --once`. Details are in
+`infra/provider-iac/README.md`, "Drift check".
+
 ### Login expiry alerts
 
 The access token in `~/.claude/.credentials.json` lapses every few hours and the

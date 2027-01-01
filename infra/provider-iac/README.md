@@ -19,9 +19,11 @@ and WAF edit, so neither Cloudflare token can do the other's job) and
 (2027-12-28) and Tailscale (2027-03-28) tokens expire; `infra/health-exporter`
 `credentialExpiries` pages 14 days ahead, so update that date when you rotate one.
 
-Still open: a restore-and-decrypt check of a backed-up state copy; narrowing
+A backed-up copy of every stack's state was restored and decrypted on
+2027-01-01 ([Restoring the state](#restoring-the-state-from-backup)), and a daily
+[drift check](#drift-check) re-plans every stack. Still open: narrowing
 egress-sfo3 with its own tag, as was done for whatnow (it is still a member's
-device with full reach); and recurring drift checks.
+device with full reach).
 
 Start with [the completion checklist](../../plans/provider-iac-adoption.md) for the owner's one-time
 credential setup and the agent's inventory, deployment and verification steps.
@@ -83,6 +85,78 @@ storage after adoption/changes; a state key alone is not a state backup. Before
 moving operators, stop writers, copy the encrypted state and restore with the same
 key. A shared locking backend and automated state backup are not provisioned here.
 No paid/offsite cluster storage is introduced.
+
+## Restoring the state from backup
+
+K8up's weekly `backup-claude` snapshot of the home PVC holds the encrypted state
+(it runs Thursdays at 01:00 UTC, so a copy can be up to a week behind).
+`restore-check.py` proves that copy is usable without touching the live one:
+
+```sh
+python3 infra/provider-iac/restore-check.py            # print the pod + NetworkPolicy
+python3 infra/provider-iac/restore-check.py --apply    # newest snapshot; or --snapshot FULL_ID
+```
+
+It starts a pod in `claude` with a deny-all NetworkPolicy, no service-account
+token and a read-only repository mount. The pod restores only the four
+`terraform.tfstate` files into an emptyDir, and they are copied, still encrypted,
+into a new private directory in scratch. Each is decrypted there with
+`provider-iac-state` / `passphrase` through `tofu state pull`, reusing the live
+provider plugins read-only. Only the serial, lineage and resource-instance count
+leave tofu, and they are compared with a copy of the live state. It also checks
+that a wrong key is refused, which proves the files were encrypted at all. It
+never plans or applies. The pod and the scratch copy are deleted afterwards;
+`--keep` keeps them.
+
+2027-01-01, snapshot `12cbecaa` (2026-12-31 09:00 UTC): all four decrypted, with
+matching lineages and the same instance counts as live (cloudflare 4,
+cloudflare-rules 2, tailscale 1, digitalocean 4); the wrong key was refused.
+tailscale's copy was serial 2 against live serial 3, because the #413 exit-node
+apply came after the snapshot.
+
+**Real recovery** (the home PVC is lost, or the state is corrupt): run the same
+restore with `--keep`, stop every writer, and copy
+`<scratch dir>/restored/<stack>/terraform.tfstate` over
+`~/.local/state/selfhosted-provider-iac/<stack>/terraform.tfstate`. Then run
+`provider.sh <stack> drift` (below). A copy from before the last apply plans to
+re-do that apply's changes. Re-apply them with a reviewed `plan` / `apply`, or,
+where the provider already has them, re-import: never hand-edit the state.
+
+## Drift check
+
+`drift.py` re-plans every stack and reports resources that no longer match the
+committed configuration: someone edited a Cloudflare rule in the dashboard, the
+tailnet policy in the admin console, or a DigitalOcean firewall in its panel,
+and the next apply would revert it. It also reports a stack that cannot plan,
+such as an expired token or a 1Password failure.
+
+```sh
+python3 infra/provider-iac/drift.py                  # print; exit 2 on findings
+infra/provider-iac/provider.sh cloudflare drift --vars "$PWD/infra/provider-iac/cloudflare/production.json"
+```
+
+`run.py <stack> drift` runs `tofu plan -json -detailed-exitcode` with **no**
+`-out`, so it leaves nothing that can be applied, and it leaves an operator's
+`reviewed.tfplan` alone. It prints resource addresses and actions and error
+summaries, never attribute values or error details. Refresh-only drift (computed
+fields moving while the plan stays empty, as the DigitalOcean firewalls always
+show) is printed but is not a finding. A stack whose runner lock is held is
+skipped for that run.
+
+The workspace pod's `provider-drift` sidecar (`dev/agent-workspace/provider-drift/`)
+runs it at 14:00 UTC every day against a fresh `git archive` of `origin/main`, not
+the shared checkout. It reports with `scripts/drift-issue.py`: findings open one
+issue labelled `drift` and `area:providers`, or update the open one, commenting
+only when the findings change. A clean run closes it, and otherwise changes
+nothing. The repository is public, which is why only addresses are reported.
+
+Verified 2027-01-01: a comment set through the Cloudflare API on the
+`minecraft.diemer.codes` record opened #548 with just that record's address. A
+second run updated it without a comment, and reverting the comment closed it.
+The first run from an archive also caught the digitalocean stack reading
+`infra/whatnow-droplet/config.yml`, outside this directory (#549). The archive now
+includes it, and `tests/test_drift.py` fails if a stack reads a file the archive
+leaves out.
 
 ## Read-only discovery and adoption
 
