@@ -10,7 +10,7 @@
 # Lua are vendored by their crates; only a C toolchain is needed, which the
 # rust image has.
 
-FROM rust:1.100-bookworm AS build
+FROM rust:1.101-bookworm AS build
 WORKDIR /src
 COPY . .
 # --locked: the lockfile is the build's pin; a resolver drift is an error.
