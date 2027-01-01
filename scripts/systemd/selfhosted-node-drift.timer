@@ -1,0 +1,17 @@
+# Daily at 06:00: clear of the 03:00 secrets backup, the 04:30 submodule sync
+# and Saturday's 07:00 versions report.
+
+[Unit]
+Description=Daily node drift check
+Documentation=file:%h/Code/selfhosted/scripts/systemd/README.md
+
+[Timer]
+# One OnCalendar only: they accumulate rather than override.
+OnCalendar=*-*-* 06:00
+AccuracySec=15min
+RandomizedDelaySec=10min
+Persistent=true
+Unit=selfhosted-node-drift.service
+
+[Install]
+WantedBy=timers.target
