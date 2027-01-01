@@ -1,21 +1,42 @@
 # Node host configuration
 
 Every setting on a k3s node's host is declared here and checked against the
-fleet with one command (#386). This is phase 1 (#395): an inventory and a
-**check-only** playbook. It changes nothing on any node, and `site.yml` refuses
-to run without `--check`. Applying the roles is phase 2 (#396).
+fleet with one command (#386). `./check.sh` changes nothing, on any number of
+nodes (#395). `./apply.sh <node>` applies the roles to exactly one node (#396),
+and `site.yml` refuses any other combination.
 
 ```bash
 ./check.sh                          # every node; writes drift-report.md
 ./check.sh --limit zachd-ubuntu-6   # one node
 ./check.sh --limit laptops -v       # a group, with task output
+./apply.sh zachd-ubuntu-4           # check, apply, check again; one node only
 python3 -m unittest discover -s tests   # inventory and template checks, no cluster
 ```
 
-A full run takes about eight minutes from the workspace. Each line of
+A full check takes about eight minutes from the workspace. Each line of
 `drift-report.md` is one place where a host differs from the inventory. The
 report says whether a file differs only in comments, and which settings
 differ when it doesn't.
+
+### Applying
+
+`apply.sh` writes `drift-<node>-before.md`, `-applied.md` and `-after.md`. A
+changed file takes effect through a handler: `sysctl --system`, a journald
+restart, `daemon-reload`, or a logind or NetworkManager reload. Some changes
+are only reported as pending, because they need a drained node:
+
+- a k3s unit or config change (the next k3s restart picks it up)
+- `iscsid.conf` (existing sessions keep their settings until a reboot)
+- the GRUB command line (`update-grub` runs, then a reboot is needed)
+
+Some tasks still only report: packages, the boot target, NTP, the IQN, live
+network state, memory-tier labels (`apply.py`) and the running kernel's command
+line. After an apply, `-after.md` should list only those, plus any pending
+change.
+
+Rollout order: workers first, one at a time, then the servers, one at a time.
+Kernels, k3s and Tailscale versions are not managed here yet (see
+`scripts/k3s/kernel.sh`, `k3s_upgrade.py`, `versions-report.sh`).
 
 ## Layout
 

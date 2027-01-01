@@ -7,6 +7,7 @@
       # Managed by selfhosted/infra/node-configuration (#171)
       EARLYOOM_ARGS="{{ earlyoom_args }}"
     mode: '0644'
+  notify: restart earlyoom
 
 - name: earlyoom runs
   ansible.builtin.systemd_service: {name: earlyoom, enabled: true, state: started}

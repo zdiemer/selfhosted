@@ -5,12 +5,14 @@
     src: tailscale.conf
     dest: /etc/systemd/system/{{ k3s_service }}.service.d/tailscale.conf
     mode: '0644'
+  notify: [daemon-reload, k3s restart pending]
 
 - name: Images unused for a week are removed (KubeletConfiguration only; no flag exists)
   ansible.builtin.copy:
     src: 50-image-gc.conf
     dest: /var/lib/rancher/k3s/agent/etc/kubelet.conf.d/50-image-gc.conf
     mode: '0644'
+  notify: k3s restart pending
 
 - name: Read kubelet flags and config.yaml's kubelet-arg
   ansible.builtin.command:
@@ -59,6 +61,7 @@
         - {src: scripts/k3s/k3s-resolv-conf-dependency.conf, dest: "/etc/systemd/system/{{ k3s_service }}.service.d/30-resolv-conf.conf"}
         - {src: scripts/k3s/node-configs/common/30-resolv-conf.yaml, dest: /etc/rancher/k3s/config.yaml.d/30-resolv-conf.yaml}
       loop_control: {label: "{{ item.dest }}"}
+      notify: [daemon-reload, k3s restart pending]
     - name: k3s-resolv-conf.timer runs
       ansible.builtin.systemd_service: {name: k3s-resolv-conf.timer, enabled: true, state: started}
 

@@ -10,6 +10,7 @@
       [keyfile]
       unmanaged-devices=interface-name:cni0;interface-name:flannel*;interface-name:veth*
     mode: '0644'
+  notify: reload NetworkManager
 
 - name: Host DNS goes straight to resolved's upstreams, never the svclb stub path
   ansible.builtin.file:
@@ -87,10 +88,12 @@
       net.ipv6.conf.all.forwarding = 1
     mode: '0644'
   when: exit_node is not none
+  notify: reload sysctl
 
 - name: Not an exit node, so no exit-node sysctls
   ansible.builtin.file: {path: /etc/sysctl.d/80-selfhosted-exit-node.conf, state: absent}
   when: exit_node is none
+  notify: reload sysctl
 
 - name: Tailscale advertises exactly the inventory's routes
   vars:
