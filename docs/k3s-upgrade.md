@@ -37,6 +37,11 @@ K3S_RECOVERY_DIR="$HOME/.local/state/k3s-upgrade/$(date -u +%Y%m%dT%H%M%SZ)"
 
 ## Commands
 
+From the Ansible inventory, `ansible/apply.sh <node> --upgrade` runs the
+`--prepare` and `--execute` steps below for the inventory's `k3s_version`, over
+`tailscale ssh`, with the recovery directory under `~/.local/state/k3s-upgrade/`.
+The same gates apply.
+
 The entry point is `scripts/k3s/k3s-upgrade.sh` (Python 3 standard library
 implementation in `k3s_upgrade.py`). An exact version and one node are required;
 there is no automatic whole-cluster rollout or implicit execution.

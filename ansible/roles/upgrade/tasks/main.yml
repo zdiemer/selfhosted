@@ -1,0 +1,25 @@
+# Version upgrades (#396): only with ./apply.sh <node> --upgrade, one node at a
+# time, after every other role has applied. Each step acts only when the
+# versions role found a difference, and refuses a downgrade.
+#
+#   Tailscale  apt install tailscale=<tailscale_version>; tailscaled restarts
+#   k3s        scripts/k3s/k3s-upgrade.sh --prepare, then --execute, over
+#              tailscale ssh (apply.sh pre-authorises it). Servers first.
+#   kernel     install the approved kernel's packages, drain, reboot, wait for
+#              Ready with a new boot ID, uncordon. Last, because it reboots.
+
+# update-grub and friends from earlier roles must land before any reboot.
+- name: Apply pending handlers first
+  ansible.builtin.meta: flush_handlers
+
+- name: Tailscale
+  ansible.builtin.include_tasks: tailscale.yml
+  when: versions.tailscale_package != tailscale_version
+
+- name: k3s
+  ansible.builtin.include_tasks: k3s.yml
+  when: node_object.status.nodeInfo.kubeletVersion != k3s_version
+
+- name: Kernel
+  ansible.builtin.include_tasks: kernel.yml
+  when: versions.running != kernel_version or versions.next != kernel_version

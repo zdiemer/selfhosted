@@ -1,0 +1,21 @@
+# k3s_upgrade.py owns the lock ConfigMap, etcd snapshot, off-node recovery
+# archive, version-skew rules (servers first, no skipped minors, no
+# downgrades), cordon and health checks. This only calls it. Both steps use
+# tailscale ssh: --execute requires it by design, and no registry-node-config
+# pods run for --transport pod.
+- name: Recovery directory for this upgrade (private, never Git)
+  ansible.builtin.set_fact:
+    upgrade_k3s_recovery: >-
+      {{ lookup('env', 'HOME') }}/.local/state/k3s-upgrade/{{ now(utc=true).strftime('%Y%m%dT%H%M%SZ') }}-{{ inventory_hostname }}
+
+- name: Prepare k3s {{ k3s_version }} (download, verify, snapshot, archive)
+  ansible.builtin.command:
+    argv: ["{{ repo_root }}/scripts/k3s/k3s-upgrade.sh", --version, "{{ k3s_version }}", --node, "{{ inventory_hostname }}",
+           --prepare, --recovery-dir, "{{ upgrade_k3s_recovery }}"]
+  delegate_to: localhost
+
+- name: Execute k3s {{ k3s_version }} (cordon, swap binary, restart, verify, uncordon)
+  ansible.builtin.command:
+    argv: ["{{ repo_root }}/scripts/k3s/k3s-upgrade.sh", --version, "{{ k3s_version }}", --node, "{{ inventory_hostname }}",
+           --execute, --recovery-dir, "{{ upgrade_k3s_recovery }}"]
+  delegate_to: localhost
