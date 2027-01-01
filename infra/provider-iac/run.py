@@ -12,10 +12,13 @@ import time
 
 ROOT = Path(__file__).resolve().parent
 PROVIDERS = {'digitalocean': 'DIGITALOCEAN_TOKEN', 'cloudflare': 'CLOUDFLARE_API_TOKEN',
-             'cloudflare-rules': 'CLOUDFLARE_API_TOKEN', 'tailscale': 'TAILSCALE_API_KEY'}
+             'cloudflare-rules': 'CLOUDFLARE_API_TOKEN', 'cloudflare-tunnel': 'CLOUDFLARE_API_TOKEN',
+             'tailscale': 'TAILSCALE_API_KEY'}
 # Default credential is op://homelab/provider-iac-<stack>/token. Zone rules use
 # the whatnow.gg-only token (Cache Rules and WAF edit), so the DNS token stays
 # unable to change them and this one unable to touch DNS.
+# The tunnel stack takes the default (provider-iac-cloudflare-tunnel): the only
+# token with the account's Cloudflare Tunnel edit, plus DNS edit on its zones.
 CREDENTIALS = {'cloudflare-rules': 'op://homelab/cloudflare-whatnow-ops/token'}
 
 
@@ -43,6 +46,15 @@ def acl_import_settings_only(resource):
         before.get(k) is None and after.get(k) is False for k in changed)
 
 
+def tunnel_record(resource):
+    """True when every side of a cloudflare-tunnel record change is a proxied CNAME to a tunnel."""
+    if resource['type'] != 'cloudflare_dns_record' or not resource['address'].startswith('cloudflare_dns_record.tunnel['):
+        return False
+    sides = [s for s in [resource['change']['before'], resource['change']['after']] if s is not None]
+    return bool(sides) and all(s.get('type') == 'CNAME' and s.get('proxied') is True
+                               and str(s.get('content', '')).endswith('.cfargotunnel.com') for s in sides)
+
+
 def check_plan(plan, stack, adoption=False):
     """Reject replacement/deletion and accidental new production resources."""
     if plan.get('errored') or plan.get('complete') is False:
@@ -58,17 +70,24 @@ def check_plan(plan, stack, adoption=False):
             continue
         if adoption:
             raise ValueError('Adoption must be import/no-op only: ' + address)
-        if action not in [['update'], ['create']]:
+        # Publishing and delisting a hostname create and delete its tunnel CNAME.
+        # Nothing else anywhere may be deleted, and nothing may be replaced.
+        delisting = stack == 'cloudflare-tunnel' and action == ['delete'] and tunnel_record(resource)
+        if action not in [['update'], ['create']] and not delisting:
             raise ValueError('Deletion/replacement/unsupported action refused: ' + address)
         kind = resource['type']
         allowed = {'digitalocean': {'digitalocean_droplet', 'digitalocean_firewall'},
                    'cloudflare': {'cloudflare_dns_record'}, 'cloudflare-rules': {'cloudflare_ruleset'},
+                   'cloudflare-tunnel': {'cloudflare_zero_trust_tunnel_cloudflared_config', 'cloudflare_dns_record'},
                    'tailscale': {'tailscale_acl'}}
         if kind not in allowed[stack]:
             raise ValueError('Unexpected resource type: ' + address)
-        if action == ['create'] and not (stack == 'digitalocean' and kind == 'digitalocean_firewall'
-                                        and address in ['digitalocean_firewall.managed["whatnow"]',
-                                                        'digitalocean_firewall.managed["egress"]']):
+        if stack == 'cloudflare-tunnel' and kind == 'cloudflare_dns_record' and not tunnel_record(resource):
+            raise ValueError('Tunnel records must stay proxied CNAMEs to the tunnel: ' + address)
+        publishing = stack == 'cloudflare-tunnel' and kind == 'cloudflare_dns_record'
+        if action == ['create'] and not publishing and not (
+                stack == 'digitalocean' and kind == 'digitalocean_firewall'
+                and address in ['digitalocean_firewall.managed["whatnow"]', 'digitalocean_firewall.managed["egress"]']):
             raise ValueError('Existing resources must be imported, never recreated: ' + address)
         if kind == 'digitalocean_droplet':
             before, after = resource['change']['before'], resource['change']['after']

@@ -118,6 +118,62 @@ def dns_inventory(api, zone_name, names):
         ttl=r['ttl'], proxied=r['proxied'], comment=r.get('comment'), tags=r.get('tags', [])) for r in selected}}
 
 
+ORIGIN = 'https://traefik.kube-system.svc.cluster.local:443'
+
+
+def tunnel_inventory(api, tunnel_name):
+    """The shared tunnel's ingress rules and each hostname's existing CNAME, in rule order."""
+    zones = {z['name']: z for z in api.pages('/zones', 'result', True)}
+    accounts = {z['account']['id'] for z in zones.values()}
+    if len(accounts) != 1:
+        raise ValueError('The token must see zones in exactly one account')
+    account = accounts.pop()
+    tunnels = [t for t in api.pages(f'/accounts/{account}/cfd_tunnel?is_deleted=false', 'result', True)
+               if t['name'] == tunnel_name]
+    if len(tunnels) != 1:
+        raise ValueError('Expected exactly one live tunnel named ' + tunnel_name)
+    tunnel = tunnels[0]
+    if tunnel.get('remote_config') is not True:
+        raise ValueError('The tunnel is locally configured; this stack owns only a remotely managed one')
+    response = api.get(f'/accounts/{account}/cfd_tunnel/{tunnel["id"]}/configurations')
+    if response.get('success') is not True:
+        raise ValueError('Cloudflare did not report a successful read')
+    rules = (response['result'].get('config') or {}).get('ingress') or []
+    if not rules or rules[-1].get('hostname') or rules[-1].get('service') != 'http_status:404':
+        raise ValueError('The last rule must be the hostname-less http_status:404 catch-all')
+    target = tunnel['id'] + '.cfargotunnel.com'
+    hosts, used, records, odd = [], {}, {}, []
+    for rule in rules[:-1]:
+        name = rule.get('hostname')
+        zone = next((z for z in zones if name == z or name.endswith('.' + z)), None) if name else None
+        if zone is None:
+            raise ValueError('A rule has no hostname, or one outside the visible zones: ' + str(name))
+        if zone not in records:
+            records[zone] = [r for r in api.pages(f'/zones/{zones[zone]["id"]}/dns_records', 'result', True)
+                             if r['type'] == 'CNAME' and r['content'] == target]
+        # This stack models the uniform shape only; anything else is reported, not adopted.
+        if rule.get('service') != ORIGIN or rule.get('path') or \
+                {k: v for k, v in (rule.get('originRequest') or {}).items() if v not in (None, False)} != {'noTLSVerify': True}:
+            odd.append(name)
+        matches = [r for r in records[zone] if r['name'] == name]
+        if len(matches) > 1:
+            raise ValueError('More than one tunnel CNAME for ' + name)
+        host = {'hostname': name}
+        if matches:
+            host['record_id'] = matches[0]['id']
+            if not matches[0].get('proxied'):
+                odd.append(name + ' (record not proxied)')
+            if matches[0].get('comment'):
+                host['comment'] = matches[0]['comment']
+        hosts.append(host)
+        used[zone] = zones[zone]['id']
+    # CNAMEs to this tunnel with no rule send visitors to the catch-all 404.
+    orphans = sorted(r['name'] for zone in records for r in records[zone]
+                     if r['name'] not in {h['hostname'] for h in hosts})
+    return {'account_id': account, 'tunnel_id': tunnel['id'], 'origin': ORIGIN, 'zones': used,
+            'hosts': hosts}, odd, orphans
+
+
 def write_private(path, content):
     with path.open('x') as output:
         output.write(content)
@@ -125,7 +181,7 @@ def write_private(path, content):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('stack', choices=['digitalocean', 'cloudflare', 'tailscale'])
+    parser.add_argument('stack', choices=['digitalocean', 'cloudflare', 'cloudflare-tunnel', 'tailscale'])
     parser.add_argument('--output', type=Path, required=True, help='New private directory; never overwritten')
     parser.add_argument('--credential-ref')
     parser.add_argument('--ssh-cidr', action='append', default=[])
@@ -136,6 +192,7 @@ def main():
     parser.add_argument('--zone')
     parser.add_argument('--name', action='append', default=[])
     parser.add_argument('--tailnet', default='-')
+    parser.add_argument('--tunnel', help='cloudflare-tunnel: the tunnel name, as the dashboard shows it')
     args = parser.parse_args()
     os.umask(0o077)
     token = vault_read(args.credential_ref or f'op://homelab/provider-iac-{args.stack}/token')
@@ -151,6 +208,17 @@ def main():
         if not args.zone or not args.name:
             raise ValueError('Specify --zone and selected --name values; never implicitly adopt a zone')
         data = dns_inventory(API('https://api.cloudflare.com/client/v4', token), args.zone, args.name)
+    elif args.stack == 'cloudflare-tunnel':
+        if not args.tunnel:
+            raise ValueError('Name the tunnel with --tunnel')
+        data, odd, orphans = tunnel_inventory(API('https://api.cloudflare.com/client/v4', token), args.tunnel)
+        # Hostnames are public DNS names, so they may be printed; ids stay in the file.
+        print(f'{len(data["hosts"])} hostnames in {len(data["zones"])} zones; '
+              f'{sum("record_id" in h for h in data["hosts"])} have their CNAME')
+        for name in odd:
+            print('  not the uniform Traefik rule, review before adopting: ' + name)
+        for name in orphans:
+            print('  CNAME to the tunnel with no rule: ' + name)
     else:
         policy = API('https://api.tailscale.com', token, basic=True).get(
             '/api/v2/tailnet/' + urllib.parse.quote(args.tailnet, safe='') + '/acl', 'application/hujson')

@@ -11,6 +11,10 @@ addresses, actions and error summaries are reported, never values.
 Refresh-only drift (the provider's computed fields moving while the plan stays
 empty) is printed but is not a finding: nothing would change on apply.
 
+It also compares the tunnel's hostnames (cloudflare-tunnel/production.json)
+with the hosts the cluster's Ingresses claim. A host on only one side returns a
+404, which the tunnel's own health never shows.
+
     python3 infra/provider-iac/drift.py            # print, exit 2 on findings
     python3 infra/provider-iac/drift.py --report   # what the schedule runs
 """
@@ -24,7 +28,7 @@ import tempfile
 
 ROOT = Path(__file__).resolve().parent
 REPO = ROOT.parents[1]
-STACKS = ['cloudflare', 'cloudflare-rules', 'tailscale', 'digitalocean']
+STACKS = ['cloudflare', 'cloudflare-rules', 'cloudflare-tunnel', 'tailscale', 'digitalocean']
 KEY = 'provider-iac'
 TITLE = 'Provider IaC drift: a stack no longer plans to no changes'
 
@@ -65,6 +69,45 @@ def plan(stack, scratch):
     return {'stack': stack, 'status': status, 'changes': [], 'drift': [], 'errors': [reason]}
 
 
+HOSTS = 'cloudflare-tunnel hosts'
+
+
+def ingress_hosts():
+    """Every host an Ingress claims outside the tailnet-only DuckDNS names."""
+    result = subprocess.run(['kubectl', 'get', 'ingress', '-A', '-o', 'json'], capture_output=True, text=True)
+    if result.returncode:
+        raise ValueError('kubectl get ingress failed')
+    return {rule['host'] for item in json.loads(result.stdout)['items']
+            for rule in item['spec'].get('rules', [])
+            if rule.get('host') and not rule['host'].endswith('.duckdns.org')}
+
+
+def tunnel_hosts(inputs, ingress):
+    """The tunnel's list against the cluster's. Either side alone is a silent 404."""
+    tunnel = {h['hostname'] for h in inputs['hosts']}
+    elsewhere = set(inputs.get('served_elsewhere', []))
+    changes = [{'address': h, 'action': 'has an Ingress but no tunnel rule (404 at the edge)'}
+               for h in sorted(ingress - tunnel - elsewhere)]
+    changes += [{'address': h, 'action': 'is on the tunnel but no Ingress serves it (Traefik 404)'}
+                for h in sorted(tunnel - ingress)]
+    changes += [{'address': h, 'action': 'is in served_elsewhere and on the tunnel'}
+                for h in sorted(tunnel & elsewhere)]
+    return changes
+
+
+def hosts_report():
+    report = {'stack': HOSTS, 'status': 'clean', 'changes': [], 'drift': [], 'errors': []}
+    try:
+        inputs = json.loads((ROOT / 'cloudflare-tunnel' / 'production.json').read_text())
+        report['changes'] = tunnel_hosts(inputs, ingress_hosts())
+    except (ValueError, OSError, KeyError) as error:
+        report.update(status='error', errors=[str(error) if isinstance(error, ValueError) else type(error).__name__])
+        return report
+    if report['changes']:
+        report['status'] = 'changes'
+    return report
+
+
 def findings_markdown(reports):
     lines = ['A scheduled `infra/provider-iac/drift.py` run found stacks that no longer plan to no changes. '
              'Someone changed the provider outside OpenTofu, or the stack cannot plan. '
@@ -97,6 +140,8 @@ def main():
                        for s in stacks]
         else:
             reports = [plan(stack, Path(scratch)) for stack in stacks]
+    if 'cloudflare-tunnel' in stacks:
+        reports.append(hosts_report())
     for report in reports:
         extra = f', refresh-only drift on {len(report["drift"])}' if report['drift'] else ''
         print(f'{report["stack"]}: {report["status"]}{extra}')
