@@ -16,8 +16,9 @@ repo that already has thirty of them.
   explicit repository list (`autodiscover: false` — onboarding a repo is a
   values.yaml edit, visible in git), and the PAT.
 - **`renovate/default.json`** (repo root) owns *how updates behave*
-  everywhere: rate limits, 3-day soak (14 for DB images), majors gated behind
-  the dependency dashboard, submodules and `ghcr.io/zdiemer/*` off-limits.
+  everywhere: up to 50 open PRs and 50 branches per repo, no hourly cap,
+  and no minimum release age. Major updates require approval on
+  the dependency dashboard. Submodules and `ghcr.io/zdiemer/*` remain off-limits.
   Other repos extend it as `github>zdiemer/selfhosted//renovate/default`.
 - **Each repo's `renovate.json`** adds repo-specific managers — this repo's
   covers the `# renovate:` annotation comments on `CHART_VERSION=` pins,

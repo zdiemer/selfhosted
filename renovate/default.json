@@ -9,9 +9,9 @@
   "labels": [
     "renovate"
   ],
-  "prConcurrentLimit": 5,
+  "prConcurrentLimit": 50,
   "prHourlyLimit": 0,
-  "branchConcurrentLimit": 10,
+  "branchConcurrentLimit": 50,
   "osvVulnerabilityAlerts": true,
   "internalChecksFilter": "none",
   "rangeStrategy": "pin",
