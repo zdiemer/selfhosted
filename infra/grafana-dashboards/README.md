@@ -192,7 +192,9 @@ not evidence of a successful Job.
 
 The dashboard still shows retained terminal failures as historical inventory.
 Job failures are dashboard-only (see "Page list only"). Regression checks use the actual rule
-expression and Prometheus' engine:
+expression and Prometheus' engine. CI runs every `tests/test_*alert*.py` through
+`scripts/ci-alert-tests.sh`, which fetches the pinned promtool (Renovate-tracked)
+and checks it against the release's checksums (#444). To run one by hand:
 
 ```sh
 PROMTOOL=/path/to/promtool python3 infra/grafana-dashboards/tests/test_job_alert.py
