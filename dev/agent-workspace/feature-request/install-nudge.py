@@ -94,13 +94,43 @@ def first_package(args):
         if word.startswith(("-", "./", "/")) or word in (".", ".."):
             continue
         word = word.strip("'\"")
+        if word.startswith("$"):
+            return None  # a loop variable: the name is not on the command line
         # npm @scope/pkg@ver, pip pkg==1.2, go example.com/x/cmd/foo@latest
         word = re.sub(r"(?<=.)[@=<>~!\[].*$", "", word)
         return word.rsplit("/", 1)[-1] or None
     return None
 
 
+QUOTED = re.compile(r"'[^']*'|\"(?:\\.|[^\"\\])*\"")
+WORDLIKE = re.compile(r"[\w.@/=<>~+:,-]+")
+
+
+HEREDOC = re.compile(
+    r"<<-?\s*(['\"]?)(\w+)\1[^\n]*\n.*?(?:\n\s*\2\s*(?:\n|$)|\Z)", re.DOTALL
+)
+
+
+def strip_heredocs(command):
+    """A heredoc body is data for the command reading it (a script, a patch,
+    a file being written), not something the shell runs."""
+    return HEREDOC.sub("\n", command)
+
+
+def unquote(command):
+    """Drop quoted text that is not a single word: grep patterns, commit
+    messages, echo'd prose. `grep -E "apt-get install|sysctl"` is not an
+    install, but `pip install "requests>=2"` still names its package."""
+
+    def sub(m):
+        inner = m.group(0)[1:-1]
+        return inner if WORDLIKE.fullmatch(inner) else " _ "
+
+    return QUOTED.sub(sub, command)
+
+
 def installs(command):
+    command = unquote(strip_heredocs(command))
     for pattern in INSTALLS:
         m = pattern.search(command)
         if not m:
@@ -111,7 +141,9 @@ def installs(command):
             continue  # a repo's own dependency
         if groups.get("pip") and in_venv(command):
             continue
-        return first_package(args) or "something"
+        name = first_package(args)
+        if name:
+            return name  # no operand means it wasn't really an install
     if PIPE_TO_SHELL.search(command):
         return SCRIPT
     return None

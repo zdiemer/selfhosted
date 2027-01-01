@@ -4,7 +4,7 @@ description: Always-on coding-agent workspace pod (Claude Code, Codex, Gemini, M
 type: application
 version: 0.6.0
 # appVersion tracks the workspace image tag in values.yaml (image.tag).
-appVersion: "v64"
+appVersion: "v65"
 sources:
   - https://github.com/slopus/happy
   - https://github.com/tsl0922/ttyd
