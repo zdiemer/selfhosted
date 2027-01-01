@@ -17,6 +17,17 @@
     },
     {
       "customType": "regex",
+      "description": "*_VERSION pins for tools that CI scripts download (scripts/ci-*.sh), such as promtool for the alert-rule tests. The annotation names the datasource; github-releases tags carry a leading v.",
+      "managerFilePatterns": [
+        "/(^|/)scripts/ci-[^/]+\\.sh$/"
+      ],
+      "matchStrings": [
+        "# renovate: datasource=(?<datasource>\\S+) depName=(?<depName>\\S+)\\s*\\n[A-Z_]*VERSION=(?<currentValue>[0-9][0-9A-Za-z.+-]*)\\s*\\n"
+      ],
+      "extractVersionTemplate": "^v?(?<version>.*)$"
+    },
+    {
+      "customType": "regex",
       "description": "ARG *_VERSION pins in Dockerfiles",
       "managerFilePatterns": [
         "/(^|/)Dockerfile$/"
