@@ -10,6 +10,7 @@ and `site.yml` refuses any other combination.
 ./check.sh --limit zachd-ubuntu-6   # one node
 ./check.sh --limit laptops -v       # a group, with task output
 ./apply.sh zachd-ubuntu-4           # check, apply, check again; one node only
+./apply.sh zachd-ubuntu-4 --upgrade # also Tailscale, k3s and kernel to the inventory's versions
 python3 -m unittest discover -s tests   # inventory and template checks, no cluster
 ```
 
@@ -38,7 +39,7 @@ Rollout order: workers first, one at a time, then the servers, one at a time.
 
 ### Versions
 
-The `versions` role checks, and never installs:
+The `versions` role checks these on every run:
 
 - **Kernel:** each node's `kernel_version` (host_vars). The check compares it
   with the running kernel and with the newest one in `/boot`, which is what
@@ -49,11 +50,27 @@ The `versions` role checks, and never installs:
 - **Tailscale:** `tailscale_version`, against the running daemon and the
   package.
 
-Upgrades still go through the one-node tools: `scripts/k3s/update.sh` (with
-`kernel.sh --no-auto-kernel` keeping kernels out of unattended-upgrades),
-`scripts/k3s/k3s_upgrade.py --version`, and apt for Tailscale. Bump the
-inventory once an upgrade has landed, and the check flags any node that was
-missed. `scripts/k3s/versions-report.sh` still reports what is *available*.
+### Upgrading
+
+To upgrade, bump the version in the inventory, then run
+`./apply.sh <node> --upgrade` one node at a time. The `upgrade` role runs last
+and acts only where a version differs. Every step refuses a downgrade.
+
+| Step | What it does | Disruption |
+|---|---|---|
+| Tailscale | `apt install tailscale=<tailscale_version>`, then waits for `BackendState: Running` | tailscaled restarts for a few seconds, a blip for exit-node users. k3s only `Wants=` tailscaled, so it keeps running. |
+| k3s | `scripts/k3s/k3s-upgrade.sh --prepare`, then `--execute` (docs/k3s-upgrade.md) | That script owns the lock, etcd snapshot, recovery archive, skew rules, cordon and health checks. **Servers first:** it refuses an agent ahead of the servers. |
+| Kernel | Installs the approved kernel's packages (the same set the running one has), drains with `_common.sh drain_node`, reboots, waits for Ready with a new boot ID, uncordons | A drain and a reboot. It refuses a node without `GRUB_RECORDFAIL_TIMEOUT` and `panic=`, and a node whose next boot would not be the approved kernel. A failure after the drain leaves the node cordoned. |
+
+The k3s step uses `tailscale ssh`, which is what `--execute` requires, and the
+recovery archive goes to `~/.local/state/k3s-upgrade/`. When k3s differs,
+`apply.sh` first opens `onnode <node> --via ssh` in the foreground. If
+Tailscale's check mode wants the owner, the login link prints there. Approve it
+and the upgrade continues.
+
+Order: for a k3s bump, the servers go first, one at a time, then the workers.
+For everything else, the workers go first and the servers last.
+`scripts/k3s/versions-report.sh` still reports what is *available*.
 
 ## Layout
 
@@ -63,7 +80,7 @@ missed. `scripts/k3s/versions-report.sh` still reports what is *available*.
 | `inventory/group_vars/all.yml` | Fleet defaults, each with where it came from |
 | `inventory/host_vars/<node>.yml` | One node's hardware, quirks and every override, with the reason beside it |
 | `site.yml` | Reads the Node objects, starts the helper pods, runs the roles |
-| `roles/` | `base`, `hardening`, `storage_clients`, `earlyoom`, `networking`, `power`, `k3s_node`, `versions`, `watchdogs`, `laptop`, `host_files`, `cluster_labels`, `unmanaged` |
+| `roles/` | `base`, `hardening`, `storage_clients`, `earlyoom`, `networking`, `power`, `k3s_node`, `versions`, `watchdogs`, `laptop`, `host_files`, `cluster_labels`, `unmanaged`, `upgrade` |
 | `plugins/connection/nodehost.py` | The transport (below) |
 | `plugins/callback/drift.py` | Writes `drift-report.md` |
 
@@ -105,8 +122,8 @@ Everything `infra/node-configuration/apply.py` and
 
 Not here yet: `registries.yaml` (owned by `infra/registry/apply-node-config.py`),
 the host guard (`infra/host-containment`), battery charge caps (no node has a
-battery fitted), firmware settings (#330, #331, #333), and *performing* kernel,
-k3s or Tailscale upgrades (checked above; a rolling `serial: 1` upgrade is #397).
+battery fitted), firmware settings (#330, #331, #333), and a whole-fleet
+rolling upgrade (`--upgrade` is one node per run, on purpose).
 
 ## Transport
 

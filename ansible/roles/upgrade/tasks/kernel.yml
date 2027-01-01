@@ -1,0 +1,133 @@
+# The approved kernel (host_vars kernel_version) is installed with the same set
+# of packages the running one has, the node is drained and rebooted into it,
+# and it comes back Ready before it is uncordoned. A failure after the drain
+# leaves the node cordoned, as update.sh does.
+
+- name: The approved kernel is newer than the running one
+  ansible.builtin.shell: |
+    want={{ kernel_version | regex_replace('-[a-z]+$', '') | quote }}
+    have={{ versions.running | regex_replace('-[a-z]+$', '') | quote }}
+    dpkg --compare-versions "$want" gt "$have" || [ "$want" = "$have" ]
+  changed_when: false
+  failed_when: false
+  register: upgrade_kernel_newer
+
+- name: Refuse a kernel downgrade
+  ansible.builtin.fail:
+    msg: >-
+      inventory approves {{ kernel_version }}, older than the running {{ versions.running }}.
+      Boot an older kernel by hand (GRUB_DEFAULT), then update kernel_version.
+  when: upgrade_kernel_newer.rc != 0
+
+- name: The node recovers from a bad boot on its own (kernel.sh --protect)
+  ansible.builtin.shell: |
+    # Set in /etc/default/grub, and grub.cfg regenerated since (update-grub).
+    grep -Eq '^GRUB_RECORDFAIL_TIMEOUT=[0-9]+' /etc/default/grub &&
+    grep -Eq '^GRUB_CMDLINE_LINUX_DEFAULT=.*panic=[0-9]+' /etc/default/grub &&
+    [ ! /etc/default/grub -nt /boot/grub/grub.cfg ]
+  changed_when: false
+  failed_when: false
+  register: upgrade_kernel_protected
+
+- name: Refuse to reboot an unprotected node into a new kernel
+  ansible.builtin.fail:
+    msg: A bad boot would wait at the GRUB menu forever. Apply the base role (GRUB_RECORDFAIL_TIMEOUT, panic=) first.
+  when: upgrade_kernel_protected.rc != 0
+
+- name: Packages the running kernel has, renamed for the approved one
+  ansible.builtin.shell: |
+    dpkg-query -W -f='${Package} ${db:Status-Status}\n' '*-{{ versions.running }}' |
+      awk '$2 == "installed" {print $1}' |
+      sed 's/{{ versions.running | regex_escape }}$/{{ kernel_version }}/'
+  changed_when: false
+  register: upgrade_kernel_packages
+
+- name: Install kernel {{ kernel_version }}
+  ansible.builtin.apt:
+    name: "{{ upgrade_kernel_packages.stdout_lines }}"
+    update_cache: true
+    lock_timeout: 600
+  when: versions.installed is not contains(kernel_version)
+
+- name: Read /boot again
+  ansible.builtin.script: "{{ role_path }}/../versions/files/versions_probe.py"
+  args: {executable: /usr/bin/python3}
+  register: upgrade_kernel_probe
+  changed_when: false
+
+- name: The next boot runs the approved kernel
+  ansible.builtin.assert:
+    that: (upgrade_kernel_probe.stdout | from_json).next == kernel_version
+    fail_msg: >-
+      next boot would run {{ (upgrade_kernel_probe.stdout | from_json).next }}, not {{ kernel_version }}:
+      a newer kernel is installed. Remove it, or approve it instead. Nothing was rebooted.
+
+- name: Every node is Ready before this one goes down
+  ansible.builtin.command: kubectl get nodes -o json
+  delegate_to: localhost
+  changed_when: false
+  register: upgrade_nodes
+  failed_when: >-
+    (upgrade_nodes.stdout | from_json)['items']
+    | map(attribute='status.conditions') | map('selectattr', 'type', 'equalto', 'Ready')
+    | map('map', attribute='status') | map('first') | reject('equalto', 'True') | list | length > 0
+
+- name: Remember whether it was cordoned, and its boot ID
+  ansible.builtin.set_fact:
+    upgrade_was_cordoned: "{{ node_object.spec.unschedulable | default(false) }}"
+    upgrade_boot_id: >-
+      {{ ((upgrade_nodes.stdout | from_json)['items'] | selectattr('metadata.name', 'equalto', inventory_hostname)
+          | first).status.nodeInfo.bootID }}
+
+- name: Drain, reboot and verify
+  block:
+    - name: Drain (scripts/k3s/_common.sh drain_node, with its preflight)
+      ansible.builtin.command:
+        argv: [bash, -c, 'source "$1/scripts/k3s/_common.sh" && drain_node "$2"', drain, "{{ repo_root }}", "{{ inventory_hostname }}"]
+      delegate_to: localhost
+
+    - name: Reboot in 10 s, from a unit that outlives this connection
+      ansible.builtin.command: systemd-run --on-active=10 --unit=ansible-kernel-reboot --collect systemctl reboot
+
+    - name: Back with a new boot ID and Ready
+      ansible.builtin.command: kubectl get node {{ inventory_hostname }} -o json
+      delegate_to: localhost
+      changed_when: false
+      register: upgrade_node_after
+      retries: 120
+      delay: 10
+      until: >-
+        upgrade_node_after.rc == 0 and
+        (upgrade_node_after.stdout | from_json).status.nodeInfo.bootID != upgrade_boot_id and
+        ((upgrade_node_after.stdout | from_json).status.conditions | selectattr('type', 'equalto', 'Ready')
+          | map(attribute='status') | first) == 'True'
+
+    - name: Helper pod again (the reboot ended the old one)
+      ansible.builtin.command: onnode {{ inventory_hostname }} --via pod true
+      delegate_to: localhost
+      changed_when: false
+      retries: 6
+      delay: 10
+      register: upgrade_helper
+      until: upgrade_helper.rc == 0
+
+    - name: Reconnect
+      ansible.builtin.meta: reset_connection
+
+    - name: Running the approved kernel
+      ansible.builtin.command: uname -r
+      changed_when: false
+      register: upgrade_uname
+      failed_when: upgrade_uname.stdout != kernel_version
+
+    - name: Uncordon (it was schedulable before)
+      ansible.builtin.command: kubectl uncordon {{ inventory_hostname }}
+      delegate_to: localhost
+      when: not (upgrade_was_cordoned | bool)
+
+  rescue:
+    - name: Stop, cordoned
+      ansible.builtin.fail:
+        msg: >-
+          Kernel upgrade to {{ kernel_version }} stopped: {{ ansible_failed_result.msg | default(ansible_failed_result.stderr | default('')) }}.
+          {{ inventory_hostname }} stays cordoned; uncordon it once it is healthy.

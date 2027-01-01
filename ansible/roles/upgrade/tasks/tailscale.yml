@@ -1,0 +1,24 @@
+- name: Tailscale is an upgrade, not a downgrade
+  ansible.builtin.command: dpkg --compare-versions {{ tailscale_version | quote }} gt {{ versions.tailscale_package | quote }}
+  changed_when: false
+  failed_when: false
+  register: upgrade_ts_newer
+
+- name: Refuse a Tailscale downgrade
+  ansible.builtin.fail:
+    msg: "inventory has {{ tailscale_version }}, below the installed {{ versions.tailscale_package }}; downgrade by hand"
+  when: upgrade_ts_newer.rc != 0
+
+- name: Install tailscale={{ tailscale_version }}
+  ansible.builtin.apt:
+    name: "tailscale={{ tailscale_version }}"
+    update_cache: true
+    lock_timeout: 600
+
+- name: tailscaled is back up
+  ansible.builtin.command: tailscale status --json
+  register: upgrade_ts_status
+  changed_when: false
+  retries: 24
+  delay: 5
+  until: (upgrade_ts_status.stdout | default('{}') | from_json).BackendState | default('') == 'Running'

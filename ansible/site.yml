@@ -8,12 +8,15 @@
   tasks:
     - name: Check mode, or an apply of exactly one node (./apply.sh)
       ansible.builtin.assert:
-        that: >-
-          ansible_check_mode or
-          ((apply | default(false) | bool) and ansible_play_hosts_all | length == 1)
+        that:
+          - >-
+            ansible_check_mode or
+            ((apply | default(false) | bool) and ansible_play_hosts_all | length == 1)
+          - not (upgrade | default(false) | bool) or not ansible_check_mode
         fail_msg: >-
-          Run ./check.sh (any nodes, changes nothing) or ./apply.sh <node> (one node).
-          This run had {{ ansible_play_hosts_all | length }} hosts and no -e apply=true.
+          Run ./check.sh (any nodes, changes nothing) or ./apply.sh <node> [--upgrade]
+          (one node). This run had {{ ansible_play_hosts_all | length }} hosts,
+          apply={{ apply | default(false) }}, upgrade={{ upgrade | default(false) }}.
       run_once: true
 
     - name: Read the Node objects
@@ -71,3 +74,6 @@
     - host_files
     - cluster_labels
     - unmanaged
+    # Last: it can restart k3s and reboot the node. ./apply.sh <node> --upgrade.
+    - role: upgrade
+      when: (upgrade | default(false) | bool) and not ansible_check_mode
