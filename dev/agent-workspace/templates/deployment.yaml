@@ -672,6 +672,60 @@ spec:
           resources:
             {{- toYaml .Values.resources.janitor | nindent 12 }}
         {{- end }}
+        {{- if .Values.providerDrift.enabled }}
+        # Daily provider IaC drift check (provider-drift/provider-drift.sh):
+        # re-plans the OpenTofu stacks and opens/updates/closes one `drift`
+        # issue. Here because the encrypted state, tofu, the 1Password
+        # credentials and gh's login are all on this pod's home PVC. It never
+        # applies.
+        - name: provider-drift
+          image: "{{ .Values.image.repository }}:{{ .Values.image.tag }}"
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: {{ .Values.security.readOnlyRootFilesystem }}
+            capabilities:
+              drop: ["ALL"]
+          command: ["bash", "/etc/claude-workspace-provider-drift/provider-drift.sh"]
+          env:
+            - name: HOME
+              value: /home/node
+            - name: PYTHONDONTWRITEBYTECODE
+              value: "1"
+            - name: PROVIDER_DRIFT_AT_UTC
+              value: {{ .Values.providerDrift.atUTC | quote }}
+            {{- if .Values.persistence.scratch.enabled }}
+            - name: WORKSPACE_SCRATCH
+              value: {{ .Values.persistence.scratch.mountPath | quote }}
+            {{- end }}
+            {{- if .Values.secrets.onePassword.enabled }}
+            - name: OP_ACCOUNT_FILE
+              value: /var/run/op-credentials/op-account
+            - name: OP_SECRET_KEY_FILE
+              value: /var/run/op-credentials/op-secret-key
+            - name: OP_PASSWORD_FILE
+              value: /var/run/op-credentials/op-password
+            {{- end }}
+          volumeMounts:
+            - name: home
+              mountPath: /home/node
+            {{- if .Values.persistence.scratch.enabled }}
+            - name: scratch
+              mountPath: {{ .Values.persistence.scratch.mountPath }}
+            {{- end }}
+            - name: tmp
+              mountPath: /tmp
+            {{- if .Values.secrets.onePassword.enabled }}
+            - name: op-credentials
+              mountPath: /var/run/op-credentials
+              readOnly: true
+            {{- end }}
+            - name: provider-drift
+              mountPath: /etc/claude-workspace-provider-drift
+              readOnly: true
+          resources:
+            {{- toYaml .Values.resources.providerDrift | nindent 12 }}
+        {{- end }}
         {{- if .Values.journal.enabled }}
         # Journal viewer: a read-only HTTP view of the trading journal checkout
         # on the shared $HOME PVC (values `journal.dir`). Its own duckdns host,
@@ -1064,6 +1118,12 @@ spec:
         - name: janitor
           configMap:
             name: {{ include "claude-workspace.fullname" . }}-janitor
+            defaultMode: 0555
+        {{- end }}
+        {{- if .Values.providerDrift.enabled }}
+        - name: provider-drift
+          configMap:
+            name: {{ include "claude-workspace.fullname" . }}-provider-drift
             defaultMode: 0555
         {{- end }}
         # Shared node-backed scratch space for sockets, caches and build files.

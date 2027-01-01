@@ -1,0 +1,13 @@
+{{- if .Values.providerDrift.enabled }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "claude-workspace.fullname" . }}-provider-drift
+  labels:
+    {{- include "claude-workspace.labels" . | nindent 4 }}
+data:
+  # Shipped from the chart like the janitor. It only schedules: what it runs
+  # (infra/provider-iac/drift.py) comes from origin/main at run time.
+  provider-drift.sh: |
+    {{- .Files.Get "provider-drift/provider-drift.sh" | nindent 4 }}
+{{- end }}

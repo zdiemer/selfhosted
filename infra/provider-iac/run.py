@@ -97,10 +97,29 @@ def vault_read(reference):
     return result.stdout.strip()
 
 
+def parse_drift(lines):
+    """Addresses and actions only, from `tofu plan -json`: never attribute values."""
+    changes, drifted, errors = [], [], []
+    for line in lines.splitlines():
+        try:
+            message = json.loads(line)
+        except ValueError:
+            continue
+        kind = message.get('type')
+        if kind in ['planned_change', 'resource_drift']:
+            change = message.get('change', {})
+            entry = {'address': change.get('resource', {}).get('addr', '?'), 'action': change.get('action', '?')}
+            (changes if kind == 'planned_change' else drifted).append(entry)
+        elif kind == 'diagnostic' and message.get('diagnostic', {}).get('severity') == 'error':
+            # The summary only: a detail can quote configuration or a response body.
+            errors.append(' '.join(message['diagnostic'].get('summary', 'error').split())[:160])
+    return {'changes': changes, 'drift': drifted, 'errors': errors}
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('stack', choices=PROVIDERS)
-    parser.add_argument('action', choices=['validate', 'plan', 'adopt', 'apply'])
+    parser.add_argument('action', choices=['validate', 'plan', 'adopt', 'apply', 'drift'])
     parser.add_argument('--vars', type=Path)
     parser.add_argument('--credential-ref')
     parser.add_argument('--state-key-ref', default='op://homelab/provider-iac-state/passphrase')
@@ -143,9 +162,26 @@ def main():
             run('init', '-backend=false', '-input=false', '-lockfile=readonly')
             run('validate')
             return
+        # Quiet for drift, whose stdout is one JSON report.
         run('init', '-input=false', '-lockfile=readonly', '-reconfigure',
-            '-backend-config=path=' + str(state_dir / 'terraform.tfstate'))
+            '-backend-config=path=' + str(state_dir / 'terraform.tfstate'), capture=args.action == 'drift')
         plan = state_dir / 'reviewed.tfplan'
+        if args.action == 'drift':
+            # Unattended re-plan: no -out, so it leaves nothing that could be applied,
+            # and it never touches a plan an operator saved for review.
+            if not args.vars or not args.vars.is_file():
+                raise ValueError('--vars must name reviewed, explicit inventory inputs')
+            result = subprocess.run([args.tofu, '-chdir=' + str(ROOT / args.stack), 'plan', '-input=false',
+                                     '-lock-timeout=30s', '-json', '-detailed-exitcode',
+                                     '-var-file=' + str(args.vars.resolve())],
+                                    env=env, text=True, capture_output=True)
+            report = parse_drift(result.stdout)
+            report['stack'] = args.stack
+            report['status'] = {0: 'clean', 2: 'changes'}.get(result.returncode, 'error')
+            if report['status'] == 'error' and not report['errors']:
+                report['errors'] = ['tofu plan exited ' + str(result.returncode)]
+            print(json.dumps(report))
+            return {'clean': 0, 'changes': 2}.get(report['status'], 1)
         if args.action in ['plan', 'adopt']:
             # Never leave an earlier plan available after a failed new plan.
             plan.unlink(missing_ok=True)
@@ -176,7 +212,7 @@ def main():
 
 if __name__ == '__main__':
     try:
-        main()
+        sys.exit(main())
     except (ValueError, OSError, subprocess.CalledProcessError) as error:
         # Do not print captured provider responses, command environments or tokens.
         print('provider-iac: ' + (str(error) if isinstance(error, ValueError) else type(error).__name__), file=sys.stderr)

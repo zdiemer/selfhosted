@@ -25,6 +25,7 @@ jobs:
       - run: python3 -m unittest discover -s infra/host-containment -v
       - run: python3 -m unittest discover -s infra/cluster-status/tests -v
       - run: python3 -m unittest discover -s infra/k8up/recovery/tests -v
+      - run: python3 -m unittest discover -s infra/provider-iac/tests -v
       - run: python3 -m unittest discover -s infra/traefik/tests -v
       - run: python3 -m unittest discover -s infra/whatnow-droplet/tests -v
       - run: python3 -m unittest discover -s media/arr/tests -v
