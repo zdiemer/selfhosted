@@ -79,9 +79,14 @@ SETUP_ERRORS = (b'error sending request', b'proxy error', b'unable to upgrade co
                 b'502 Bad Gateway', b'connection reset by peer', b'broken pipe',
                 b'websocket: close 1006', b'unexpected EOF',
                 # kubectl could not reach the API server at all, so nothing started.
-                b'connect: connection refused', b'i/o timeout', b'TLS handshake timeout')
+                b'connect: connection refused', b'i/o timeout', b'TLS handshake timeout',
+                # The API server answered but could not serve yet: an etcd leader
+                # election or a k3s restart on a server (#544).
+                b'apiserver not ready', b'currently unable to handle the request')
 TMPDIR_MKDIR = '&& mkdir "` echo '
-RETRIES = 3
+# Waits 2, 4, 6, 8 and 10 s between attempts: 30 s, long enough for etcd to
+# elect a leader and a restarted k3s to serve again.
+RETRIES = 6
 
 
 class Connection(Kubectl):

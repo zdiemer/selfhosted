@@ -164,3 +164,27 @@ class RoleFiles(unittest.TestCase):
                                             .replace('"{{ k3s_service }}"', '{{ k3s_service }}'))
                         with self.subTest(role=role, dest=dest):
                             self.assertIn(d, listed, f'{role}: add {d} to "Directories this role writes into"')
+
+
+class NodehostRetries(unittest.TestCase):
+    """The stderr kubectl prints when an exec never started must be retried."""
+
+    # Seen in real runs: #541 (connection refused during the #424 restarts),
+    # #544 (the 503 during the 19:17 etcd election on 2026-12-31).
+    SEEN = [
+        b'error: error sending request: Post "https://10.43.0.1:443/api/v1/...": '
+        b'dial tcp 10.43.0.1:443: connect: connection refused',
+        b'E0101 03:17:17.795008  165489 memcache.go:265] "Unhandled Error" '
+        b'err="couldn\'t get current server API group list: the server is currently '
+        b'unable to handle the request"\nError from server (ServiceUnavailable): apiserver not ready',
+        b'error: Internal error occurred: error sending request: websocket: close 1006 (abnormal closure): unexpected EOF',
+    ]
+
+    def test_setup_errors_cover_seen_failures(self):
+        import ast
+        src = (ANSIBLE / 'plugins/connection/nodehost.py').read_text()
+        tree = ast.parse(src)
+        errors = next(ast.literal_eval(n.value) for n in tree.body
+                      if isinstance(n, ast.Assign) and n.targets[0].id == 'SETUP_ERRORS')
+        for err in self.SEEN:
+            self.assertTrue(any(e in err for e in errors), err)
