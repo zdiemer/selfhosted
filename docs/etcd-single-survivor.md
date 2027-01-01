@@ -163,9 +163,9 @@ Ready. Then `wake-cluster unhold` both.
   2027-01-01: every agent lists three), so they find whichever server is up.
   Their `K3S_URL` is whatever server they first joined through (zachd-ubuntu's
   tailnet or LAN IP, or -3 for ubuntu-4). It only matters if that cache is
-  lost. A **new** agent joins through a server you pick in `join-cluster.sh`,
-  so any live server works. `/etc/hosts` on agents also carries `k3s-api` (all
-  three servers), should an agent ever need a URL that fails over.
+  lost. A **new** agent joins with `K3S_URL=https://k3s-api:6443`
+  (`ansible/join.sh`, #397), and `/etc/hosts` on every agent carries `k3s-api`
+  for all three servers, so any live server works.
 - A server that came back on a **different IP** breaks etcd, its `node-ip` pin,
   `k3s-api` and the agents' cached list. The eero reservations (#168) prevent
   it; otherwise see

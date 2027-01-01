@@ -16,8 +16,10 @@
   block:
     - name: Profile script
       ansible.builtin.template: {src: selfhosted-power-profile.j2, dest: /usr/local/sbin/selfhosted-power-profile, mode: '0755'}
+      register: power_script
     - name: Profile unit
       ansible.builtin.copy: {src: selfhosted-power-profile.service, dest: /etc/systemd/system/selfhosted-power-profile.service, mode: '0644'}
+      register: power_unit
     - name: Profile applies at boot
       ansible.builtin.systemd_service: {name: selfhosted-power-profile.service, enabled: true}
   notify: daemon-reload
@@ -25,6 +27,7 @@
 - name: No profile, so no profile files
   ansible.builtin.file: {path: "{{ item }}", state: absent}
   loop: [/usr/local/sbin/selfhosted-power-profile, /etc/systemd/system/selfhosted-power-profile.service]
+  register: power_removed
   when: power_profile is none
 
 - name: cpufrequtils' boot-time governor
@@ -39,10 +42,30 @@
   ansible.builtin.file: {path: /etc/default/cpufrequtils, state: absent}
   when: cpufrequtils_governor is none
 
-- name: Live values match the profile (power_profile.py's own verification)
+- name: Read the live power state (power_profile.py's own verification)
   ansible.builtin.command:
     cmd: python3 - {{ power_profile | default({}, true) | to_json | quote }}
     stdin: "{{ lookup('file', 'power_live.py') }}"
   register: power_live
   check_mode: false
-  changed_when: power_live.stdout | length > 0
+  changed_when: false
+
+- name: Live values match the profile
+  ansible.builtin.debug: {msg: "{{ power_live.stdout_lines }}"}
+  changed_when: true
+  when: ansible_check_mode and power_live.stdout | length > 0
+
+# power_profile.py does what the unit alone can't: thermald off (with a
+# marker) before the limits go on, or back on when a profile drops it, then
+# the live values, verified. Without an argument it removes a profile and
+# restores thermald from that marker.
+- name: Apply the profile now (power_profile.py)
+  ansible.builtin.command:
+    argv: "{{ ['python3', '-c', lookup('file', repo_root ~ '/infra/node-configuration/power_profile.py')]
+              + ([power_profile | to_json] if power_profile is not none else []) }}"
+  register: power_apply
+  when: >-
+    not ansible_check_mode and (
+      (power_profile is not none and (power_script is changed or power_unit is changed or power_live.stdout | length > 0)) or
+      (power_profile is none and power_removed is changed))
+  failed_when: power_apply.rc != 0 or 'FAILED' in power_apply.stdout
