@@ -1,6 +1,13 @@
 # Talaria PostgreSQL automatic failover (CloudNativePG)
 
-Status: design agreed 2026-12-24. Not started. Nothing is installed.
+Status: design agreed 2026-12-24. Step 0 is done: the CloudNativePG 1.31.0
+operator runs in `cnpg-system` (#221) and the local-storage option was tested
+(#222). Nothing past it exists yet: no `Cluster`, no `talaria-db-local`
+StorageClass or pool PVs, and the hand-built primary and standby still run.
+Seeding uses logical replication at C.UTF-8, not a physical clone (musl→glibc
+collation). Some facts below have moved since: #294 put the weekly k8up dump on
+the standby, ubuntu-5's memory is nearly all requested (#382), and its root
+NVMe is saturated (zdiemer/talaria#567). Tracked in #450.
 
 ## Why
 
