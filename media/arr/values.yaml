@@ -192,7 +192,7 @@ recyclarr:
 audioDefaults:
   enabled: true
   image: registry.zachd.duckdns.org/zdiemer/arr-audio-defaults
-  tag: "0.1.3"
+  tag: "0.1.4"
   # Hourly: an import plays with the wrong track for at most an hour, and a
   # run that finds nothing reads only multi-language files' headers.
   schedule: "17 * * * *"
@@ -205,7 +205,7 @@ audioDefaults:
 bazarr:
   enabled: true
   image: lscr.io/linuxserver/bazarr
-  tag: "1.6.2"
+  tag: "1.6.3"
   port: 6767
   host: bazarr.zachd.duckdns.org
   configSize: 2Gi
@@ -228,7 +228,7 @@ backlogSearch:
 
 qbittorrent:
   image: lscr.io/linuxserver/qbittorrent
-  tag: "5.3.0"
+  tag: "5.3.2"
   port: 8080
   host: qbit.zachd.duckdns.org
   configSize: 2Gi
@@ -242,7 +242,7 @@ qbittorrent:
 # the egress inventory as one opaque VPN flow, which is the correct shape.
 gluetun:
   image: qmcgaw/gluetun
-  tag: "v3.41.3"
+  tag: "v3.41.4"
   # PIA is OpenVPN-only in gluetun (its WireGuard needs a manual token dance
   # and loses port forwarding). Credentials in values.local.yaml.
   provider: private internet access

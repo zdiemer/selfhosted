@@ -8,7 +8,7 @@ image:
   # 2026-11-21: nothing here needs to be public, and the build pod has no GHCR
   # write token.
   repository: registry.zachd.duckdns.org/zdiemer/laundry
-  tag: "v1"
+  tag: "v2"
   # Static tags, so the node must re-pull to see a rebuilt v1. IfNotPresent
   # would serve a stale layer forever.
   pullPolicy: Always
