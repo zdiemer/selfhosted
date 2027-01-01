@@ -20,25 +20,35 @@ Cloudflare). It needs nothing on the eero and nothing per device.
    tailnet's DNS on 2026-11-08.
 1. `./upgrade.sh` and wait for it to pass. It only creates the :53
    LoadBalancer after the pods are Ready.
-2. Only then, Tailscale admin console → **DNS**:
+2. Only then, the tailnet's DNS. It is code: `tailscale_dns_configuration`
+   in [`infra/provider-iac/tailscale/main.tf`](../provider-iac/tailscale/main.tf)
+   lists the two nameservers and turns **Override local DNS** on:
 
-   - **Global nameservers → Add nameserver → Custom**, twice:
    - `100.71.229.116` (zachd-ubuntu-3)
    - `100.80.231.119` (zachd-ubuntu-5)
-   - Enable **Override local DNS**.
+
+   Set `dns_via_adguard = true` there, then `provider.sh tailscale plan` and
+   `apply` (see the provider-iac README). It has been on since 2026-11 and was
+   imported unchanged on 2027-01-01. The daily provider drift check reports a
+   console edit.
 
 MagicDNS keeps answering `*.ts.net` first; everything else goes to these
 addresses. Two control-plane nodes are listed so that losing one doesn't take
 DNS down. Any node address works, because klipper-lb forwards :53 from every
-node to whichever replica is up. If you change the pair, also change
-`CHECK_NODES` in `upgrade.sh`.
+node to whichever replica is up. If you change the pair, change
+`adguard_nameservers` in that file and `CHECK_NODES` in `upgrade.sh` together;
+a provider-iac test fails when they differ.
 
 Do **not** add a public resolver (1.1.1.1) as a third entry "for safety".
 Clients spread queries across all listed nameservers, so ads would leak
 through on a share of lookups.
 
-**Rollback:** remove the two nameservers in the console. Clients fall back to
-their local DNS immediately. Nothing in the cluster needs undoing.
+**Rollback:** set `dns_via_adguard = false` in
+`infra/provider-iac/tailscale/main.tf`, then plan and apply. That removes both
+nameservers and the override. Clients fall back to their local DNS immediately.
+Nothing in the cluster needs undoing. In an emergency, removing the two
+nameservers in the console does the same, and the next drift check reports it
+until the file matches.
 
 ## Why it's built this way
 
