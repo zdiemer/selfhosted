@@ -1,7 +1,8 @@
 # Node RAM and storage upgrades
 
 Status: bought, nothing installed yet: RAM for ubuntu-3 (RAM upgrade 1) and
-ubuntu-1 (RAM upgrade 4), and ubuntu-1's NVMe (storage upgrade 1). Measured
+ubuntu-1 (RAM upgrade 4), ubuntu-1's NVMe (storage upgrade 1) and ubuntu-5's
+NVMe (storage upgrade 2). Measured
 read-only on 2026-12-26 with DMI tables, `lsblk`, `df`, `kubectl top` and pod
 memory requests. Node names omit the `zachd-ubuntu`
 prefix; "base" means `zachd-ubuntu` itself.
@@ -193,6 +194,20 @@ without paging. Losing a disk pages (`sh-nas-pool-degraded`).
 2. **ubuntu-5: a second NVMe, about 2 TB, in a free M.2 slot.** For VM and
    scratch disks that don't belong on the NAS, and to keep the root disk out of
    the way of guest writes.
+
+   **Bought 2027-01-02 on Mercari: SanDisk Optimus GX 7100 2 TB** (M.2 2280,
+   PCIe 4.0 x4, TLC, no DRAM cache; the SanDisk-branded WD_BLACK SN7100),
+   $331.71, listed as new. Retail was about $370 at the time.
+   - Chosen over the cheapest 2 TB drives (Kingston NV3, about $280) for better
+     sustained writes and endurance, since guest disks write for long
+     stretches.
+   - Mercari's window to report a problem is a few days after delivery. On
+     arrival, connect it right away and check `smartctl -a`: power-on hours and
+     data units written should be near zero. Check the serial on SanDisk's
+     warranty page. A used drive sold as new goes back.
+   - Install it in the same visit as any ubuntu-5 RAM work (RAM upgrade 3) or
+     the GPU ([PR #217](https://github.com/zdiemer/selfhosted/pull/217)) if
+     those are close, so the node and `win11` go down once.
 3. **ubuntu-4 (and ubuntu-5, if the pilot goes ahead): an empty NVMe as a raw
    device for the distributed storage pilot.** That plan found that Rook/Ceph
    needs raw devices, and that getting them from existing ext4 means
