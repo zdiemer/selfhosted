@@ -18,7 +18,7 @@ webdav:
     # templates/webdav-config.yaml.
     # renovate: datasource=docker depName=ghcr.io/hacdias/webdav
     repository: ghcr.io/hacdias/webdav
-    tag: "v5.18.1"
+    tag: "v6.0.3"
     pullPolicy: IfNotPresent
   # hacdias' default. bytemark served on 80; the Service still publishes
   # service.port, so nothing outside this chart needs to know.
