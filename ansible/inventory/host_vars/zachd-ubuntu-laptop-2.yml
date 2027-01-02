@@ -29,5 +29,10 @@ vm_max_map_count: 1048576   # raised by hand; apply.py keeps a larger value
 
 k3s_resolv_conf: true
 
+# VS Code, installed by hand with Microsoft's apt repo; removed 2027-01-02 (#566).
+host_absent_packages: [code]
+
 retire_files:
+  - /etc/apt/sources.list.d/vscode.sources   # code's apt repo, gone with it
+  - /usr/share/keyrings/microsoft.gpg
   - /etc/sysctl.d/99-talaria-swap.conf   # vm.swappiness=10, now vm_swappiness above

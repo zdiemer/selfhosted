@@ -41,3 +41,5 @@ host_files:
 
 retire_files:
   - /etc/sysctl.d/99-zram-swappiness.conf   # vm.swappiness=180, now vm_swappiness above
+
+host_absent_packages: [git]   # hand-installed leftover, removed 2027-01-02 (#566)

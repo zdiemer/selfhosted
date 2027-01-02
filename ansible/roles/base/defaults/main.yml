@@ -18,7 +18,63 @@ base_packages:
   - conntrack
   - unattended-upgrades
   - earlyoom
-base_absent_packages: [snapd]
+# Purged on apply (#566), but only when apt's simulation removes nothing else:
+# a package some other package depends on is reported, never taken with it.
+# localepurge, wbritish, fio, stress-ng, lm-sensors: hand-installed leftovers,
+# removed 2027-01-02. cpufrequtils is added below on nodes that don't pin a
+# governor with it (cpufrequtils_governor).
+base_absent_packages: [snapd, localepurge, wbritish, fio, stress-ng, lm-sensors]
+# Packages apt marks as manually installed that the Ubuntu install leaves on
+# every node. With base_packages, the laptop set, host_packages and the
+# packages other roles own, they are the whole declared set: anything else
+# marked manual is drift (#566). fnmatch patterns are allowed.
+base_image_packages:
+  # The desktop-minimal install image (every node's autoinstall source).
+  - bsdutils
+  - curl
+  - dash
+  - diffutils
+  - efibootmgr
+  - findutils
+  - grep
+  - grub-efi-amd64
+  - grub-efi-amd64-signed
+  - gzip
+  - hostname
+  - ibus-table-*
+  - init
+  - language-pack-*
+  - libchewing3
+  - libchewing3-data
+  - libm17n-0
+  - libmarisa0
+  - libopencc-data
+  - libopencc1.1
+  - libotf1
+  - libpinyin-data
+  - libpinyin15
+  - linux-firmware
+  - linux-firmware-*
+  - login
+  - m17n-db
+  - ncurses-base
+  - ncurses-bin
+  - network-manager
+  - network-manager-*
+  - python3-netifaces
+  - shim-signed
+  - ubuntu-desktop-minimal
+  - ubuntu-minimal
+  - ubuntu-standard
+  - ubuntu-wallpapers
+  # Owned by other roles: the kernel meta-package (upgrade) and Tailscale (versions).
+  - linux-generic-hwe-*
+  - tailscale
+  - tailscale-archive-keyring
+# The laptops group, beyond the laptop role's tlp.
+base_laptop_packages:
+  - tlp
+  - smbios-utils   # Dell's smbios-battery-ctl; present on all three, used by hand
 base_disabled_services:
   - cups.service
   - cups-browsed.service

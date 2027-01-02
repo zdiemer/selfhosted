@@ -73,6 +73,24 @@ class Inventory(unittest.TestCase):
                 if v['swap']['kind'] == 'file':
                     self.assertIn('path', v['swap'])
 
+    def test_package_lists_are_well_formed(self):
+        base = yaml.safe_load((ANSIBLE / 'roles/base/defaults/main.yml').read_text())
+        sys.path.insert(0, str(ANSIBLE / 'roles/base/filter_plugins'))
+        from packages import undeclared_packages
+        self.assertEqual(undeclared_packages(['linux-firmware-realtek', 'language-pack-en', 'zsh'],
+                                             ['linux-firmware-*', 'language-pack-*']), ['zsh'])
+        fleet_want = set(base['base_packages'])
+        fleet_absent = set(base['base_absent_packages'])
+        self.assertFalse(fleet_want & fleet_absent)
+        for name in group('k3s'):
+            v = host_vars(name)
+            with self.subTest(name):
+                for key in ('host_packages', 'host_absent_packages'):
+                    self.assertTrue(all(isinstance(p, str) and p for p in v[key]), key)
+                self.assertFalse(set(v['host_packages']) & set(v['host_absent_packages']))
+                self.assertFalse(set(v['host_packages']) & fleet_absent, 'a host package the fleet purges')
+                self.assertFalse(set(v['host_absent_packages']) & fleet_want, 'purging a base package')
+
     def test_data_mounts_are_well_formed(self):
         import re
         for name in group('k3s'):

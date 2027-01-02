@@ -72,6 +72,14 @@ k3s_resolv_conf: false
 # server never tries to bootstrap from its own half-started listener.
 k3s_api_name: k3s-api
 
+# --- Packages (#566) -------------------------------------------------------
+# Extras one node needs beyond roles/base/defaults (base_packages,
+# base_image_packages, base_laptop_packages), each with its reason. Anything
+# else apt marks manual shows as drift; host_absent_packages are purged on
+# apply, when nothing depends on them.
+host_packages: []
+host_absent_packages: []
+
 # --- Data disks (#566) ----------------------------------------------------
 # Local disks beyond root, one entry each (roles/data_mounts):
 #   - {path, uuid, fstype, opts, passno?, required_by?}

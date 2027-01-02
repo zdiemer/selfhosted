@@ -36,5 +36,8 @@ host_files:
   # Apport used ~6 GiB on this 8 GiB host processing one crash (2026-09-24).
   - {path: /etc/sysctl.d/90-no-host-coredumps.conf, src: scripts/k3s/node-configs/zachd-ubuntu-laptop-6/90-no-host-coredumps.conf}
 
+# thermald runs here (Intel; its power profile leaves it on). Elsewhere it is a dependency.
+host_packages: [thermald]
+
 retire_files:
   - /etc/sysctl.d/99-talaria-swap.conf   # vm.swappiness=10, now vm_swappiness above
