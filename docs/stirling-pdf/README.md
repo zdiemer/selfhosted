@@ -59,3 +59,18 @@ settings and signing keys; retain the PVC for recovery.
 
 See [upstream configuration](https://docs.stirlingpdf.com/Configuration/) for
 settings beyond the chart's options.
+
+### Major upgrades and rollback
+
+Stirling upgrades its embedded database and `settings.yml` in place on the
+first start of a new major. An older image must not be started against a
+`/configs` that a newer one has already upgraded, so a major upgrade (2.x → 3.x
+was the first) starts with a backup of the volume:
+
+```bash
+kubectl -n docs exec deploy/stirling -- sh -c \
+  'cd / && tar czf /configs/backup/pre-upgrade-$(date -u +%Y%m%dT%H%MZ).tgz --exclude="configs/backup/pre-*" configs'
+```
+
+Rolling back means restoring that tarball into `/configs`, then starting the
+old tag. The 2.14.3 → 3.6.3 backup is `/configs/backup/pre-3x-2.14.3-20270102T1018Z.tgz`.

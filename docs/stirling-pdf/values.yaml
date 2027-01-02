@@ -2,8 +2,8 @@ image:
   repository: docker.io/stirlingtools/stirling-pdf
   # The `-fat` variant bundles LibreOffice, qpdf, Ghostscript, Calibre, and the
   # full Tesseract language set, so the Office<->PDF conversion and OCR tools
-  # actually work. Drop the suffix (`:2.11.0`) for the slim image if you only
-  # need the pure-PDF tools and want a smaller pull. `:2.11.0-ultra-lite` is the
+  # actually work. Drop the suffix (`:3.6.3`) for the slim image if you only
+  # need the pure-PDF tools and want a smaller pull. `:3.6.3-ultra-lite` is the
   # minimal build (no conversion, no login).
   tag: "3.6.3-fat"
   pullPolicy: IfNotPresent
@@ -58,6 +58,9 @@ stirling:
   # a patch ships. We render no URLs to PDF here, so nothing legitimate is lost.
   extraEnv:
     ENDPOINTS_TOREMOVE: "url-to-pdf"
+    # 3.x turned the "new version available" banner on by default. Renovate
+    # owns upgrades here, so keep it off.
+    SYSTEM_SHOWUPDATE: "false"
 
 persistence:
   # /configs holds settings.yml, custom pipelines, generated JWT/signing keys,
