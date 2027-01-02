@@ -1,0 +1,104 @@
+# Local data disks (#566): the fstab line, the mount, and the units that must
+# not start on the bare mountpoint. A re-imaged node gets all three back from
+# host_vars data_mounts. A missing or replaced disk shows as drift here, rather
+# than as a pod that started on an empty directory.
+
+- name: Read the fstab's local filesystems
+  # Root, the ESP and swap (roles/base) aren't data disks; network filesystems
+  # (the workstation's CIFS share) aren't disks at all.
+  ansible.builtin.command: >-
+    awk '$0 !~ /^[[:space:]]*(#|$)/ && $3 !~ /^(swap|cifs|smb3|nfs|nfs4)$/ {print $2}' /etc/fstab
+  register: dm_fstab
+  check_mode: false
+  changed_when: false
+
+- name: Every local filesystem in the fstab is declared
+  vars:
+    undeclared: "{{ dm_fstab.stdout_lines | difference(['/', '/boot/efi'] + data_mounts | map(attribute='path') | list) }}"
+  ansible.builtin.debug:
+    msg: "fstab mounts {{ undeclared }}, which host_vars data_mounts doesn't declare"
+  changed_when: true
+  when: undeclared | length > 0
+
+- name: Find each data disk by UUID
+  ansible.builtin.command: findfs UUID={{ item.uuid }}
+  loop: "{{ data_mounts }}"
+  loop_control: {label: "{{ item.path }}"}
+  register: dm_disk
+  check_mode: false
+  changed_when: false
+  failed_when: false
+
+- name: Each data disk is attached
+  ansible.builtin.debug:
+    msg: "no disk with UUID {{ item.item.uuid }} for {{ item.item.path }}; the node is running without it"
+  loop: "{{ dm_disk.results }}"
+  loop_control: {label: "{{ item.item.path }}"}
+  changed_when: true
+  when: item.rc != 0
+
+# Only a disk that is present gets mounted. A missing one still gets its fstab
+# line (nofail keeps the node booting), and the task above reports it.
+- name: The fstab line, and the mount
+  ansible.posix.mount:
+    path: "{{ item.item.path }}"
+    src: UUID={{ item.item.uuid }}
+    fstype: "{{ item.item.fstype }}"
+    opts: "{{ item.item.opts }}"
+    dump: '0'
+    passno: "{{ item.item.passno | default('2') }}"
+    state: "{{ 'mounted' if item.rc == 0 else 'present' }}"
+  loop: "{{ dm_disk.results }}"
+  loop_control: {label: "{{ item.item.path }}"}
+
+- name: Read what is mounted at each path
+  ansible.builtin.command: findmnt -n -o UUID --mountpoint {{ item.path }}
+  loop: "{{ data_mounts }}"
+  loop_control: {label: "{{ item.path }}"}
+  register: dm_mounted
+  check_mode: false
+  changed_when: false
+  failed_when: false
+
+- name: Each path holds its own disk
+  ansible.builtin.debug:
+    msg: "{{ item.item.path }} has {{ item.stdout or 'nothing' }} mounted, not UUID {{ item.item.uuid }}"
+  loop: "{{ dm_mounted.results }}"
+  loop_control: {label: "{{ item.item.path }}"}
+  changed_when: true
+  when: item.stdout != item.item.uuid
+
+# unit -> the paths it requires, from every mount's required_by.
+- name: Units that need a data disk
+  ansible.builtin.set_fact:
+    dm_units: >-
+      {%- set units = {} -%}
+      {%- for m in data_mounts -%}
+        {%- for u in m.required_by | default([]) -%}
+          {%- set _ = units.update({u: units.get(u, []) + [m.path]}) -%}
+        {%- endfor -%}
+      {%- endfor -%}
+      {{ units }}
+
+- name: Directories the drop-ins go into
+  ansible.builtin.file: {path: "/etc/systemd/system/{{ item }}.service.d", state: directory}
+  loop: "{{ dm_units.keys() | list }}"
+
+- name: Those units never start on a bare mountpoint
+  ansible.builtin.copy:
+    dest: /etc/systemd/system/{{ item.key }}.service.d/10-wait-for-storage.conf
+    content: |
+      # ansible/roles/data_mounts, from host_vars data_mounts (#566). Without it,
+      # {{ item.key }} can start before the disk is mounted and see an empty directory.
+      [Unit]
+      RequiresMountsFor={{ item.value | join(' ') }}
+    mode: '0644'
+  loop: "{{ dm_units | dict2items }}"
+  loop_control: {label: "{{ item.key }}"}
+  notify: daemon-reload
+
+- name: Record what this role manages
+  ansible.builtin.set_fact:
+    managed_paths: >-
+      {{ managed_paths | default([])
+         + dm_units.keys() | map('regex_replace', '^(.*)$', '/etc/systemd/system/\1.service.d/10-wait-for-storage.conf') | list }}

@@ -25,20 +25,16 @@ kubelet_args:
 # acpi-cpufreq: `powersave` here means minimum clocks, so the dynamic one is schedutil.
 power_profile: {governor: schedutil}
 
-host_files:
-  # Two drop-ins with the same RequiresMountsFor; one is enough (phase 2).
-  - path: /etc/systemd/system/k3s-agent.service.d/10-wait-for-storage.conf
-    content: |
-      # The local-path PV root lives on a separate disk (/dev/sdb1). Without this,
-      # k3s-agent can start before that mount lands and the kubelet sees an empty
-      # storage dir -- PVs fail to mount (or worse, get recreated empty).
-      [Unit]
-      RequiresMountsFor=/var/lib/rancher/k3s/storage
-  - path: /etc/systemd/system/k3s-agent.service.d/storage-mount.conf
-    content: |
-      [Unit]
-      # Never start the kubelet on a bare storage dir: local-path PVs (Postgres, ES) live on this mount.
-      RequiresMountsFor=/var/lib/rancher/k3s/storage
+# /dev/sdb1, 229 GB: this node's local-path PV root. k3s-agent must not start
+# without it: on the bare directory the kubelet would find the volumes empty,
+# and the provisioner would make new empty ones.
+data_mounts:
+  - path: /var/lib/rancher/k3s/storage
+    uuid: dc1f61c0-46c5-4936-8198-566f4f01a3b4
+    fstype: ext4
+    opts: noatime,nofail
+    required_by: [k3s-agent]
 
 retire_files:
+  - /etc/systemd/system/k3s-agent.service.d/storage-mount.conf   # a duplicate of data_mounts' drop-in
   - /etc/sysctl.d/99-talaria-swap.conf   # vm.swappiness=10, now vm_swappiness above

@@ -93,6 +93,7 @@
     - base
     - hardening
     - storage_clients
+    - data_mounts
     - earlyoom
     - networking
     - power
