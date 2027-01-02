@@ -240,7 +240,8 @@ image:
   # v67: Renovate tool bumps (uv 0.14, gh 2.108, bun 1.5, tailscale 1.106,
   #      codex 0.180, gemini-cli 0.74, signal-cli 0.14.11, ...) plus gateway
   #      @modelcontextprotocol/sdk 1.32.3, journal marked 18.4.5, shot playwright 1.66.1.
-  tag: "v67"
+  # v68: gateway croner 11 (DST edge semantics only) and typescript 7 (dev).
+  tag: "v68"
   # Static tag, so always re-pull on pod (re)start to pick up rebuilds.
   pullPolicy: Always
 
