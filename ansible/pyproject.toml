@@ -4,7 +4,7 @@ version = "0.1.0"
 description = "Node host configuration for the k3s fleet (#386)"
 requires-python = ">=3.13"
 dependencies = [
-    "ansible-core>=2.22,<2.23",
+    "ansible-core==2.22.1",
 ]
 
 [tool.uv]
