@@ -7,4 +7,4 @@ type: application
 version: 1.0.0
 # appVersion tracks the renovate image tag in values.yaml (image.tag).
 # renovate: image=renovate/renovate
-appVersion: "44.264.1"
+appVersion: "45.61.2"
