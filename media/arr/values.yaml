@@ -125,10 +125,12 @@ decluttarr:
 recyclarr:
   enabled: true
   image: ghcr.io/recyclarr/recyclarr
-  # 8.x, not 7.x: v7 expects the templates repo's old includes.json layout,
-  # which upstream replaced with templates.json — every v7 run dies on
-  # "Recyclarr templates.json does not exist: .../includes.json".
-  tag: "8.8.1"
+  # 9.x: the image is now a server, and a bare `sync` argument no longer runs
+  # anything; templates/recyclarr.yaml passes `recyclarr sync --log`, which
+  # syncs through an ephemeral in-container server and exits (the CronJob
+  # pattern upstream documents). 7.x is out for good: it expects the templates
+  # repo's old includes.json layout.
+  tag: "9.4.0"
   # Weekly, Monday 04:00. The guides move on the order of days; more often than
   # this is just API churn.
   schedule: "0 4 * * 1"

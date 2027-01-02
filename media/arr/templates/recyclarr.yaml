@@ -82,7 +82,11 @@ spec:
             - name: recyclarr
               image: "{{ .Values.recyclarr.image }}:{{ .Values.recyclarr.tag }}"
               imagePullPolicy: IfNotPresent
-              args: ["sync"]
+              # v9: arguments after the image name are no longer commands, so
+              # `sync` alone starts nothing useful. `recyclarr sync` runs one
+              # sync on an ephemeral server (no schedule, no open port) and
+              # exits with the sync's status, which is what a CronJob needs.
+              args: ["recyclarr", "sync", "--log"]
               env:
                 - name: TZ
                   value: {{ .Values.timezone }}
