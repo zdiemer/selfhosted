@@ -20,5 +20,17 @@ class AdGuardNameservers(unittest.TestCase):
         self.assertTrue(all(a.startswith('100.') for a in nameservers), nameservers)
 
 
+class K3sDeviceKeys(unittest.TestCase):
+    def test_key_expiry_covers_exactly_the_inventory_k3s_nodes(self):
+        import yaml
+        main = (ROOT / 'tailscale' / 'main.tf').read_text()
+        listed = re.findall(r'"([^"]+)"', re.search(r'k3s_nodes\s*=\s*\[([^\]]*)\]', main).group(1))
+        k3s = yaml.safe_load((REPO / 'ansible' / 'inventory' / 'hosts.yml').read_text())['all']['children']['k3s']
+        hosts = set()
+        for group in k3s['children'].values():
+            hosts |= set(group.get('hosts') or {})
+        self.assertEqual(sorted(listed), sorted(hosts))
+
+
 if __name__ == '__main__':
     unittest.main()

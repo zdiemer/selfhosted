@@ -48,6 +48,7 @@
     managed = [d for d, _, s in (l.rpartition(':') for l in nm.splitlines())
                if (d == 'cni0' or d.startswith(('flannel', 'veth'))) and s != 'unmanaged']
     print(json.dumps({'dev': dev, 'src': src, 'held': held, 'corp_dns': prefs.get('CorpDNS'),
+                      'auto_update': (prefs.get('AutoUpdate') or {}).get('Apply'),
                       'routes': sorted(prefs.get('AdvertiseRoutes') or []), 'accept_ra': ra,
                       'ipv6_forwarding': fwd, 'nm_managed_k8s': managed}))
     PY
@@ -71,6 +72,21 @@
     - name: Tailscale DNS is off (tailscale set --accept-dns=false)
       ansible.builtin.command: tailscale set --accept-dns=false
       when: not ansible_check_mode and net.corp_dns is true
+
+# The inventory's tailscale_version is the fleet's version, upgraded with
+# apply.sh --upgrade like k3s and the kernel (#569). tailscaled's own updater
+# would move past it and open a drift issue the next morning. Check stays on:
+# it only reports that an update exists.
+- name: Tailscale never updates itself
+  when: net.corp_dns is not none and net.auto_update is not false
+  block:
+    - name: Tailscale never updates itself (drift)
+      ansible.builtin.debug: {msg: "AutoUpdate.Apply is {{ net.auto_update }}"}
+      changed_when: true
+      when: ansible_check_mode
+    - name: Tailscale never updates itself (tailscale set --auto-update=false)
+      ansible.builtin.command: tailscale set --auto-update=false
+      when: not ansible_check_mode
 
 - name: NetworkManager reports no Kubernetes interface as managed
   ansible.builtin.debug: {msg: "managed: {{ net.nm_managed_k8s | join(',') }}"}
