@@ -42,9 +42,12 @@ helm repo update crowdsec >/dev/null
 python3 "${HERE}/../../infra/pod-security/namespace.py" ensure "$NAMESPACE"
 
 echo "==> helm upgrade --install ${RELEASE} crowdsec/crowdsec@${CHART_VERSION} -n ${NAMESPACE}"
+# helm 4 takes a post-renderer plugin name, not a path; this works on 3 and 4.
+PR_ARGS="$(python3 "${HERE}/../../scripts/lib/helm_post_renderer.py" "${HERE}/post-render.py")" || exit 1
+eval "$PR_ARGS"
 helm upgrade --install "$RELEASE" crowdsec/crowdsec --cleanup-on-fail \
   --version "$CHART_VERSION" -n "$NAMESPACE" "${VALUE_ARGS[@]}" -f <(sv_fd) \
-  --post-renderer "$HERE/post-render.py"
+  "${HELM_POST_RENDER_ARGS[@]}"
 
 echo "==> waiting for the LAPI"
 kubectl -n "$NAMESPACE" rollout status deployment/crowdsec-lapi --timeout=180s
