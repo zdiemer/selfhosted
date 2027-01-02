@@ -2,8 +2,8 @@ FROM mcr.microsoft.com/dotnet/runtime:8.0-bookworm-slim AS runtime
 # Renovate bumps the version only: TML_SHA256 has to be updated by hand, and
 # the build fails at sha256sum until it is.
 # renovate: datasource=github-releases depName=tModLoader/tModLoader versioning=loose
-ARG TML_VERSION=v2026.09.3.1
-ARG TML_SHA256=5aaed81b245044286c3ade200f8bac9162ef932ee8ff11a31e05da49a186c07b
+ARG TML_VERSION=v2026.11.3.1
+ARG TML_SHA256=685ab2ba8b1fe444a9b7442f8711176d08f1d586e74cbc84f7c807dca4ffe379
 RUN apt-get update && apt-get install -y --no-install-recommends \
     curl unzip python3 lib32gcc-s1 lib32stdc++6 libicu72 ca-certificates tini \
     && rm -rf /var/lib/apt/lists/*

@@ -1,6 +1,6 @@
 image:
   repository: registry.zachd.duckdns.org/zdiemer/terraria-server
-  tag: "0.1.2"
+  tag: "0.1.3"
   pullPolicy: IfNotPresent
 bridge:
   enabled: true
