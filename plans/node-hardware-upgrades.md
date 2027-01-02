@@ -74,6 +74,44 @@ below as targets to confirm, not as guarantees.
    ([PR #217](https://github.com/zdiemer/selfhosted/pull/217)) will run here. The
    current sticks don't match, so both run at 4800 MT/s. A matched kit fixes
    that too. 128 GB comes from owner reports.
+
+   **Upgrades 2 and 3 together: priced 2027-01-02, on hold.** The owner chose
+   to wait rather than buy at these prices. DDR5 costs far more than
+   everything else in this plan, and SSD prices began falling in December,
+   so DRAM may follow. Re-price before buying. Prices are from undated or late
+   2026 listings, not live store pages:
+
+   | Kit (DDR5-5600 SODIMM, new) | Lowest found | Typical |
+   |---|---:|---:|
+   | 2× 32 GB | ~$1,000 (Silicon Power) | $1,050–1,170 |
+   | 2× 48 GB | ~$1,164 (Corsair Vengeance CMSX96GX5M2A5600C48, Best Buy) | $1,700–1,900 (Crucial) |
+   | 2× 64 GB | ~$1,590 (Crucial CT2K64G56C46S5, Adorama) | $2,300–3,200 |
+
+   At the low end, 96 GB costs about what 64 GB does, so skip the 2× 32 GB kit.
+
+   **One kit can cover both nodes.** Put the new kit in ubuntu-5 and move
+   ubuntu-5's current pair into ubuntu-4. `dmidecode` on 2027-01-02:
+   - ubuntu-5: Crucial CT32G56C46S5 (5600, 1R) + CT32G48C40S5 (4800, 2R),
+     both configured at 4800.
+   - ubuntu-4: 2× Crucial CT16G56C46S5 (5600, 1R), configured at **5200**, the
+     i9-13900H's limit. The moved pair would run at 4800 there, about 8% less
+     bandwidth. That mainly slows Ollama (pinned to ubuntu-4), whose token rate
+     follows memory bandwidth. ubuntu-4's 2× 16 GB become spares to sell.
+
+   | Option | Cost | ubuntu-5 | ubuntu-4 |
+   |---|---:|---|---|
+   | **A. 2× 48 GB for 5, its old pair to 4** (recommended) | ~$1,164 | 96 GB, ~57% reserved | 64 GB, ~46% reserved |
+   | B. 2× 64 GB for 5, its old pair to 4 | ~$1,590 | 128 GB, ~42% | 64 GB |
+   | C. 2× 48 GB for each | ~$2,330 | 96 GB | 96 GB |
+   | D. 2× 64 GB for 5, 2× 48 GB for 4 | ~$2,750 | 128 GB | 96 GB |
+
+   A relieves both nodes for the least. B is worth the extra ~$430 only if
+   the GPU VMs need a lot of memory. Compatibility: 96 GB on the MS-01 is
+   well reported (ServeTheHome, owners), and its first boot on new RAM can
+   take ~4 minutes of memory training. No MS-A2 owner report for 96 or
+   128 GB was found, so buy from a store with easy returns, not a marketplace.
+   Do both nodes in one window only if the etcd and `win11` constraints
+   under "Doing the work" allow it; otherwise ubuntu-5 first, then ubuntu-4.
 4. **ubuntu-1: 2× 16 GB DDR4 DIMM, replacing the 8 GB → 4× 16 = 64 GB.** The
    cheapest upgrade. It is 81% reserved. Today the channels are unbalanced (24
    GB and 16 GB). With 4 cores it can't run many more pods, but memory-heavy
