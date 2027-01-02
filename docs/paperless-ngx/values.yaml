@@ -130,7 +130,7 @@ gotenberg:
   # Renders Office documents (docx/xlsx/odt/...) to PDF for OCR.
   image:
     repository: gotenberg/gotenberg
-    tag: "8"
+    tag: "9"
     pullPolicy: IfNotPresent
   service:
     port: 3000
