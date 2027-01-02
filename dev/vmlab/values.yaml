@@ -38,7 +38,7 @@ image:
   # dev/happy-server take the same route; infra/hatch uses GHCR because it is
   # the thing you want pullable when the cluster itself is unhealthy.
   repository: registry.zachd.duckdns.org/zdiemer/vmlab
-  tag: "v72"
+  tag: "v73"
   # IfNotPresent with immutable tags, same trade as infra/hatch: build.sh
   # refuses to push over a tag that already exists, which is what makes a
   # cached layer safe to trust on a node that cannot reach GHCR.
@@ -378,6 +378,8 @@ catalog:
     # Boots to a login prompt in seconds — the save point is the shell,
     # not an install. Hybrid ISO, so the staged copy is flattened.
     persist: true
+    # A live system: the ISO boots every launch; the disk holds save points.
+    live: true
     savepoints: true
     network: none
 
@@ -395,6 +397,8 @@ catalog:
     diskType: ide
     # Boots straight into its own desktop; nothing to install.
     persist: true
+    # A live system: the ISO boots every launch; the disk holds save points.
+    live: true
     savepoints: true
     # i440fx with a plain IDE CD-ROM. TempleOS probes the legacy IDE ports
     # (0x1F0/0x170) directly; the image's ide/sata settings both give an
@@ -483,6 +487,8 @@ catalog:
     # instead of sitting through the live boot. Non-hybrid ISO, so saving
     # works with the CD still inserted.
     persist: true
+    # A live system: the ISO boots every launch; the disk holds save points.
+    live: true
     savepoints: true
     network: none
 
@@ -546,6 +552,8 @@ catalog:
     cores: 2
     diskGib: 16
     persist: true
+    # A live system: the ISO boots every launch; the disk holds save points.
+    live: true
     savepoints: true
     # Haiku ships an "anyboot" image: bootable as a CD *and* as a USB disk.
     # Left unflattened it takes the writable usb-disk path and SeaBIOS cannot
@@ -599,6 +607,8 @@ catalog:
     mediaType: auto
     diskType: auto
     persist: true
+    # A live system: the ISO boots every launch; the disk holds save points.
+    live: true
     savepoints: true
     audio: true
     network: none
@@ -615,6 +625,8 @@ catalog:
     machine: pc
     mediaType: auto
     persist: true
+    # A live system: the ISO boots every launch; the disk holds save points.
+    live: true
     savepoints: true
     network: none
 
@@ -628,6 +640,8 @@ catalog:
     cores: 1
     diskGib: 8
     persist: true
+    # A live system: the ISO boots every launch; the disk holds save points.
+    live: true
     savepoints: true
     network: none
 
@@ -696,6 +710,8 @@ catalog:
     # identified" - a documented failure on its own forums. SourceForge does
     # publish an ISO; it is simply not linked from the download page.
     persist: true
+    # A live system: the ISO boots every launch; the disk holds save points.
+    live: true
     savepoints: true
     audio: true
     network: none
@@ -715,6 +731,8 @@ catalog:
     mediaType: auto
     vga: cirrus
     persist: true
+    # A live system: the ISO boots every launch; the disk holds save points.
+    live: true
     savepoints: true
     network: none
 
@@ -728,6 +746,8 @@ catalog:
     cores: 2
     diskGib: 4
     persist: true
+    # A live system: the ISO boots every launch; the disk holds save points.
+    live: true
     savepoints: true
     network: none
 
@@ -746,6 +766,8 @@ catalog:
     # sets a mode, then X shows nothing at all.
     vga: cirrus
     persist: true
+    # A live system: the ISO boots every launch; the disk holds save points.
+    live: true
     savepoints: true
     network: none
 

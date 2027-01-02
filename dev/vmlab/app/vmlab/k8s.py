@@ -340,6 +340,21 @@ def _disk_exists(slug: str) -> bool:
         raise
 
 
+def default_boot_from_iso(cfg: dict, fresh_disk: bool) -> bool:
+    """Whether a launch that did not say attaches the ISO.
+
+    An ephemeral config has nothing but the ISO to boot. A persisted installer
+    gets it only while its disk is new: findBootFile() short-circuits BEFORE
+    the data-disk check, so leaving it attached would re-run Setup on every
+    launch forever. A persisted *live* system is the other way round: its disk
+    never holds an OS, so without the ISO it boots BOOT=none on an empty disk
+    and the VM container refuses to start.
+    """
+    if not cfg.get("persist") or cfg.get("live"):
+        return True
+    return fresh_disk
+
+
 def launch(
     slug: str,
     *,
@@ -410,11 +425,7 @@ def launch(
         boot_from_iso = False
 
     if boot_from_iso is None:
-        # For an ephemeral config there is nothing but the ISO to boot. For a
-        # persisted one, attach the installer only while the disk is new —
-        # findBootFile() short-circuits BEFORE the data-disk check, so leaving
-        # the ISO attached would re-run the installer on every launch forever.
-        boot_from_iso = True if not cfg.get("persist") else fresh_disk
+        boot_from_iso = default_boot_from_iso(cfg, fresh_disk)
 
     if boot_from_iso and not iso_present(slug):
         raise spec.ValidationError(
