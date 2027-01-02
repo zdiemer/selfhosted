@@ -75,3 +75,42 @@ resource "tailscale_tailnet_settings" "managed" {
   acls_externally_managed_on                  = false
   lifecycle { prevent_destroy = true }
 }
+
+# ---------------------------------------------------------------------------
+# Key expiry stays on for every k3s node: keys last devices_key_duration_days
+# and are renewed (infra/tailscale-expiry warns a week ahead). Devices are
+# found by hostname, so no device id is committed. Keep k3s_nodes equal to
+# the ansible inventory's k3s group (tests/test_tailscale_settings.py).
+#
+# Turning expiry back on for a device that had it off restores the key's
+# ORIGINAL expiry, which for an old key is in the past: the device drops off
+# the tailnet at once. Renew it first, in this order: POST /device/{id}/key
+# {"keyExpiryDisabled": false}, POST /device/{id}/expire, then an interactive
+# `tailscale up --force-reauth` (an auth-key login issues a key with no
+# expiry). zachd-ubuntu and zachd-ubuntu-laptop were moved over that way on
+# 2027-01-01. The Pi, TrueNAS and whatnow keep expiry off and are not here.
+# ---------------------------------------------------------------------------
+locals {
+  k3s_nodes = [
+    "zachd-ubuntu", "zachd-ubuntu-1", "zachd-ubuntu-2", "zachd-ubuntu-3", "zachd-ubuntu-4",
+    "zachd-ubuntu-5", "zachd-ubuntu-6", "zachd-ubuntu-laptop", "zachd-ubuntu-laptop-2",
+    "zachd-ubuntu-laptop-6",
+  ]
+}
+
+data "tailscale_device" "k3s" {
+  for_each = toset(local.k3s_nodes)
+  hostname = each.key
+}
+
+import {
+  for_each = toset(local.k3s_nodes)
+  to       = tailscale_device_key.k3s[each.key]
+  id       = data.tailscale_device.k3s[each.key].node_id
+}
+
+resource "tailscale_device_key" "k3s" {
+  for_each            = toset(local.k3s_nodes)
+  device_id           = data.tailscale_device.k3s[each.key].node_id
+  key_expiry_disabled = false
+}

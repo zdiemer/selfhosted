@@ -40,8 +40,9 @@ node, so a new node needs nothing else:
 
 - the boot target, NTP, and an IQN where there is none (never a replacement)
 - Apport off
-- `tailscale set --accept-dns=false`, and exactly the inventory's advertised
-  routes (`exit_node`)
+- `tailscale set --accept-dns=false`, `--auto-update=false` (the version is
+  `tailscale_version`, moved with `--upgrade`), and exactly the inventory's
+  advertised routes (`exit_node`)
 - Wake-on-LAN, through `wake_on_lan.py apply`, which validates, backs up to
   `/run` and restores itself if cni0 loses a port or the default route moves
 - the power profile's live values and thermald, through `power_profile.py`
