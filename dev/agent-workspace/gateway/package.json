@@ -17,6 +17,6 @@
   "devDependencies": {
     "@types/node": "22.20.8",
     "@types/qrcode-terminal": "0.12.2",
-    "typescript": "5.9.3"
+    "typescript": "7.1.2"
   }
 }
