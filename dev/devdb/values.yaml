@@ -12,7 +12,7 @@ engines:
   postgres:
     image:
       repository: postgres
-      tag: "17.12-alpine"
+      tag: "19.0-alpine"
     # `dev-db up postgres --version 16` → postgres:16-alpine.
     versionTag: "{version}-alpine"
     # The alpine image's postgres user. Restricted PSA needs a numeric uid.

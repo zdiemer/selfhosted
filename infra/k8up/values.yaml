@@ -319,7 +319,7 @@ talariaAtomicBackup:
   # Tried in order. A replica further behind than this is skipped.
   dumpHosts: [talaria-postgres-replica, talaria-postgres]
   maxReplicaLagSeconds: 300
-  postgresImage: postgres:15.20-alpine
+  postgresImage: postgres:19.0-alpine
   resticImage: restic/restic:0.20.0
   # Daily: the whole schema, and the data of every table except the listing,
   # log and derived tables below (all rebuilt by scraping or nightly jobs).
