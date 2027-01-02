@@ -847,8 +847,13 @@ def test_seed_catalog_marks_persisted_live_systems():
     """Every persisted QEMU config is either an installer or a live system; the
     live ones must say so, or their second plain Launch boots an empty disk."""
     import pathlib
-    import yaml
-    values = yaml.safe_load((pathlib.Path(__file__).parents[2] / "values.yaml").read_text())
+    # values.yaml lives beside the chart, outside the image's build context, so
+    # this runs in a repo checkout and is skipped in the Dockerfile's test step.
+    path = pathlib.Path(__file__).parents[2] / "values.yaml"
+    if not path.is_file():
+        pytest.skip("values.yaml is not in the image; runs from a repo checkout")
+    yaml = pytest.importorskip("yaml")
+    values = yaml.safe_load(path.read_text())
     live = {c["slug"] for c in values["catalog"] if c.get("live")}
     assert {"alpine", "templeos", "hannahmontana", "freedos", "dsl"} <= live
     assert not live & {"winxp", "redstar", "reactos", "bazzite"}
