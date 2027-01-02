@@ -76,7 +76,7 @@ persistence:
 postgres:
   image:
     repository: postgres
-    tag: "16-alpine"
+    tag: "19-alpine"
     pullPolicy: IfNotPresent
   service:
     port: 5432

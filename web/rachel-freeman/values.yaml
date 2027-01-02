@@ -113,7 +113,7 @@ postgres:
   image:
     repository: postgres
     # renovate: datasource=docker depName=postgres
-    tag: "17.12-alpine"
+    tag: "19.0-alpine"
     pullPolicy: IfNotPresent
   user: payload
   database: rachelfreeman
