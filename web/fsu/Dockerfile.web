@@ -15,7 +15,7 @@ ARG DEBIAN_TAG=bookworm-20250929-slim
 # ------------------------------------------------------------ breakout builder
 #
 # renovate: datasource=docker depName=eclipse-temurin
-FROM eclipse-temurin:17-jdk AS breakout
+FROM eclipse-temurin:25-jdk AS breakout
 COPY projects/Breakout/src /src
 
 # --release 8, not 17. CheerpJ 4.3 supports Java 8, 11 and 17, and class file
