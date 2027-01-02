@@ -35,7 +35,7 @@ command -v kubectl >/dev/null || { echo "kubectl required"; exit 1; }
 command -v openssl >/dev/null || { echo "openssl required (htpasswd generation)"; exit 1; }
 command -v python3 >/dev/null || { echo "python3 required"; exit 1; }
 
-kubectl get namespace "$NAMESPACE" >/dev/null 2>&1 || kubectl create namespace "$NAMESPACE"
+python3 "${HERE}/../../infra/pod-security/namespace.py" ensure "$NAMESPACE"
 
 cleanup() { $K delete pod "$CANARY" --ignore-not-found --wait=false >/dev/null 2>&1 || true; }
 trap cleanup EXIT

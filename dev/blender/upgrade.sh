@@ -26,19 +26,8 @@ kubectl get storageclass "$STORAGE_CLASS" >/dev/null 2>&1 || {
   echo "FAIL: storage class ${STORAGE_CLASS} does not exist (work.storageClass)"; exit 1; }
 echo "    work volume class: ${STORAGE_CLASS}"
 
-if ! kubectl get namespace "$NAMESPACE" >/dev/null 2>&1; then
-  kubectl create namespace "$NAMESPACE"
-  # infra/pod-security/policy.json lists this namespace as restricted, but its
-  # apply.py labels existing namespaces only. Label it now rather than leave it
-  # at the cluster default until someone reruns that.
-  kubectl label namespace "$NAMESPACE" \
-    pod-security.kubernetes.io/enforce=restricted \
-    pod-security.kubernetes.io/enforce-version=v1.35 \
-    pod-security.kubernetes.io/warn=restricted \
-    pod-security.kubernetes.io/warn-version=v1.35 \
-    pod-security.kubernetes.io/audit=restricted \
-    pod-security.kubernetes.io/audit-version=v1.35
-fi
+# Created already labelled, before any pod exists (infra/pod-security).
+python3 "${HERE}/../../infra/pod-security/namespace.py" ensure "$NAMESPACE"
 
 echo "==> helm upgrade --install ${RELEASE} ${HERE} -n ${NAMESPACE}"
 helm upgrade --install "$RELEASE" "$HERE" -n "$NAMESPACE" -f "$VALUES" -f <(sv_fd) --cleanup-on-fail

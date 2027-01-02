@@ -70,11 +70,11 @@ docker run --rm authelia/authelia:4.38.17 \
 
 Paste the `$argon2id$...` output into the `users.zachd.password` field.
 
-### 5. Create the namespace
+### 5. The namespace
 
-```bash
-kubectl create namespace auth
-```
+`upgrade.sh` creates `auth` from the declared list in
+`infra/pod-security/policy.json`, with its pod-security labels already set.
+Nothing to do by hand.
 
 ---
 

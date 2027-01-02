@@ -10,6 +10,7 @@ command -v helm >/dev/null
 command -v kubectl >/dev/null
 # Pending is a valid outcome when the cluster has no spare capacity. Do not
 # use --atomic/--wait: they would roll back a correctly unscheduled worker.
+python3 "${HERE}/../../infra/pod-security/namespace.py" ensure "$NAMESPACE"
 helm upgrade --install "$RELEASE" "$HERE" -n "$NAMESPACE" \
-  --create-namespace "${args[@]}" "$@"
+  "${args[@]}" "$@"
 kubectl -n "$NAMESPACE" get pods -l "app.kubernetes.io/instance=$RELEASE"

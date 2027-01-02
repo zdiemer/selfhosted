@@ -39,6 +39,7 @@ if ! $K get deploy "$LAPI_DEPLOY" >/dev/null 2>&1; then
   exit 1
 fi
 
+python3 "${HERE}/../../../infra/pod-security/namespace.py" ensure "$NAMESPACE"
 echo "==> helm upgrade --install ${RELEASE} ${HERE} -n ${NAMESPACE}"
 helm upgrade --install "$RELEASE" "$HERE" -n "$NAMESPACE" -f "$VALUES" \
   --cleanup-on-fail

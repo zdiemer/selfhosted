@@ -43,6 +43,7 @@ if ! kubectl get svc "$SVC" -n "$NAMESPACE" -o jsonpath='{.spec.ports[*].port}' 
 fi
 echo "    ok: ${SVC}:${PORT} exists"
 
+python3 "${HERE}/../../infra/pod-security/namespace.py" ensure "$NAMESPACE"
 echo "==> helm upgrade --install ${RELEASE} ${HERE} -n ${NAMESPACE}"
 helm upgrade --install "$RELEASE" "$HERE" -n "$NAMESPACE" "${VALUE_ARGS[@]}" --atomic --cleanup-on-fail
 

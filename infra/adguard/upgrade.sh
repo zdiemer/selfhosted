@@ -27,11 +27,8 @@ K="kubectl -n ${NAMESPACE}"
 
 for c in helm kubectl dig curl; do command -v "$c" >/dev/null || { echo "$c required"; exit 1; }; done
 
-if ! kubectl get namespace "$NAMESPACE" >/dev/null 2>&1; then
-  kubectl create namespace "$NAMESPACE"
-  # Label it before any pod exists (infra/pod-security/README.md).
-  python3 "${HERE}/../pod-security/apply.py" --apply
-fi
+# Created already labelled, before any pod exists (infra/pod-security).
+python3 "${HERE}/../../infra/pod-security/namespace.py" ensure "$NAMESPACE"
 
 # Phase 1: pods only, no :53 LoadBalancer. If the pods can't come up (image
 # pull, config, policy), nothing has claimed :53 on any node yet, so a failure

@@ -28,7 +28,7 @@ command -v kubectl >/dev/null || { echo "kubectl required"; exit 1; }
 # workloads is a real shell: the NetworkPolicy here is default-deny, and in
 # `web` that would silently land on four other charts whose authors never opted
 # in. infra/hatch/upgrade.sh is the precedent for creating it here.
-$K get namespace "$NAMESPACE" >/dev/null 2>&1 || kubectl create namespace "$NAMESPACE"
+python3 "${HERE}/../../infra/pod-security/namespace.py" ensure "$NAMESPACE"
 
 echo "==> helm upgrade --install ${RELEASE} ${HERE} -n ${NAMESPACE}"
 helm upgrade --install "$RELEASE" "$HERE" -n "$NAMESPACE" \

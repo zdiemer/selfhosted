@@ -258,7 +258,6 @@ Either way the cluster side is identical — a second entry in `machines:`.
 # Deploying
 
 ```bash
-kubectl create namespace life          # if it doesn't exist
 ./build.sh                             # → registry.zachd.duckdns.org/zdiemer/laundry:vN
 ./upgrade.sh
 ```

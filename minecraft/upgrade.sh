@@ -60,6 +60,7 @@ if [[ -n "${BACKUP_CTR:-}" ]]; then
   sleep 15
 fi
 
+python3 "${HERE}/../infra/pod-security/namespace.py" ensure "$NAMESPACE"
 echo "==> helm upgrade ${RELEASE} itzg/minecraft@${CHART_VERSION} -n ${NAMESPACE} ${VALUE_ARGS[*]}"
 helm upgrade "$RELEASE" itzg/minecraft --version "$CHART_VERSION" -n "$NAMESPACE" "${VALUE_ARGS[@]}" -f <(sv_fd) --cleanup-on-fail
 

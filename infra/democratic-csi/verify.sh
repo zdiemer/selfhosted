@@ -64,7 +64,7 @@ step() { printf '    %-34s' "$1"; }
 ok()   { echo "[OK] ${1:-}"; }
 bad()  { echo "[FAIL] ${1:-}"; FAILED=1; }
 
-kubectl get namespace "$NS" >/dev/null 2>&1 || kubectl create namespace "$NS" >/dev/null
+python3 "$(dirname "$0")/../pod-security/namespace.py" ensure "$NS" >/dev/null
 
 for SC in "${CLASSES[@]}"; do
     echo ""

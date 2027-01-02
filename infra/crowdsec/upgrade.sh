@@ -39,7 +39,7 @@ command -v kubectl >/dev/null || { echo "kubectl required"; exit 1; }
 helm repo add crowdsec https://crowdsecurity.github.io/helm-charts >/dev/null 2>&1 || true
 helm repo update crowdsec >/dev/null
 
-kubectl get namespace "$NAMESPACE" >/dev/null 2>&1 || kubectl create namespace "$NAMESPACE"
+python3 "${HERE}/../../infra/pod-security/namespace.py" ensure "$NAMESPACE"
 
 echo "==> helm upgrade --install ${RELEASE} crowdsec/crowdsec@${CHART_VERSION} -n ${NAMESPACE}"
 helm upgrade --install "$RELEASE" crowdsec/crowdsec --cleanup-on-fail \

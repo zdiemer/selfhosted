@@ -47,7 +47,7 @@ TRAEFIK_NS="$(helm template "$RELEASE" "$HERE" -n "$NAMESPACE" "${VALUE_ARGS[@]}
 TRAEFIK_NS="${TRAEFIK_NS:-kube-system}"
 
 # One namespace per project; created manually, never chart-managed.
-kubectl get namespace "$NAMESPACE" >/dev/null 2>&1 || kubectl create namespace "$NAMESPACE"
+python3 "${HERE}/../../infra/pod-security/namespace.py" ensure "$NAMESPACE"
 
 # The kube-system token Secret and the Traefik HelmChartConfig both predate this
 # chart — they were hand-applied back when this config lived in the talaria

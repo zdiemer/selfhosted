@@ -54,7 +54,7 @@ if [[ -z "$VMSTATE" ]]; then
 fi
 echo "    vmStateStorageClass: ${VMSTATE}"
 
-kubectl get namespace "$NAMESPACE" >/dev/null 2>&1 || kubectl create namespace "$NAMESPACE"
+python3 "${HERE}/../../infra/pod-security/namespace.py" ensure "$NAMESPACE"
 
 # Capture the running generation before the upgrade so we can tell afterwards
 # whether what is running still matches what is declared.

@@ -72,7 +72,7 @@ recent; both work under `happy` too).
 ./build.sh
 
 # 2. Install with ingress off
-kubectl create namespace claude
+python3 ../../infra/pod-security/namespace.py ensure claude   # labelled, from policy.json
 helm install claude-workspace . -n claude -f values.yaml
 kubectl -n claude get pods -w
 

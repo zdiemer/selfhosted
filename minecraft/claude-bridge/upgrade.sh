@@ -35,6 +35,7 @@ if [[ "${1:-}" == "--build" ]]; then
   "${HERE}/build.sh"
 fi
 
+python3 "${HERE}/../../infra/pod-security/namespace.py" ensure "$NAMESPACE"
 echo "==> helm upgrade ${RELEASE} ${HERE} -n ${NAMESPACE}"
 helm upgrade --install "$RELEASE" "$HERE" -n "$NAMESPACE" "${VALUE_ARGS[@]}" -f <(sv_fd) --cleanup-on-fail
 

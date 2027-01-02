@@ -18,7 +18,8 @@ command -v helm    >/dev/null || { echo "helm required"; exit 1; }
 command -v kubectl >/dev/null || { echo "kubectl required"; exit 1; }
 
 echo "==> helm upgrade --install ${RELEASE} ${HERE} -n ${NAMESPACE}"
-helm upgrade --install "$RELEASE" "$HERE" -n "$NAMESPACE" --create-namespace \
+python3 "${HERE}/../../infra/pod-security/namespace.py" ensure "$NAMESPACE"
+helm upgrade --install "$RELEASE" "$HERE" -n "$NAMESPACE" \
   -f "$VALUES" -f <(sv_fd) --cleanup-on-fail
 
 echo "==> Waiting for ${RELEASE} rollout"

@@ -59,8 +59,9 @@ if [[ "${ARC_REINSTALL:-0}" == "1" ]]; then
 fi
 
 echo "==> 1/3 controller: gha-runner-scale-set-controller@${ARC_VERSION} -n ${NS_CTRL}"
+python3 "${HERE}/../../infra/pod-security/namespace.py" ensure "$NS_CTRL"
 helm upgrade --install arc "${OCI}/gha-runner-scale-set-controller" --version "$ARC_VERSION" \
-  -n "$NS_CTRL" --create-namespace --cleanup-on-fail --wait
+  -n "$NS_CTRL" --cleanup-on-fail --wait
 
 echo "==> 2/3 namespaces + secrets: actions-runner -n ${NS_CTRL}"
 helm upgrade --install actions-runner "$HERE" -n "$NS_CTRL" \

@@ -19,18 +19,8 @@ sv_load "$HERE" || exit 1
 command -v helm    >/dev/null || { echo "helm required"; exit 1; }
 command -v kubectl >/dev/null || { echo "kubectl required"; exit 1; }
 
-if ! kubectl get namespace "$NAMESPACE" >/dev/null 2>&1; then
-  kubectl create namespace "$NAMESPACE"
-  # infra/pod-security/policy.json lists this namespace as restricted, but its
-  # apply.py labels existing namespaces only.
-  kubectl label namespace "$NAMESPACE" \
-    pod-security.kubernetes.io/enforce=restricted \
-    pod-security.kubernetes.io/enforce-version=v1.35 \
-    pod-security.kubernetes.io/warn=restricted \
-    pod-security.kubernetes.io/warn-version=v1.35 \
-    pod-security.kubernetes.io/audit=restricted \
-    pod-security.kubernetes.io/audit-version=v1.35
-fi
+# Created already labelled, before any pod exists (infra/pod-security).
+python3 "${HERE}/../../infra/pod-security/namespace.py" ensure "$NAMESPACE"
 
 echo "==> helm upgrade --install ${RELEASE} ${HERE} -n ${NAMESPACE}"
 helm upgrade --install "$RELEASE" "$HERE" -n "$NAMESPACE" -f "$VALUES" -f <(sv_fd) --cleanup-on-fail

@@ -24,7 +24,8 @@ eval "$(scripts/op-session.sh ensure)"
 docs/paperless-ngx/upgrade.sh
 ```
 
-For first installation, create namespace `docs`, load this chart's secret values
+For first installation, create namespace `docs` with
+`python3 infra/pod-security/namespace.py ensure docs`, load this chart's secret values
 with `scripts/lib/secret-values.sh` (`sv_load docs/paperless-ngx`), and use
 `helm install paperless docs/paperless-ngx -n docs -f docs/paperless-ngx/values.yaml -f <(sv_fd)`.
 The upgrade script expects the release to exist.

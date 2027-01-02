@@ -152,7 +152,7 @@ fi
 # ------------------------------------------------------------------------------
 # Install
 # ------------------------------------------------------------------------------
-kubectl get namespace "$NAMESPACE" >/dev/null 2>&1 || kubectl create namespace "$NAMESPACE"
+python3 "${HERE}/../../infra/pod-security/namespace.py" ensure "$NAMESPACE"
 
 # Chart.lock and charts/*.tgz are gitignored local state; refresh them from
 # Chart.yaml so a merged chart-bump PR actually deploys the new version.

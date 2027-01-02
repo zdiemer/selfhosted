@@ -18,7 +18,8 @@ eval "$(scripts/op-session.sh ensure)"
 docs/stirling-pdf/upgrade.sh
 ```
 
-For first installation, create namespace `docs`, load this chart's secret values
+For first installation, create namespace `docs` with
+`python3 infra/pod-security/namespace.py ensure docs`, load this chart's secret values
 with `scripts/lib/secret-values.sh` (`sv_load docs/stirling-pdf`), and use
 `helm install stirling docs/stirling-pdf -n docs -f docs/stirling-pdf/values.yaml -f <(sv_fd)`.
 The upgrade script expects the release to exist.

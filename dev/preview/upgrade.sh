@@ -22,7 +22,7 @@ command -v kubectl >/dev/null || { echo "kubectl required"; exit 1; }
 
 # Baseline, the cluster default, so no labels: previews run whatever image a
 # repo builds, and many of those start as root (README "Pod security").
-kubectl get namespace "$NAMESPACE" >/dev/null 2>&1 || kubectl create namespace "$NAMESPACE"
+python3 "${HERE}/../../infra/pod-security/namespace.py" ensure "$NAMESPACE"
 
 echo "==> helm upgrade --install ${RELEASE} ${HERE} -n ${NAMESPACE}"
 helm upgrade --install "$RELEASE" "$HERE" -n "$NAMESPACE" -f "$VALUES" -f <(sv_fd) --cleanup-on-fail

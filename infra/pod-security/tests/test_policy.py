@@ -54,4 +54,69 @@ class Policy(unittest.TestCase):
         self.assertNotIn('volumes', obj['spec']['template']['spec'])
 
 
+
+ns_spec = importlib.util.spec_from_file_location('namespace', ROOT / 'namespace.py')
+namespace = importlib.util.module_from_spec(ns_spec)
+ns_spec.loader.exec_module(namespace)
+REPO = ROOT.parents[1]
+
+
+class Namespaces(unittest.TestCase):
+    def test_declared_once_with_a_reason(self):
+        groups = [set(POLICY['namespaces']), set(POLICY['created_elsewhere']), set(POLICY['transient'])]
+        for i, a in enumerate(groups):
+            for b in groups[i + 1:]:
+                self.assertFalse(a & b)
+        for group in ('namespaces', 'created_elsewhere', 'transient'):
+            self.assertTrue(all(POLICY[group].values()), group)
+
+    def test_every_level_names_a_declared_namespace(self):
+        declared = set(POLICY['namespaces']) | set(POLICY['created_elsewhere'])
+        self.assertEqual(set(POLICY['restricted']) - declared, set())
+        self.assertEqual(set(POLICY['exceptions']) - declared, set())
+
+    def test_runner_namespaces_match_actions_runner_repos(self):
+        import re
+        values = (REPO / 'infra/actions-runner/values.yaml').read_text()
+        repos = re.findall(r'^  - name: (\S+)', values.split('\nrepos:', 1)[1].split('\n\S', 1)[0], re.M)
+        arc = {n for n in POLICY['created_elsewhere'] if n.startswith('arc-')}
+        self.assertEqual(arc, {'arc-' + r for r in repos})
+
+    def test_drift(self):
+        good = namespace.labels('docs', POLICY)
+        problems, absent = namespace.drift({
+            'docs': good, 'kube-system': namespace.labels('kube-system', POLICY),
+            'stray': {}, 'psa-check-baseline-1234': {}, 'csi-smoke': {},
+            'media': good}, POLICY)
+        self.assertIn('stray: not declared in policy.json', problems)
+        self.assertTrue(any(p.startswith('media: labels differ') for p in problems))
+        self.assertEqual(len(problems), 2)
+        self.assertIn('games', absent)
+
+    def test_every_upgrade_script_ensures_a_declared_namespace(self):
+        import re
+        import subprocess
+        files = subprocess.run(['git', 'grep', '-l', 'namespace.py" ensure', '--', '*.sh'], cwd=REPO,
+                               capture_output=True, text=True, check=True).stdout.split()
+        self.assertGreater(len(files), 40)
+        for f in files:
+            text = (REPO / f).read_text()
+            for arg in re.findall(r'namespace\.py" ensure (\S+)', text):
+                arg = arg.strip('"')
+                if arg.startswith('$'):
+                    var = arg.strip('${}')
+                    m = re.search(r'^%s="?\$\{%s:-([a-z0-9-]+)\}' % (var, var), text, re.M)
+                    arg = m.group(1) if m else None
+                if arg is None:
+                    continue  # derived at run time (actions-runner's NS_CTRL); ensure checks it then
+                with self.subTest(f=f):
+                    self.assertTrue(arg in POLICY['namespaces'] or namespace.transient(arg, POLICY), arg)
+
+    def test_nothing_creates_an_unlabelled_namespace(self):
+        import subprocess
+        hits = subprocess.run(['git', 'grep', '-n', '-E', r'kubectl create (namespace|ns) |--create-namespace',
+                               '--', '*.sh'], cwd=REPO, capture_output=True, text=True).stdout.splitlines()
+        self.assertEqual(hits, [])
+
+
 if __name__ == '__main__': unittest.main()
