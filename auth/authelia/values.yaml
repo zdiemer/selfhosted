@@ -57,7 +57,7 @@ redis:
   enabled: true
   image:
     repository: redis
-    tag: "7-alpine"
+    tag: "8-alpine"
     pullPolicy: IfNotPresent
   networkPolicy:
     # This is the authentication for the port — there is no Redis password, so
