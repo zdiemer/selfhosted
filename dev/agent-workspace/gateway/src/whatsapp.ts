@@ -24,6 +24,9 @@ import { markReady, registerTransport } from "./transport.ts";
 // ranks it above the genuinely newer 6.7.24 (2026-07-29) and `^6.7.x` resolves
 // *backwards* to a year-old client. WhatsApp refuses that client's stale
 // protocol version at the handshake with a 405, before pairing ever starts.
+//
+// 7.x (from v70) is ESM-only and keys identity on the LID; see the README's
+// "Baileys 7" gotcha before changing how senders are matched below.
 
 let sock: WASocket | null = null;
 

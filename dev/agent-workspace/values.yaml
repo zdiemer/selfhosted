@@ -241,7 +241,12 @@ image:
   #      codex 0.180, gemini-cli 0.74, signal-cli 0.14.11, ...) plus gateway
   #      @modelcontextprotocol/sdk 1.32.3, journal marked 18.4.5, shot playwright 1.66.1.
   # v68: gateway croner 11 (DST edge semantics only) and typescript 7 (dev).
-  tag: "v68"
+  # v69: built and smoke-tested, never deployed; superseded by v70.
+  # v70: Node 26 base and Helm 4.3.3. Post-rendering deploys go through
+  #      scripts/lib/helm_post_renderer.py (#681); --atomic/--force still work
+  #      with a deprecation warning and stay for zachd-ubuntu's Helm 3.
+  #      Gateway Baileys 6.7.24 -> 7.4.0 (re-pair WhatsApp; README gotchas).
+  tag: "v70"
   # Static tag, so always re-pull on pod (re)start to pick up rebuilds.
   pullPolicy: Always
 

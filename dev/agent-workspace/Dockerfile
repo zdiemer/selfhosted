@@ -23,14 +23,15 @@ RUN apt-get update \
         https://github.com/BrokkAi/muse-acp /src \
  && cargo build --locked --release --manifest-path /src/Cargo.toml
 
-# Happy 1.2.5 includes happy-terminal, which requires Node >=24.
+# Happy 1.2.5 includes happy-terminal, which requires Node >=24. Node 26 from
+# v70: every native addon in the global tree is N-API (ABI-stable across majors).
 # uv and ruff, copied as static binaries from Astral's own images. uv stays on
 # the 0.13 line agents already use from ~/.local/bin; 0.14 changes the cache
 # layout, so let Renovate propose that bump on its own.
 FROM ghcr.io/astral-sh/uv:0.14.0 AS uv
 FROM ghcr.io/astral-sh/ruff:0.17.8 AS ruff
 
-FROM node:24-bookworm-slim
+FROM node:26-bookworm-slim
 
 # ttyd isn't packaged in bookworm; ship the static release binary. Pinned so
 # rebuilds are reproducible — bump deliberately (Renovate proposes, human merges).
@@ -41,7 +42,7 @@ ARG TTYD_VERSION=1.7.7
 # renovate: datasource=github-tags depName=kubernetes/kubernetes
 ARG KUBECTL_VERSION=v1.35.12
 # renovate: datasource=github-releases depName=helm/helm
-ARG HELM_VERSION=v3.22.2
+ARG HELM_VERSION=v4.3.3
 # tailscaled runs in-pod with userspace networking (no TUN, no root) so the
 # scripts/k3s maintenance scripts can `tailscale ssh root@<node>`.
 # renovate: datasource=github-releases depName=tailscale/tailscale extractVersion=^v(?<version>.+)$
