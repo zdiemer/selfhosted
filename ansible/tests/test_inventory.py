@@ -73,6 +73,25 @@ class Inventory(unittest.TestCase):
                 if v['swap']['kind'] == 'file':
                     self.assertIn('path', v['swap'])
 
+    def test_data_mounts_are_well_formed(self):
+        import re
+        for name in group('k3s'):
+            v = host_vars(name)
+            paths = [m['path'] for m in v['data_mounts']]
+            with self.subTest(name):
+                self.assertEqual(len(paths), len(set(paths)))
+                for m in v['data_mounts']:
+                    self.assertTrue({'path', 'uuid', 'fstype', 'opts'} <= set(m))
+                    self.assertTrue(set(m) <= {'path', 'uuid', 'fstype', 'opts', 'passno', 'required_by'})
+                    self.assertRegex(m['path'], r'^/[^ ]*[^/]$')
+                    self.assertNotIn(m['path'], ('/', '/boot/efi'))
+                    self.assertRegex(m['uuid'], r'^[0-9a-f-]{8,36}$')
+                    self.assertIn('nofail', m['opts'].split(','), 'a dead data disk must not stop the boot')
+                    for unit in m.get('required_by', []):
+                        self.assertRegex(unit, r'^[a-z0-9@_-]+$', 'a service name, no .service')
+                    if name in group('servers'):
+                        self.assertNotIn('k3s', m.get('required_by', []), 'etcd must start without a data disk')
+
     def test_versions_are_well_formed(self):
         import re
         k3s_upgrade = (REPO / 'scripts/k3s/k3s_upgrade.py').read_text()
@@ -140,8 +159,8 @@ class RoleFiles(unittest.TestCase):
         import os
         for path in sorted((ANSIBLE / 'roles').glob('*/tasks/main.yml')):
             role = path.parts[-3]
-            if role in ('host_files', 'upgrade'):
-                continue  # host_files maps its own paths; upgrade writes none
+            if role in ('host_files', 'data_mounts', 'upgrade'):
+                continue  # host_files and data_mounts map their own paths; upgrade writes none
             tasks = list(self._tasks(yaml.safe_load(path.read_text())))
             listed = set()
             for t in tasks:

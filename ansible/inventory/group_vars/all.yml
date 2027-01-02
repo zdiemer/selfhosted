@@ -72,6 +72,14 @@ k3s_resolv_conf: false
 # server never tries to bootstrap from its own half-started listener.
 k3s_api_name: k3s-api
 
+# --- Data disks (#566) ----------------------------------------------------
+# Local disks beyond root, one entry each (roles/data_mounts):
+#   - {path, uuid, fstype, opts, passno?, required_by?}
+# opts always has nofail, so a dead disk never holds the node in emergency
+# mode. required_by lists units that get RequiresMountsFor= on the path; never
+# k3s on a server, because etcd must come up without a data disk.
+data_mounts: []
+
 # --- Per-node extras -----------------------------------------------------
 # Files that exist on one node for a reason recorded beside them:
 #   - {path, content, mode?}

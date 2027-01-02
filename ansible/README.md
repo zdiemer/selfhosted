@@ -117,7 +117,7 @@ private key, or a GitHub, 1Password or Tailscale token. `./drift-issue.sh
 | `inventory/group_vars/all.yml` | Fleet defaults, each with where it came from |
 | `inventory/host_vars/<node>.yml` | One node's hardware, quirks and every override, with the reason beside it |
 | `site.yml` | Reads the Node objects, starts the helper pods, runs the roles |
-| `roles/` | `base`, `hardening`, `storage_clients`, `earlyoom`, `networking`, `power`, `k3s_node`, `versions`, `watchdogs`, `laptop`, `host_files`, `cluster_labels`, `unmanaged`, `upgrade` |
+| `roles/` | `base`, `hardening`, `storage_clients`, `data_mounts`, `earlyoom`, `networking`, `power`, `k3s_node`, `versions`, `watchdogs`, `laptop`, `host_files`, `cluster_labels`, `unmanaged`, `upgrade` |
 | `plugins/connection/nodehost.py` | The transport (below) |
 | `plugins/callback/drift.py` | Writes `drift-report.md` |
 
@@ -139,6 +139,11 @@ Everything `infra/node-configuration/apply.py` and
 - **hardening:** `99-z-k3s-security.conf` and the live kernel values, no core
   dumps, Apport off, `config.yaml` 0600.
 - **storage_clients:** iSCSI initiator name, `iscsid.conf`, iscsid OOM shield.
+- **data_mounts:** local data disks from host_vars `data_mounts` (#566): the
+  fstab line by UUID, the mount, and `RequiresMountsFor=` for the units listed
+  in `required_by`. It reports a disk that isn't attached, a path that holds
+  the wrong disk, and any local fstab mount that host_vars doesn't declare.
+  Network mounts (CIFS, NFS) and swap aren't in its scope.
 - **earlyoom:** thresholds and service.
 - **networking:** NetworkManager unmanaged interfaces, resolv.conf, Tailscale
   DNS, the default-route source address, exit-node sysctls and advertised

@@ -24,5 +24,17 @@ kubelet_args:
 
 power_profile: {governor: powersave, epp: balance_performance}   # intel_pstate
 
+# nvme0n1p1 (label talaria-pg-ssd), 1 TB: Talaria's Postgres, through the
+# local PV talaria-postgres-ssd-node3 at <path>/postgres. Not required_by k3s:
+# this is an etcd server and must come up without it. Without the disk that
+# subdirectory doesn't exist (the bare mountpoint is empty, checked
+# 2027-01-02), so the Postgres pod fails to start instead of running on an
+# empty directory.
+data_mounts:
+  - path: /var/lib/talaria-postgres-ssd
+    uuid: d072873b-9827-4091-9b3a-c741cd29a24a
+    fstype: ext4
+    opts: defaults,noatime,nofail,x-systemd.device-timeout=10s
+
 # EUI-64 ULA on eno1, pinned by hand 2026-10-18 and kept as it was (#391).
 node_ip_v6: ['fd35:ace4:a929:1:b20c:d1ff:fe66:8b0e']
