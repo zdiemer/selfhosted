@@ -1295,6 +1295,15 @@ tracks `claude-code@latest` at build time):
   signal-cli` prints `Envelope from: "Name" <uuid>`. The ACI is stable — it
   survives number changes, re-links, and reinstalls; only deleting the account
   and re-registering mints a new one. See "Who the gateway believes you are".
+- **Baileys 7 (v70) means re-pairing, and maybe a LID in the allowlist.** 6.x
+  auth folders are not documented as carrying over, so the upgrade moved
+  `wa-auth/` aside (`wa-auth.6x-<date>`) and re-paired by QR. 7.x treats the
+  LID (`<id>@lid`) as the canonical identity, so a DM can arrive from your LID
+  rather than your phone JID. The gateway still authenticates only the
+  session's own JID (`remoteJid` / `participant`, never the `*Alt` aliases),
+  so if your messages are skipped with `sender not allowlisted (ids: …)`, add
+  the id that log line prints to `WA_ALLOWED_SENDERS`. 7.x also stops sending
+  the per-message `ack` stanzas WhatsApp has banned accounts for.
 - **Baileys ban risk**: unofficial WhatsApp client; Meta bans
   automation-smelling numbers. Dedicated number, low volume, default-off. A
   ban costs the number, not the account you actually use.

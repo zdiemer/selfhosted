@@ -24,7 +24,7 @@ RUN apt-get update \
  && cargo build --locked --release --manifest-path /src/Cargo.toml
 
 # Happy 1.2.5 includes happy-terminal, which requires Node >=24. Node 26 from
-# v69: every native addon in the global tree is N-API (ABI-stable across majors).
+# v70: every native addon in the global tree is N-API (ABI-stable across majors).
 # uv and ruff, copied as static binaries from Astral's own images. uv stays on
 # the 0.13 line agents already use from ~/.local/bin; 0.14 changes the cache
 # layout, so let Renovate propose that bump on its own.
