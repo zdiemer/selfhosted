@@ -2,10 +2,13 @@
 """Render both releases and catch missing/overridden TLS trust configuration."""
 from pathlib import Path
 import subprocess
+import sys
 import unittest
 import yaml
 
 ROOT = Path(__file__).resolve().parent
+sys.path.insert(0, str(ROOT.parents[1] / 'scripts' / 'lib'))
+import helm_post_renderer
 
 
 class NasTrustTests(unittest.TestCase):
@@ -38,10 +41,11 @@ class NasTrustTests(unittest.TestCase):
         # mount passes readiness but breaks the next iSCSI NodeStageVolume.
         for backend in ('iscsi', 'nfs'):
             with self.subTest(backend=backend):
+                pr_argv, pr_env = helm_post_renderer.args(ROOT / 'post-render.py')
                 docs = list(yaml.safe_load_all(subprocess.check_output([
                     'helm', 'template', 'democratic-csi-' + backend, str(ROOT),
                     '-f', str(ROOT / ('values-' + backend + '.yaml')),
-                    '--post-renderer', str(ROOT / 'post-render.py')], text=True)))
+                    *pr_argv], text=True, env=pr_env)))
                 ds = next(d for d in docs if d and d['kind'] == 'DaemonSet')
                 spec = ds['spec']['template']['spec']
                 self.assertIs(spec['hostIPC'], False)
