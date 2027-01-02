@@ -1,5 +1,5 @@
 # Builds contain code derived from the owner's retail binaries: private registry only.
-FROM ubuntu:24.04 AS build
+FROM ubuntu:26.04 AS build
 ENV DEBIAN_FRONTEND=noninteractive
 RUN apt-get update && apt-get install -y --no-install-recommends \
     ca-certificates git python3 python3-venv build-essential cmake ninja-build \
