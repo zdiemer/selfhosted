@@ -371,7 +371,7 @@ ipv6Relay:
     - {port: 3130, suffix: "::a1"}
   allowedSources: [10.42.0.0/16]
   allowedPorts: [443]
-  image: python:3.13.1-alpine3.21
+  image: python:3.14.1-alpine3.21
 
 # ---------------------------------------------------------------------------
 # CLIENTS — who may use the proxy, and through which lane

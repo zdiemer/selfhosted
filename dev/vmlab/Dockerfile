@@ -1,5 +1,5 @@
 # renovate: datasource=docker depName=python
-FROM python:3.12-slim AS test
+FROM python:3.15-slim AS test
 
 # The tests run inside the build, so a failing suite cannot be pushed. They are
 # in a stage of their own to keep pytest out of the shipped image, and the final
@@ -21,7 +21,7 @@ COPY app/tests /app/tests
 RUN python -m pytest tests/ -q && date -u +%FT%TZ > /app/.tests-passed
 
 # renovate: datasource=docker depName=python
-FROM python:3.12-slim
+FROM python:3.15-slim
 
 ENV PYTHONUNBUFFERED=1 \
     PYTHONDONTWRITEBYTECODE=1

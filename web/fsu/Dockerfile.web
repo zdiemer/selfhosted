@@ -178,7 +178,7 @@ RUN set -eux; \
 # 2016 terminal was UTF-8 and a build container's stdout is a pipe, where
 # Python 2 would otherwise raise on the first non-ASCII name it prints.
 # renovate: datasource=docker depName=python
-FROM python:2.7.18-slim-buster AS pyhw4
+FROM python:3.11.4-slim-buster AS pyhw4
 COPY --from=pyhw4-fetch /dl/ /dl/
 RUN pip install --no-index --no-cache-dir /dl/lxml-*.whl \
  && python -c "import lxml.html; print('lxml ' + lxml.__version__)"
