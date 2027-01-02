@@ -99,7 +99,7 @@ RUN apt-get update \
 
 # ------------------------------------------------------------------ runtime
 # renovate: datasource=docker depName=python
-FROM python:2.7.18-slim-buster
+FROM python:3.11.4-slim-buster
 
 # localedef and the definition files, lifted from bookworm. See the locale
 # stage for why this is load-bearing rather than cosmetic.
