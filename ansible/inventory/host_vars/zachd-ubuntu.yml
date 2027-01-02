@@ -38,3 +38,59 @@ allowed_unmanaged:
   - /usr/local/bin/helm
   - /usr/local/bin/sops
   - /usr/local/bin/starship
+
+# The owner's workstation as well as a node (#566): its hand-installed tools,
+# declared 2027-01-02.
+host_packages:
+  # Containers and builds
+  - ca-certificates
+  - gpg
+  - containerd.io
+  - docker-buildx-plugin
+  - docker-ce
+  - docker-ce-cli
+  - docker-ce-rootless-extras
+  - docker-compose
+  - docker-compose-plugin
+  - docker-model-plugin
+  - golang-docker-credential-helpers
+  - golang-go
+  - npm
+  - protobuf-compiler
+  - python3-pip
+  - python3.12-venv
+  - git
+  # Secrets and access
+  - 1password-cli
+  - age
+  - pass
+  - openssh-server
+  - sshpass
+  - wireguard-tools
+  # File shares and transfers
+  - cifs-utils
+  - smbclient
+  - nfs-kernel-server   # installed, inactive
+  - aria2
+  - megatools
+  # Shell
+  - tmux
+  - zsh
+  - postgresql-client-common
+  # Archives and game tooling
+  - innoextract
+  - mame-tools
+  - p7zip-full
+  - unar
+  - unrar-free
+  - unzip
+  - xdelta3
+  # Headless browsers and media
+  - xvfb
+  - flatpak
+  - gstreamer1.0-libav
+  - libavif16
+  - libevent-2.1-7t64
+  - libflite1
+  - libgstreamer-plugins-bad1.0-0
+  - ttf-mscorefonts-installer

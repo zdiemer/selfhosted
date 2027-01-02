@@ -18,9 +18,10 @@
     - /etc/systemd/system/multi-user.target.d
     - /etc/systemd/system/tailscaled.service.d
 
-- name: Read installed packages and CPU vendor
+- name: Read installed packages, manual marks and CPU vendor
   ansible.builtin.shell: |
     dpkg-query -W -f='${Package} ${db:Status-Status}\n' 2>/dev/null | awk '$2 == "installed" {print $1}'
+    apt-mark showmanual | sed 's/^/manual=/'
     echo "vendor=$(awk -F': ' '/^vendor_id/ {print $2; exit}' /proc/cpuinfo)"
   register: base_probe
   check_mode: false
@@ -28,9 +29,16 @@
 
 - name: Work out package drift
   ansible.builtin.set_fact:
-    base_installed: "{{ base_probe.stdout_lines | reject('match', '^vendor=') | list }}"
+    base_installed: "{{ base_probe.stdout_lines | reject('match', '^(vendor|manual)=') | list }}"
+    base_manual: "{{ base_probe.stdout_lines | select('match', '^manual=') | map('regex_replace', '^manual=', '') | list }}"
     base_want: >-
-      {{ base_packages + (['intel-microcode'] if 'GenuineIntel' in base_probe.stdout else ['amd64-microcode']) }}
+      {{ base_packages
+         + (['intel-microcode'] if 'GenuineIntel' in base_probe.stdout else ['amd64-microcode'])
+         + (['cpufrequtils'] if cpufrequtils_governor is not none else [])
+         + (['systemd-zram-generator'] if swap.kind == 'zram' else []) }}
+    base_absent: >-
+      {{ base_absent_packages + host_absent_packages
+         + (['cpufrequtils'] if cpufrequtils_governor is none else []) }}
 
 - name: Packages (join-cluster.sh Steps 6, 7 and 10; earlyoom from apply.py)
   when: base_want | difference(base_installed) | length > 0
@@ -53,10 +61,51 @@
       when: not ansible_check_mode
 
 - name: Packages that must stay off the node
+  vars:
+    purge: "{{ base_absent | intersect(base_installed) }}"
+  when: purge | length > 0
+  block:
+    # Removing a package also removes everything that depends on it. The
+    # simulation lists what apt would really take; only an exact match goes.
+    - name: What apt would remove with them (simulated)
+      ansible.builtin.command: apt-get -s purge {{ purge | join(' ') }}
+      register: base_purge_sim
+      check_mode: false
+      changed_when: false
+
+    - name: Packages to purge
+      vars:
+        removes: "{{ base_purge_sim.stdout_lines | select('match', '^Purg ') | map('split') | map(attribute=1) | list }}"
+        extra: "{{ removes | difference(purge) }}"
+      ansible.builtin.set_fact:
+        base_purge_extra: "{{ extra }}"
+
+    - name: Packages to purge (drift)
+      ansible.builtin.debug:
+        msg: >-
+          {{ 'would purge: ' ~ (purge | join(' ')) if base_purge_extra | length == 0
+             else 'not purging ' ~ (purge | join(' ')) ~ ': apt would also remove ' ~ (base_purge_extra | join(' ')) }}
+      changed_when: true
+      when: ansible_check_mode or base_purge_extra | length > 0
+
+    - name: Purge them
+      ansible.builtin.apt:
+        name: "{{ purge }}"
+        state: absent
+        purge: true
+      environment: {DEBIAN_FRONTEND: noninteractive}
+      when: not ansible_check_mode and base_purge_extra | length == 0
+
+- name: Every manually installed package is declared
+  vars:
+    declared: >-
+      {{ base_want + base_image_packages + host_packages + base_absent
+         + (base_laptop_packages if inventory_hostname in groups['laptops'] else []) }}
+    undeclared: "{{ base_manual | undeclared_packages(declared) }}"
   ansible.builtin.debug:
-    msg: "would purge: {{ base_absent_packages | intersect(base_installed) | join(' ') }}"
+    msg: "installed by hand and not declared (host_packages, or host_absent_packages to purge): {{ undeclared | join(' ') }}"
   changed_when: true
-  when: base_absent_packages | intersect(base_installed) | length > 0
+  when: undeclared | length > 0
 
 - name: Kernel tuning (join-cluster.sh Step 6)
   ansible.builtin.template:

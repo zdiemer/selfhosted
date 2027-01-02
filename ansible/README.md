@@ -138,6 +138,10 @@ Everything `infra/node-configuration/apply.py` and
   line (also against the running kernel), swap.
 - **hardening:** `99-z-k3s-security.conf` and the live kernel values, no core
   dumps, Apport off, `config.yaml` 0600.
+- **base (packages):** installs `base_packages`; reports any package apt marks
+  manual that nothing declares (`base_image_packages`, `base_laptop_packages`,
+  `host_packages`, other roles' own); purges the absent lists on apply, only
+  when `apt-get -s purge` shows nothing else would go with them (#566).
 - **storage_clients:** iSCSI initiator name, `iscsid.conf`, iscsid OOM shield.
 - **data_mounts:** local data disks from host_vars `data_mounts` (#566): the
   fstab line by UUID, the mount, and `RequiresMountsFor=` for the units listed

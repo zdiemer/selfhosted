@@ -2,7 +2,7 @@
 The whole AdGuardHome.yaml. AdGuard fills any key left out with its own
 default, so only settings that differ from the default (or that matter
 enough to pin) are written here. schema_version must equal the binary's
-configmigrate.LastSchemaVersion (35 for v1.0.x). A lower number makes it
+configmigrate.LastSchemaVersion (34 for v0.107.80). A lower number makes it
 run migrations on every start. A higher one makes it refuse to start.
 */}}
 apiVersion: v1
@@ -61,11 +61,4 @@ data:
       interval: {{ .Values.statistics.interval }}
     dhcp:
       enabled: false
-    # Stdout, not a file: the container log is the log. 1.0 reads this section
-    # before the rest of the config and logs "reading logging settings from
-    # config err=\"no value\"" at ERROR on every start when it is absent.
-    log:
-      enabled: true
-      file: ""
-      verbose: false
-    schema_version: 35
+    schema_version: 34

@@ -98,7 +98,7 @@ services.
 
 ## Upgrading AdGuard
 
-`schema_version: 35` in `templates/configmap.yaml` must match the binary
+`schema_version: 34` in `templates/configmap.yaml` must match the binary
 (`internal/configmigrate.LastSchemaVersion`). When Renovate bumps the image,
 check that constant at the new tag. A newer binary migrates an older schema on
 every start, which works but is noisy. An older binary refuses a newer schema.
