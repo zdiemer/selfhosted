@@ -222,6 +222,13 @@
         "required_version"
       ],
       "enabled": false
+    },
+    {
+      "description": "linuxserver/qbittorrent once used date-style tags (20.04.1, 2020); docker versioning reads them as newer than 5.x, so Renovate proposes a 2020 image as a major. Real releases are 4.x/5.x.",
+      "matchPackageNames": [
+        "lscr.io/linuxserver/qbittorrent"
+      ],
+      "allowedVersions": "<20"
     }
   ]
 }
