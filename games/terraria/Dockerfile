@@ -1,4 +1,4 @@
-FROM mcr.microsoft.com/dotnet/runtime:8.0-bookworm-slim AS runtime
+FROM mcr.microsoft.com/dotnet/runtime:9.0-bookworm-slim AS runtime
 # Renovate bumps the version only: TML_SHA256 has to be updated by hand, and
 # the build fails at sha256sum until it is.
 # renovate: datasource=github-releases depName=tModLoader/tModLoader versioning=loose
