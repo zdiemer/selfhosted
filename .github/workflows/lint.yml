@@ -15,8 +15,8 @@ jobs:
   charts:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4.4.0
-      - uses: azure/setup-helm@v4.3.1
+      - uses: actions/checkout@v7.0.1
+      - uses: azure/setup-helm@v5.1.0
       - run: scripts/ci-lint-charts.sh
       - run: scripts/check-appversion-drift.sh
       - run: python3 -m unittest discover -s scripts/tests -v
@@ -60,7 +60,7 @@ jobs:
   shellcheck:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4.4.0
+      - uses: actions/checkout@v7.0.1
       # severity=error only: parse errors and outright bugs, not style nits.
       - run: |
           git ls-files '*.sh' | xargs shellcheck --severity=error
