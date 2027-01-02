@@ -58,7 +58,8 @@ in the same Chromium with nothing attached. So for GOG, skip the claimer and
 log in from a plain browser on the same profile:
 
 ```sh
-./login-browser.sh            # GOG; or: epic, prime, psn, or any URL
+./login-browser.sh            # GOG; or: epic, prime, or any URL
+./login-browser.sh psn        # PSN: a different browser, see "PlayStation Plus"
 ```
 
 It refuses while a claimer pod is running, because both use one profile. It
@@ -139,9 +140,21 @@ says **Subscribe** (PS Plus lapsed), or if a click does not turn into an
 owned state within 30 seconds. A game page without a PS Plus offer is
 skipped and logged.
 
-**Signing in:** the script waits for a login on the noVNC page as the others
-do. If Sony's sign-in rejects the automated browser, as GOG's does, use
-`./login-browser.sh psn` instead.
+**Signing in: only `./login-browser.sh psn`.** Sony's sign-in page
+(my.account.sony.com) crashes the image's Chromium 136 with "Aw, Snap!
+SIGSEGV", on a fresh profile too and with JIT, GPU and WebGPU all off. So
+`ps-plus.js` never tries to log in: when PSN is signed out, the run fails and
+the push says to run the script.
+
+`login-browser.sh psn` runs a current Chrome for Testing (`CFT_VERSION`) on a
+throwaway profile instead of the claimer's. Sign in there over noVNC, then
+`stop` reads the Sony and PlayStation cookies over its loopback-only DevTools
+port and adds them to the claimer's profile with the claimer's own Chromium,
+in one process, so the values are never written to a file. It refuses (and
+leaves the browser open) if there is no `npsso` cookie yet, which means the
+sign-in hasn't finished. Opening the real profile in the newer Chrome would
+be simpler, but it upgrades the profile's databases past what Chromium 136
+can read, which would lose every store's session.
 
 ## Local patches
 

@@ -3,9 +3,9 @@
 // Not an upstream script: vogler/free-games-claimer has no PlayStation
 // support (discussion #107). The chart mounts this file at /fgc/ps-plus.js so
 // it can share upstream's helpers, profile and config, and it follows gog.js
-// in shape: same log lines, same data/<store>.json and screenshots, and the
-// same "Waiting for you to login in the browser." line that the chart's ntfy
-// hook watches for.
+// in shape: same log lines, same data/<store>.json and screenshots. Unlike
+// the others it never logs in itself (see ensureSignedIn): signed out is a
+// failure whose push says to run login-browser.sh psn.
 //
 // Flow:
 //   1. www.playstation.com/en-us/ps-plus/whats-new/: the "monthly games" block
@@ -105,7 +105,7 @@ async function onlineId() {
     () => p.locator('button[aria-label]').first().getAttribute('aria-label', { timeout: 2000 }),
   ]) {
     const v = (await get().catch(_ => '') || '').trim();
-    if (v && !/sign in|profile|avatar|menu/i.test(v)) return v;
+    if (v && !/sign in|profile|avatar|menu|^account$/i.test(v)) return v;
   }
   return 'psn';
 }
@@ -114,28 +114,12 @@ async function ensureSignedIn() {
   let state = await signInState();
   if (state == 'unknown') throw new Error('could not tell whether PSN is signed in (toolbar and buy box never rendered; Akamai block?)');
   if (state == 'in') return;
-  console.error('Not signed in!');
-  if (cfg.nowait) process.exit(1);
-  console.info(`Login timeout is ${cfg.login_timeout / 1000} seconds!`);
-  console.log('Waiting for you to login in the browser.');
-  await notify('ps-plus: no longer signed in. Please log in to PSN.');
-  if (cfg.headless) {
-    console.log('Run `SHOW=1 node ps-plus` to login in the opened browser.');
-    await context.close();
-    process.exit(1);
-  }
-  const back = page.url();
-  await page.locator(SIGN_IN).first().click();
-  // Sony's sign-in (my.account.sony.com) redirects back to the page it came
-  // from. Wait for that, however long the user takes within login_timeout.
-  const deadline = Date.now() + cfg.login_timeout;
-  while (Date.now() < deadline) {
-    await page.waitForTimeout(2000);
-    const u = page.url();
-    if (u.startsWith('https://www.playstation.com/') && await signInState(5000) == 'in') break;
-  }
-  if (await signInState(5000) != 'in') throw new Error('PSN login timed out');
-  if (page.url() != back) await page.goto(back, { waitUntil: 'domcontentloaded' });
+  // No in-browser login here: Sony's sign-in page crashes this Chromium
+  // (136) with SIGSEGV, so clicking Sign In only ever shows "Aw, Snap!".
+  // login-browser.sh psn signs in with a current Chrome for Testing and copies
+  // the cookies into this profile. Fail with that instruction (the job's
+  // failure push carries it) instead of waiting on a login that cannot work.
+  throw new Error('PSN is signed out. Sign in with: games/free-games-claimer/login-browser.sh psn (Sony\'s sign-in crashes this Chromium)');
 }
 
 // The game links of the monthly block: the block itself is only a heading,
@@ -189,13 +173,23 @@ try {
       db.data[user] ||= {};
     }
     await page.locator(CTA).first().waitFor({ state: 'attached' });
-    for (let i = 0; i < 40 && !await text(page.locator(CTA)); i++) await page.waitForTimeout(500);
+    // The buy box renders the signed-out state first ("Subscribe", "Included
+    // with PlayStation Plus") and only then the member's ("Add to Library",
+    // "... with your PlayStation Plus subscription"). Wait for it to settle:
+    // up to 20s for a label other than empty or Subscribe.
+    for (let i = 0; i < 40; i++) {
+      const t = await text(page.locator(CTA));
+      if (t && !/^subscribe$/i.test(t)) break;
+      await page.waitForTimeout(500);
+    }
 
     // The card's title from the what's-new page. Not the game page's first
     // h1: some pages carry a hidden "Access Denied" h1 from an embed.
     const title = listed;
     let box = await buyBox();
-    const plus = box.offers.find(o => /^included with playstation plus$/i.test(o.info));
+    // Signed out: "Included with PlayStation Plus". Member: "Included with
+    // your PlayStation Plus subscription".
+    const plus = box.offers.find(o => /^included with (your )?playstation plus( subscription)?$/i.test(o.info));
     console.log(`Current monthly game: ${chalk.blue(title)}${plus?.ends ? ` (${plus.ends})` : ''} - ${url}`);
     db.data[user][title] ||= { title, time: datetime(), url };
 
