@@ -161,6 +161,16 @@ unrestorable.
 
 Two neighbouring traps, both found the same way:
 
+- **A persisted live system needs `live: true`.** Without a `bootFromIso` in
+  the request, `launch()` attaches the ISO to a persisted config only while
+  its disk is new, which is right for an installer (Windows XP, Red Star,
+  ReactOS, Bazzite). A live CD such as Alpine is persisted only for its save
+  points and never writes an OS to the disk, so from its second plain
+  Launch it got `BOOT=none` on an empty disk and the VM container refused to
+  start (`Invalid BOOT value "none"`). `live: true` attaches the ISO on every
+  launch; the tile's second button becomes "Boot from disk" instead of
+  "Boot installer", for the rare case of installing from the live CD. It is
+  not a hardware field, so setting it keeps existing save points.
 - **`BOOT=""` does not mean "no boot media".** `install.sh` reads empty as
   *unset* and falls back to the image's `ENV BOOT="alpine"` — so a guest meant
   to resume from its own disk quietly downloaded Alpine and attached it as a

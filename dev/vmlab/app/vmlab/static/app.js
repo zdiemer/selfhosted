@@ -100,7 +100,20 @@ function card(cfg) {
       act(launch, () => api("/api/sessions", { method: "POST", body: JSON.stringify({ slug: cfg.slug }) }));
     actions.append(launch);
 
-    if (cfg.persist) {
+    if (cfg.persist && cfg.live) {
+      // A live system attaches its ISO on every launch, so the disk is only
+      // reachable on purpose — e.g. after using the live CD's own installer.
+      const fromDisk = document.createElement("button");
+      fromDisk.className = "btn ghost";
+      fromDisk.textContent = "Boot from disk";
+      fromDisk.title = "Leave the ISO out and boot the disk, e.g. after installing to it";
+      fromDisk.disabled = full;
+      fromDisk.onclick = () => act(fromDisk, () => api("/api/sessions", {
+        method: "POST",
+        body: JSON.stringify({ slug: cfg.slug, bootFromIso: false }),
+      }));
+      actions.append(fromDisk);
+    } else if (cfg.persist) {
       // A persisted config attaches the installer only while its disk is new,
       // so an interrupted install would otherwise be unreachable forever —
       // the disk exists, so the ISO is never offered again. This is the way

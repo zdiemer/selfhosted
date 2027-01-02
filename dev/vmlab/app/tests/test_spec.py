@@ -830,3 +830,25 @@ def test_86box_memory_is_capped_at_what_a_period_chipset_can_address():
 
 def test_86box_cannot_ask_for_save_points_either():
     assert _box_config(persist=True, savepoints=True)["savepoints"] is False
+
+
+def test_live_defaults_off_and_is_read_as_a_bool():
+    assert spec.validate_config({"slug": "plain"})["live"] is False
+    assert spec.validate_config({"slug": "livecd", "persist": True, "live": True})["live"] is True
+
+
+def test_live_does_not_change_the_machine():
+    """Whether the ISO is attached is recorded per save point (bootFromIso), so
+    marking a config live must not invalidate the save points it already has."""
+    assert "live" not in spec.HARDWARE_FIELDS
+
+
+def test_seed_catalog_marks_persisted_live_systems():
+    """Every persisted QEMU config is either an installer or a live system; the
+    live ones must say so, or their second plain Launch boots an empty disk."""
+    import pathlib
+    import yaml
+    values = yaml.safe_load((pathlib.Path(__file__).parents[2] / "values.yaml").read_text())
+    live = {c["slug"] for c in values["catalog"] if c.get("live")}
+    assert {"alpine", "templeos", "hannahmontana", "freedos", "dsl"} <= live
+    assert not live & {"winxp", "redstar", "reactos", "bazzite"}

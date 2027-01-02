@@ -290,6 +290,12 @@ def validate_config(raw: dict, *, existing_slugs: set[str] | None = None) -> dic
         "audio": bool(raw.get("audio", False)),
         "network": network,
         "persist": bool(raw.get("persist", False)),
+        # A live system: the ISO *is* the OS, and a persisted disk only holds
+        # save points. launch() attaches the ISO on every launch for these,
+        # rather than only while the disk is new, which is the rule for an
+        # installer. Without it a persisted live CD booted its empty disk with
+        # BOOT=none from the second launch on, and failed at start.
+        "live": bool(raw.get("live", False)),
         # Save points need somewhere for the qcow2 internal snapshot to live,
         # and an emptyDir disappears with the pod — so they imply persistence
         # rather than being independent of it. Stated here so the UI cannot
