@@ -1,6 +1,6 @@
 # Modded Terraria
 
-Calamity on **tModLoader 2026.09.3.1 / Terraria 1.4.4.9**, with a large
+Calamity on **tModLoader 2026.11.3.1 / Terraria 1.4.4.9**, with a large
 Corruption world in Classic difficulty, eight player slots, and a Claude
 companion. No Revengeance, Death or Infernum mode. The server is a separate
 release in `games`; it does not modify Minecraft.
@@ -9,7 +9,7 @@ release in `games`; it does not modify Minecraft.
 
 1. Install **tModLoader** in Steam alongside your owned copy of Terraria.
    Launch tModLoader, rather than vanilla Terraria. Match the server's
-   `2026.8.3.0` version; its upstream release is linked below.
+   `2026.11.3.1` version (the current Steam stable); its upstream release is linked below.
 2. Subscribe to the Workshop mods in the table, enable them, and reload.
    The server can sync missing gameplay mods on join, but preinstalling the
    large Calamity/music downloads makes the first connection quicker.
@@ -153,7 +153,7 @@ chat replies, persisted conversations and reset against simulated game IPC.
 A real-player join, live inventory query and teleport check still require an
 in-game client; the simulated IPC test does not establish those behaviors.
 
-Upstream: [pinned tModLoader release](https://github.com/tModLoader/tModLoader/releases/tag/v2026.09.3.1),
+Upstream: [pinned tModLoader release](https://github.com/tModLoader/tModLoader/releases/tag/v2026.11.3.1),
 [official dedicated server utilities](https://github.com/tModLoader/tModLoader/tree/stable/patches/tModLoader/Terraria/release_extras/DedicatedServerUtils),
 [official Calamity wiki](https://calamitymod.wiki.gg/wiki/Main_Page).
 
