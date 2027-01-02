@@ -35,7 +35,7 @@ GRAFANA_TOKEN="$(op read --no-newline "$GRAFANA_REF" 2>/dev/null)" || {
 [[ "$GRAFANA_TOKEN" =~ ^glsa_[A-Za-z0-9_]+$ ]] || {
   echo "FAIL: ${GRAFANA_REF} is not a glsa_ service-account token"; exit 1; }
 
-kubectl get namespace "$NAMESPACE" >/dev/null 2>&1 || kubectl create namespace "$NAMESPACE"
+python3 "${HERE}/../../infra/pod-security/namespace.py" ensure "$NAMESPACE"
 
 echo "==> helm upgrade --install ${RELEASE} ${HERE} -n ${NAMESPACE} $*"
 helm upgrade --install "$RELEASE" "$HERE" -n "$NAMESPACE" \

@@ -31,7 +31,7 @@ command -v kubectl >/dev/null || { echo "kubectl required"; exit 1; }
 # Role, and helm's Secret list cannot be restricted by label — so anything else
 # living here would be readable by that Role. Created on demand, same as
 # infra/traefik/upgrade.sh, so a rebuild from an empty cluster works.
-kubectl get namespace "$NAMESPACE" >/dev/null 2>&1 || kubectl create namespace "$NAMESPACE"
+python3 "${HERE}/../../infra/pod-security/namespace.py" ensure "$NAMESPACE"
 
 if ! sv_has; then
   echo "no secrets resolved from 1Password — copy values.local.yaml.example and fill it in"

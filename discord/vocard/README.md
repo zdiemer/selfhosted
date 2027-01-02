@@ -66,8 +66,8 @@ Do this once per bot you want to run. Takes ~5 minutes.
 ## First install
 
 ```bash
-# 1. Create the namespace (one-time)
-kubectl create namespace discord
+# 1. The namespace, labelled, from infra/pod-security/policy.json
+python3 infra/pod-security/namespace.py ensure discord
 
 # 2. Populate values.local.yaml with your secrets
 cp discord/vocard/values.local.yaml.example discord/vocard/values.local.yaml

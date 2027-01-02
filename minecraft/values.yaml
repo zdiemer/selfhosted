@@ -14,7 +14,7 @@
 # minecraft/values.yaml since the repo-wide restructure).
 #
 # First install (fresh cluster):
-#   kubectl create namespace minecraft
+#   python3 infra/pod-security/namespace.py ensure minecraft
 #   kubectl -n minecraft create secret generic mc-rcon \
 #     --from-literal=password="$(openssl rand -base64 24)"
 #   helm repo add itzg https://itzg.github.io/minecraft-server-charts/

@@ -33,7 +33,7 @@ for item in "${SYNC_ITEMS[@]}"; do
   [[ -e "$DATA_ROOT/$item" ]] || { echo "sync path missing: $DATA_ROOT/$item" >&2; exit 1; }
 done
 
-kubectl get namespace "$NAMESPACE" >/dev/null 2>&1 || kubectl create namespace "$NAMESPACE"
+python3 "${HERE}/../../infra/pod-security/namespace.py" ensure "$NAMESPACE"
 
 if ! kubectl -n "$NAMESPACE" get pvc "$CLAIM" >/dev/null 2>&1; then
   if [[ "$CLAIM" != "${RELEASE}-archive" ]]; then

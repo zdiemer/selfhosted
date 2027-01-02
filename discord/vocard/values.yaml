@@ -11,7 +11,7 @@
 # values.local.yaml — see values.local.yaml.example for the schema.
 #
 # First install (fresh cluster):
-#   kubectl create namespace discord
+#   python3 infra/pod-security/namespace.py ensure discord
 #   cp discord/vocard/values.local.yaml.example discord/vocard/values.local.yaml
 #   # ...then edit values.local.yaml with your bot token + generated passwords
 #   helm install vocard ./discord/vocard -n discord \

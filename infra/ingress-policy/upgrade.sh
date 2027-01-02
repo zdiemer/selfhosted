@@ -22,7 +22,7 @@ VALUE_ARGS=(-f "$VALUES")
 command -v helm    >/dev/null || { echo "helm required"; exit 1; }
 command -v kubectl >/dev/null || { echo "kubectl required"; exit 1; }
 
-kubectl get namespace "$NAMESPACE" >/dev/null 2>&1 || kubectl create namespace "$NAMESPACE"
+python3 "${HERE}/../../infra/pod-security/namespace.py" ensure "$NAMESPACE"
 
 if ! kubectl api-resources --api-group=admissionregistration.k8s.io 2>/dev/null \
      | grep -q validatingadmissionpolicies; then

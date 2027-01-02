@@ -15,7 +15,7 @@ K="kubectl -n ${NAMESPACE}"
 command -v helm >/dev/null || { echo "helm required" >&2; exit 1; }
 command -v kubectl >/dev/null || { echo "kubectl required" >&2; exit 1; }
 
-kubectl get namespace "$NAMESPACE" >/dev/null 2>&1 || kubectl create namespace "$NAMESPACE"
+python3 "${HERE}/../../infra/pod-security/namespace.py" ensure "$NAMESPACE"
 
 # The catalog is external state, so no manifest checksum changes when it is
 # rebuilt. A new revision rolls the Deployment and makes every init container

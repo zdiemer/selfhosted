@@ -24,6 +24,7 @@ K="kubectl -n ${NAMESPACE}"
 command -v helm    >/dev/null || { echo "helm required"; exit 1; }
 command -v kubectl >/dev/null || { echo "kubectl required"; exit 1; }
 
+python3 "${HERE}/../../infra/pod-security/namespace.py" ensure "$NAMESPACE"
 echo "==> helm upgrade --install ${RELEASE} ${HERE} -n ${NAMESPACE}"
 helm upgrade --install "$RELEASE" "$HERE" -n "$NAMESPACE" "${VALUE_ARGS[@]}" --atomic --cleanup-on-fail
 

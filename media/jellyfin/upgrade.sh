@@ -32,6 +32,7 @@ fi
 echo "==> VAAPI nodes"
 kubectl get nodes -l "$GPU_SELECTOR"
 
+python3 "${HERE}/../../infra/pod-security/namespace.py" ensure "$NAMESPACE"
 echo "==> helm upgrade ${RELEASE} ${HERE} -n ${NAMESPACE}"
 helm upgrade --install "$RELEASE" "$HERE" -n "$NAMESPACE" -f "${HERE}/values.yaml" --cleanup-on-fail
 

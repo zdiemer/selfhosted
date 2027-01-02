@@ -11,7 +11,8 @@ for host in v['ingress']['hosts']:
         raise SystemExit(f'{host} must resolve only to tailnet IPv4 addresses: {addresses}')
 PY
 kubectl -n games get pvc romm-library >/dev/null
-helm upgrade --install ra2 "$HERE" -n games --create-namespace --atomic --cleanup-on-fail --timeout 5m
+python3 "${HERE}/../../infra/pod-security/namespace.py" ensure games
+helm upgrade --install ra2 "$HERE" -n games --atomic --cleanup-on-fail --timeout 5m
 kubectl -n games rollout status deployment/ra2 --timeout=180s
 for host in ra2.zachd.duckdns.org yuri.zachd.duckdns.org; do
   curl --fail --silent --show-error "https://$host/healthz"

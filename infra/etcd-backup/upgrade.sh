@@ -16,11 +16,8 @@ for c in helm kubectl python3; do command -v "$c" >/dev/null || { echo "$c requi
 
 python3 "${HERE}/tests/test_copy.py" >/dev/null
 
-if ! kubectl get namespace "$NAMESPACE" >/dev/null 2>&1; then
-  kubectl create namespace "$NAMESPACE"
-  # Label it before any pod exists (infra/pod-security/README.md).
-  python3 "${HERE}/../pod-security/apply.py" --apply
-fi
+# Created already labelled, before any pod exists (infra/pod-security).
+python3 "${HERE}/../../infra/pod-security/namespace.py" ensure "$NAMESPACE"
 
 echo "==> helm upgrade --install ${RELEASE} -n ${NAMESPACE}"
 helm upgrade --install "$RELEASE" "$HERE" -n "$NAMESPACE" -f "${HERE}/values.yaml" --cleanup-on-fail

@@ -75,11 +75,11 @@ On the Windows host serving the share:
    `smbclient -U roms-reader //NAS-IP/Games/ROMs` to confirm the creds
    work before touching k8s.
 
-### 3. Create the namespace
+### 3. The namespace
 
-```bash
-kubectl create namespace games
-```
+`upgrade.sh` creates `games` from the declared list in
+`infra/pod-security/policy.json`, with its pod-security labels already set.
+Nothing to do by hand.
 
 ---
 

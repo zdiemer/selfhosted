@@ -3,6 +3,7 @@
 # target namespaces until a target has been idle for its idleHours.
 set -euo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
-helm upgrade --install idle-scaler "$HERE" -n idle-scaler --create-namespace \
+python3 "${HERE}/../../infra/pod-security/namespace.py" ensure idle-scaler
+helm upgrade --install idle-scaler "$HERE" -n idle-scaler \
   -f "$HERE/values.yaml" --cleanup-on-fail
 kubectl -n idle-scaler get cronjob idle-scaler

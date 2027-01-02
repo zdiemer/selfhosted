@@ -18,6 +18,7 @@ if ! sv_has; then
   exit 1
 fi
 
+python3 "${HERE}/../../infra/pod-security/namespace.py" ensure "$NAMESPACE"
 helm upgrade --install "$RELEASE" "$HERE" -n "$NAMESPACE" \
   -f "${HERE}/values.yaml" -f <(sv_fd) --wait --timeout 3m
 kubectl -n "$NAMESPACE" rollout status deploy/health-exporter --timeout=2m

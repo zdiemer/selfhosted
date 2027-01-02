@@ -10,8 +10,9 @@ set -euo pipefail
 # renovate: datasource=helm depName=cloudnative-pg registryUrl=https://cloudnative-pg.github.io/charts
 CHART_VERSION="${CHART_VERSION:-0.30.0}" # operator 1.31.0
 HERE="$(cd "$(dirname "$0")" && pwd)"
+python3 "${HERE}/../../infra/pod-security/namespace.py" ensure cnpg-system
 helm upgrade --install cnpg cloudnative-pg \
   --repo https://cloudnative-pg.github.io/charts \
-  --version "$CHART_VERSION" --namespace cnpg-system --create-namespace \
+  --version "$CHART_VERSION" --namespace cnpg-system \
   -f "${HERE}/values.yaml" \
   --atomic --wait --timeout 5m

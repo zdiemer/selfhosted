@@ -30,6 +30,32 @@ namespaces are not promoted solely because their current web pods are non-root.
 After labeling, a privileged pod must be rejected in every enforcing namespace;
 restricted namespaces must also reject a pod missing restricted security fields.
 
+## Namespaces
+
+`policy.json` also declares every namespace (#571):
+
+- `namespaces`: created by `namespace.py ensure`, with what runs in each.
+- `created_elsewhere`: k3s's own namespaces, the KubeVirt and CDI operator
+  manifests, and the ARC runner namespaces that `infra/actions-runner` renders.
+  `ensure` refuses these.
+- `transient`: scratch namespaces that a script creates and deletes. A name
+  ending in `-` is a prefix.
+
+```sh
+python3 infra/pod-security/namespace.py ensure <ns>   # what every upgrade.sh runs
+python3 infra/pod-security/namespace.py check         # exit 1 on an undeclared or mislabelled namespace
+```
+
+`ensure` creates a missing namespace with its labels in the same request, so
+no pod is ever admitted into an unlabelled (privileged) namespace. It never
+relabels one that exists. A new level goes through `apply.py`, which dry-runs
+the workloads first. A new namespace means a line in `namespaces` (and in
+`restricted` or `exceptions` if it isn't baseline), then its `upgrade.sh`.
+
+Sibling repos that deploy into their own namespace (`whatnowgg`, `talaria`,
+`money`, `smitele-bot`) still create it themselves. Moving them to `ensure`
+needs a change in each of those repos.
+
 ## Exceptions and limitations
 
 The ten namespace exceptions and their reasons are explicit in `policy.json`.
@@ -42,8 +68,8 @@ components into dedicated namespaces or replacing the exceptional features is
 follow-up work. This change preserves Jellyfin's writable media mount.
 
 The script labels existing namespaces; it is not an API-server default or an
-admission policy for future Namespace objects. Run it after adding namespaces
-and before deploying their workloads. It refuses to silently weaken an existing
+admission policy for future Namespace objects. New namespaces get their labels
+from `namespace.py ensure` when they are created. It refuses to silently weaken an existing
 stronger enforce label. Namespace-label write access must remain administrative.
 Audit labels only produce useful retained records if API audit logging collects
 them; this change does not configure an audit-log backend.

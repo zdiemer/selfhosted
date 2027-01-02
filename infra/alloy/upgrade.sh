@@ -52,7 +52,7 @@ if ! sv_has; then
   exit 1
 fi
 
-kubectl get namespace "$NAMESPACE" >/dev/null 2>&1 || kubectl create namespace "$NAMESPACE"
+python3 "${HERE}/../../infra/pod-security/namespace.py" ensure "$NAMESPACE"
 
 # Pull the five credential fields out of values.local.yaml. They go into a
 # Secret rather than into the chart values so they never land in the rendered

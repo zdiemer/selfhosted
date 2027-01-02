@@ -32,7 +32,7 @@ cp values.local.yaml.example values.local.yaml
 # commented/false for now
 
 # 3. Install
-kubectl create namespace happy
+python3 ../../infra/pod-security/namespace.py ensure happy   # labelled, from policy.json
 helm install happy-server . -n happy -f values.yaml -f values.local.yaml
 kubectl -n happy get pods -w
 

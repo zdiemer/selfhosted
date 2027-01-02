@@ -122,8 +122,14 @@ the ANSI it prints, and paints it into the window above.
 
 ## Conventions
 
-- **One namespace per project** (`minecraft`, `discord`). Created manually
-  once before `helm install`; never managed by a chart.
+- **One namespace per project** (`minecraft`, `discord`), declared in
+  [`infra/pod-security/policy.json`](infra/pod-security/policy.json) with its
+  pod-security level. Each `upgrade.sh` runs
+  `infra/pod-security/namespace.py ensure <ns>`, which creates it already
+  labelled and refuses a namespace that isn't declared. Never
+  `kubectl create namespace` or helm's `--create-namespace`: both make an
+  unlabelled namespace, which admission treats as privileged.
+  `namespace.py check` compares the cluster with the list.
 - **Secrets never hit git.** Tokens, passwords, and any user-identifying
   config live only in `values.local.yaml`. The `.gitignore` glob
   `**/values.local.yaml` covers every project. Watch out for the neighbouring

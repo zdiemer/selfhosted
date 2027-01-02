@@ -25,4 +25,5 @@ if missing:
     sys.exit(1)
 PY
 
+python3 "${HERE}/../../infra/pod-security/namespace.py" ensure infra
 helm upgrade --install shared-isolation "$HERE" -n infra --wait --timeout 120s

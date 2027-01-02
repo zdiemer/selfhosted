@@ -96,7 +96,7 @@ for secret in $STORE_CERTS; do
 done
 
 # One namespace per project; created manually, never chart-managed.
-kubectl get namespace "$NAMESPACE" >/dev/null 2>&1 || kubectl create namespace "$NAMESPACE"
+python3 "${HERE}/../../infra/pod-security/namespace.py" ensure "$NAMESPACE"
 
 # The config used to belong to the duckdns release. If it still does, this
 # script would fail on "invalid ownership metadata" — point at the migration

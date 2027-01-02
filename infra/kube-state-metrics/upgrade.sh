@@ -29,7 +29,7 @@ command -v kubectl >/dev/null || { echo "kubectl required"; exit 1; }
 helm repo add prometheus-community https://prometheus-community.github.io/helm-charts >/dev/null 2>&1 || true
 helm repo update prometheus-community >/dev/null
 
-kubectl get namespace "$NAMESPACE" >/dev/null 2>&1 || kubectl create namespace "$NAMESPACE"
+python3 "${HERE}/../../infra/pod-security/namespace.py" ensure "$NAMESPACE"
 
 echo "==> helm upgrade --install ${RELEASE} prometheus-community/kube-state-metrics@${CHART_VERSION} -n ${NAMESPACE}"
 helm upgrade --install "$RELEASE" prometheus-community/kube-state-metrics --cleanup-on-fail \

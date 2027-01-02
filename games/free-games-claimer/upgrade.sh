@@ -17,6 +17,7 @@ command -v kubectl >/dev/null || { echo "kubectl required"; exit 1; }
 echo "==> ntfy publisher Secret (copied from infra/ntfy-seed)"
 NAMESPACE="$NAMESPACE" python3 "${HERE}/provision-ntfy-secret.py"
 
+python3 "${HERE}/../../infra/pod-security/namespace.py" ensure "$NAMESPACE"
 echo "==> helm upgrade --install ${RELEASE} ${HERE} -n ${NAMESPACE} $*"
 helm upgrade --install "$RELEASE" "$HERE" -n "$NAMESPACE" -f "${HERE}/values.yaml" "$@" --cleanup-on-fail
 
